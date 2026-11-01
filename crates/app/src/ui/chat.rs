@@ -197,12 +197,20 @@ impl ChatView {
         };
         this.rebuild_rows(cx);
         this.mark_read(cx);
-        window.focus(&this.composer.read(cx).focus_handle(cx), cx);
+        this.focus_composer(window, cx);
         this
     }
 
     pub fn channel(&self) -> Snowflake {
         self.channel
+    }
+
+    fn store<'a>(&self, cx: &'a App) -> &'a Store {
+        &self.session.read(cx).store
+    }
+
+    fn focus_composer(&self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.composer.read(cx).focus_handle(cx), cx);
     }
 
     fn mark_read(&mut self, cx: &mut Context<Self>) {
@@ -211,9 +219,7 @@ impl ChatView {
         }
         let channel = self.channel;
         let loaded = self
-            .session
-            .read(cx)
-            .store
+            .store(cx)
             .messages(channel)
             .is_some_and(|c| c.loaded && !c.has_more_after);
         if loaded {
@@ -225,7 +231,7 @@ impl ChatView {
     /// Recomputes the row model and updates the list with the smallest splice
     /// so the scroll position survives history loads and new messages.
     fn rebuild_rows(&mut self, cx: &mut Context<Self>) {
-        let rows = build_rows(&self.session.read(cx).store, self.channel);
+        let rows = build_rows(self.store(cx), self.channel);
         let old = &self.rows;
         if rows == *old {
             cx.notify();
@@ -268,12 +274,7 @@ impl ChatView {
                 let still_typing = this
                     .update(cx, |this, cx| {
                         cx.notify();
-                        !this
-                            .session
-                            .read(cx)
-                            .store
-                            .typing_users(this.channel)
-                            .is_empty()
+                        !this.store(cx).typing_users(this.channel).is_empty()
                     })
                     .unwrap_or(false);
                 if !still_typing {
@@ -428,7 +429,21 @@ fn header_button(id: &'static str, icon: IconName) -> Stateful<Div> {
         .cursor_pointer()
         .text_color(palette.text_muted)
         .hover(|s| s.text_color(palette.text))
-        .child(gpui_kit::component::Icon::new(icon).size_5())
+        .child(Icon::new(icon).size_5())
+}
+
+/// The round icon buttons either side of the composer text area.
+fn composer_button(id: &'static str, icon: IconName) -> Stateful<Div> {
+    let palette = palette();
+    div()
+        .id(id)
+        .mt(px(6.))
+        .p_1()
+        .rounded_full()
+        .cursor_pointer()
+        .text_color(palette.text_muted)
+        .hover(|s| s.text_color(palette.text))
+        .child(Icon::new(icon).size_5())
 }
 
 fn day_divider(date: chrono::NaiveDate) -> impl IntoElement {
@@ -837,9 +852,7 @@ impl ChatView {
 
     fn open_picker(&mut self, target: PickerTarget, window: &mut Window, cx: &mut Context<Self>) {
         let guild = self
-            .session
-            .read(cx)
-            .store
+            .store(cx)
             .channels
             .get(&self.channel)
             .and_then(|c| c.guild_id);
@@ -868,7 +881,7 @@ impl ChatView {
                         }
                     }
                 }
-                window.focus(&this.composer.read(cx).focus_handle(cx), cx);
+                this.focus_composer(window, cx);
                 cx.notify();
             },
         );
@@ -881,16 +894,15 @@ impl ChatView {
         let text = state.value().to_string();
         let cursor = state.cursor();
         let previous = self.completion.take();
-        self.completion =
-            complete(&self.session.read(cx).store, self.channel, &text, cursor).map(|mut c| {
-                // Keep the highlighted row while the list stays the same length.
-                if let Some(previous) = previous
-                    && previous.suggestions.len() == c.suggestions.len()
-                {
-                    c.selected = previous.selected;
-                }
-                c
-            });
+        self.completion = complete(self.store(cx), self.channel, &text, cursor).map(|mut c| {
+            // Keep the highlighted row while the list stays the same length.
+            if let Some(previous) = previous
+                && previous.suggestions.len() == c.suggestions.len()
+            {
+                c.selected = previous.selected;
+            }
+            c
+        });
         cx.notify();
     }
 
@@ -958,7 +970,7 @@ impl ChatView {
             }
             // Up in an empty composer edits your last message.
             "up" if self.composer.read(cx).value().is_empty() => {
-                let store = &self.session.read(cx).store;
+                let store = self.store(cx);
                 let me = store.my_id();
                 let last = store
                     .messages(self.channel)
@@ -1019,9 +1031,7 @@ impl ChatView {
 
     fn queue_upload(&mut self, upload: Upload, cx: &mut Context<Self>) {
         let premium = self
-            .session
-            .read(cx)
-            .store
+            .store(cx)
             .me
             .as_ref()
             .is_some_and(|me| me.premium_type.unwrap_or(0) > 0);
@@ -1186,15 +1196,13 @@ impl ChatView {
     fn start_reply(&mut self, message: Snowflake, window: &mut Window, cx: &mut Context<Self>) {
         self.editing = None;
         self.reply_to = Some(message);
-        window.focus(&self.composer.read(cx).focus_handle(cx), cx);
+        self.focus_composer(window, cx);
         cx.notify();
     }
 
     fn start_edit(&mut self, message: Snowflake, window: &mut Window, cx: &mut Context<Self>) {
         let content = self
-            .session
-            .read(cx)
-            .store
+            .store(cx)
             .messages(self.channel)
             .and_then(|c| c.find(message))
             .map(|m| m.content.clone());
@@ -1205,7 +1213,7 @@ impl ChatView {
         self.editing = Some(message);
         self.composer
             .update(cx, |state, cx| state.set_value(content, window, cx));
-        window.focus(&self.composer.read(cx).focus_handle(cx), cx);
+        self.focus_composer(window, cx);
         cx.notify();
     }
 
@@ -1240,7 +1248,7 @@ impl ChatView {
 
     fn render_compose_bar(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
         let palette = palette();
-        let store = &self.session.read(cx).store;
+        let store = self.store(cx);
         let label = if let Some(id) = self.editing {
             let _ = id;
             "Editing message".to_owned()
@@ -1428,7 +1436,7 @@ fn format_size(bytes: u64) -> String {
 impl Render for ChatView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = palette();
-        let store = &self.session.read(cx).store;
+        let store = self.store(cx);
         let channel = store.channels.get(&self.channel);
         let show_members_button = channel.is_some_and(|c| {
             c.guild_id.is_some() || c.kind == crabcord_api::models::ChannelType::GroupDm
@@ -1456,11 +1464,7 @@ impl Render for ChatView {
             .border_b_1()
             .border_color(palette.rail)
             .when_some(icon, |s, icon| {
-                s.child(
-                    gpui_kit::component::Icon::new(icon)
-                        .size_5()
-                        .text_color(palette.text_faint),
-                )
+                s.child(Icon::new(icon).size_5().text_color(palette.text_faint))
             })
             .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
             .when_some(topic, |s, topic| {
@@ -1492,14 +1496,7 @@ impl Render for ChatView {
             .child(div().w(px(180.)).child(Input::new(&self.search).small()))
             .when(show_members_button, |s| {
                 s.child(
-                    div()
-                        .id("toggle-members")
-                        .p_1()
-                        .rounded_md()
-                        .cursor_pointer()
-                        .text_color(palette.text_muted)
-                        .hover(|s| s.text_color(palette.text))
-                        .child(gpui_kit::component::Icon::new(IconName::Users).size_5())
+                    header_button("toggle-members", IconName::Users)
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ToggleMembers))),
                 )
             });
@@ -1575,17 +1572,7 @@ impl Render for ChatView {
                         .items_start()
                         .gap_1()
                         .child(
-                            div()
-                                .id("attach")
-                                .mt(px(6.))
-                                .p_1()
-                                .rounded_full()
-                                .cursor_pointer()
-                                .text_color(palette.text_muted)
-                                .hover(|s| s.text_color(palette.text))
-                                .child(
-                                    gpui_kit::component::Icon::new(IconName::CirclePlus).size_5(),
-                                )
+                            composer_button("attach", IconName::CirclePlus)
                                 .on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))),
                         )
                         .capture_key_down(cx.listener(Self::on_composer_key))
@@ -1599,20 +1586,7 @@ impl Render for ChatView {
                             }),
                         ))
                         .child(
-                            div()
-                                .id("emoji-button")
-                                .mt(px(6.))
-                                .p_1()
-                                .rounded_full()
-                                .cursor_pointer()
-                                .text_color(palette.text_muted)
-                                .hover(|s| s.text_color(palette.text))
-                                .child(
-                                    gpui_kit::component::Icon::new(
-                                        IconName::FaceSlightlySmilingPlus,
-                                    )
-                                    .size_5(),
-                                )
+                            composer_button("emoji-button", IconName::FaceSlightlySmilingPlus)
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.open_picker(PickerTarget::Composer, window, cx)
                                 })),
