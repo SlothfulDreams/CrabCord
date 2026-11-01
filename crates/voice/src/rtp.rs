@@ -57,6 +57,7 @@ pub struct Packet {
     pub timestamp: u32,
     pub ssrc: u32,
     pub payload_type: u8,
+    pub marker: bool,
     pub payload: Vec<u8>,
 }
 
@@ -79,11 +80,24 @@ impl Transport {
         Self { cipher, nonce: 0 }
     }
 
-    /// Builds and encrypts an RTP packet carrying `payload`.
+    /// Builds and encrypts an Opus RTP packet.
     pub fn seal(&mut self, sequence: u16, timestamp: u32, ssrc: u32, payload: &[u8]) -> Vec<u8> {
+        self.seal_with(OPUS_PAYLOAD_TYPE, false, sequence, timestamp, ssrc, payload)
+    }
+
+    /// Builds and encrypts an RTP packet with any payload type.
+    pub fn seal_with(
+        &mut self,
+        payload_type: u8,
+        marker: bool,
+        sequence: u16,
+        timestamp: u32,
+        ssrc: u32,
+        payload: &[u8],
+    ) -> Vec<u8> {
         let mut header = [0u8; RTP_HEADER_LEN];
         header[0] = 0x80;
-        header[1] = OPUS_PAYLOAD_TYPE;
+        header[1] = (payload_type & 0x7f) | if marker { 0x80 } else { 0 };
         header[2..4].copy_from_slice(&sequence.to_be_bytes());
         header[4..8].copy_from_slice(&timestamp.to_be_bytes());
         header[8..12].copy_from_slice(&ssrc.to_be_bytes());
@@ -192,6 +206,7 @@ impl Transport {
             timestamp: u32::from_be_bytes(packet[4..8].try_into().unwrap()),
             ssrc: u32::from_be_bytes(packet[8..12].try_into().unwrap()),
             payload_type: packet[1] & 0x7f,
+            marker: packet[1] & 0x80 != 0,
             payload: body,
         })
     }
@@ -229,6 +244,7 @@ mod tests {
                     timestamp: 960,
                     ssrc: 1234,
                     payload_type: OPUS_PAYLOAD_TYPE,
+                    marker: false,
                     payload: b"opus frame".to_vec(),
                 }
             );
@@ -236,6 +252,17 @@ mod tests {
             let second = sender.seal(43, 1920, 1234, b"x");
             assert_eq!(&second[second.len() - 4..], &1u32.to_be_bytes());
         }
+    }
+
+    #[test]
+    fn marker_and_payload_type() {
+        let key = [3u8; 32];
+        let mut sender = Transport::new(Mode::XChaCha20Poly1305, &key);
+        let sealed = sender.seal_with(103, true, 1, 90_000, 5, b"nal");
+        let opened = Transport::new(Mode::XChaCha20Poly1305, &key)
+            .open(&sealed)
+            .unwrap();
+        assert_eq!((opened.payload_type, opened.marker), (103, true));
     }
 
     #[test]

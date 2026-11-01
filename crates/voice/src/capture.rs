@@ -1,0 +1,244 @@
+//! Video sources: webcams and screens, delivered as RGBA frames.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use tokio::sync::mpsc;
+
+use crate::video::VideoFrame;
+
+/// Frames wider than this are scaled down before encoding.
+const MAX_WIDTH: u32 = 1280;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VideoSource {
+    Camera(u32),
+    Screen(u32),
+}
+
+#[derive(Debug, Clone)]
+pub struct SourceInfo {
+    pub source: VideoSource,
+    pub name: String,
+}
+
+pub fn cameras() -> Vec<SourceInfo> {
+    let backend = nokhwa::native_api_backend().unwrap_or(nokhwa::utils::ApiBackend::Auto);
+    nokhwa::query(backend)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|info| match info.index() {
+            nokhwa::utils::CameraIndex::Index(index) => Some(SourceInfo {
+                source: VideoSource::Camera(*index),
+                name: info.human_name(),
+            }),
+            nokhwa::utils::CameraIndex::String(_) => None,
+        })
+        .collect()
+}
+
+pub fn screens() -> Vec<SourceInfo> {
+    xcap::Monitor::all()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|monitor| {
+            let id = monitor.id().ok()?;
+            let name = monitor
+                .friendly_name()
+                .or_else(|_| monitor.name())
+                .unwrap_or_else(|_| format!("Screen {id}"));
+            Some(SourceInfo {
+                source: VideoSource::Screen(id),
+                name,
+            })
+        })
+        .collect()
+}
+
+/// A running capture; dropping it stops the source.
+pub struct Capture {
+    stop: Arc<AtomicBool>,
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+pub fn start(
+    source: VideoSource,
+    fps: u32,
+    frames: mpsc::UnboundedSender<VideoFrame>,
+) -> Result<Capture, String> {
+    let stop = Arc::new(AtomicBool::new(false));
+    let interval = Duration::from_secs_f64(1.0 / fps.max(1) as f64);
+    let thread_stop = stop.clone();
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("crabcord-capture".into())
+        .spawn(move || match source {
+            VideoSource::Camera(index) => {
+                camera_loop(index, interval, &thread_stop, &frames, ready_tx)
+            }
+            VideoSource::Screen(id) => screen_loop(id, interval, &thread_stop, &frames, ready_tx),
+        })
+        .map_err(|e| e.to_string())?;
+    ready_rx.recv().map_err(|e| e.to_string())??;
+    Ok(Capture { stop })
+}
+
+fn camera_loop(
+    index: u32,
+    interval: Duration,
+    stop: &AtomicBool,
+    frames: &mpsc::UnboundedSender<VideoFrame>,
+    ready: std::sync::mpsc::Sender<Result<(), String>>,
+) {
+    use nokhwa::pixel_format::RgbFormat;
+    use nokhwa::utils::{CameraIndex, RequestedFormat, RequestedFormatType};
+
+    let requested =
+        RequestedFormat::new::<RgbFormat>(RequestedFormatType::AbsoluteHighestFrameRate);
+    let mut camera = match nokhwa::Camera::new(CameraIndex::Index(index), requested) {
+        Ok(camera) => camera,
+        Err(err) => {
+            let _ = ready.send(Err(format!("could not open camera: {err}")));
+            return;
+        }
+    };
+    if let Err(err) = camera.open_stream() {
+        let _ = ready.send(Err(format!("could not start camera: {err}")));
+        return;
+    }
+    let _ = ready.send(Ok(()));
+    let mut next = Instant::now();
+    while !stop.load(Ordering::Relaxed) {
+        let Ok(buffer) = camera.frame() else {
+            std::thread::sleep(Duration::from_millis(20));
+            continue;
+        };
+        if Instant::now() < next {
+            continue;
+        }
+        next = Instant::now() + interval;
+        let Ok(image) = buffer.decode_image::<RgbFormat>() else {
+            continue;
+        };
+        let (width, height) = (image.width(), image.height());
+        let rgba: Vec<u8> = image
+            .into_raw()
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|[r, g, b]| [*r, *g, *b, 255])
+            .collect();
+        if frames
+            .send(downscale(VideoFrame {
+                width,
+                height,
+                rgba,
+            }))
+            .is_err()
+        {
+            break;
+        }
+    }
+    let _ = camera.stop_stream();
+}
+
+fn screen_loop(
+    id: u32,
+    interval: Duration,
+    stop: &AtomicBool,
+    frames: &mpsc::UnboundedSender<VideoFrame>,
+    ready: std::sync::mpsc::Sender<Result<(), String>>,
+) {
+    let monitor = xcap::Monitor::all()
+        .ok()
+        .and_then(|monitors| monitors.into_iter().find(|m| m.id().ok() == Some(id)));
+    let Some(monitor) = monitor else {
+        let _ = ready.send(Err("screen not found".into()));
+        return;
+    };
+    let (recorder, receiver) = match monitor.video_recorder() {
+        Ok(pair) => pair,
+        Err(err) => {
+            let _ = ready.send(Err(format!("screen capture unavailable: {err}")));
+            return;
+        }
+    };
+    if let Err(err) = recorder.start() {
+        let _ = ready.send(Err(format!("screen capture failed: {err}")));
+        return;
+    }
+    let _ = ready.send(Ok(()));
+    let mut next = Instant::now();
+    while !stop.load(Ordering::Relaxed) {
+        let Ok(frame) = receiver.recv_timeout(Duration::from_millis(200)) else {
+            continue;
+        };
+        if Instant::now() < next {
+            continue;
+        }
+        next = Instant::now() + interval;
+        let frame = VideoFrame {
+            width: frame.width,
+            height: frame.height,
+            rgba: frame.raw,
+        };
+        if frames.send(downscale(frame)).is_err() {
+            break;
+        }
+    }
+    let _ = recorder.stop();
+}
+
+/// Nearest-neighbour downscale to at most [`MAX_WIDTH`], keeping even sizes.
+pub fn downscale(frame: VideoFrame) -> VideoFrame {
+    if frame.width <= MAX_WIDTH {
+        return frame;
+    }
+    let scale = MAX_WIDTH as f64 / frame.width as f64;
+    let width = MAX_WIDTH & !1;
+    let height = ((frame.height as f64 * scale) as u32).max(2) & !1;
+    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        let source_y = ((y as f64 / scale) as u32).min(frame.height - 1);
+        for x in 0..width {
+            let source_x = ((x as f64 / scale) as u32).min(frame.width - 1);
+            let offset = ((source_y * frame.width + source_x) * 4) as usize;
+            rgba.extend_from_slice(&frame.rgba[offset..offset + 4]);
+        }
+    }
+    VideoFrame {
+        width,
+        height,
+        rgba,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn downscales_wide_frames() {
+        let frame = VideoFrame {
+            width: 2560,
+            height: 1440,
+            rgba: vec![9; 2560 * 1440 * 4],
+        };
+        let small = downscale(frame);
+        assert_eq!((small.width, small.height), (1280, 720));
+        assert_eq!(small.rgba.len(), 1280 * 720 * 4);
+
+        let tiny = VideoFrame {
+            width: 640,
+            height: 480,
+            rgba: vec![0; 640 * 480 * 4],
+        };
+        assert_eq!(downscale(tiny).width, 640);
+    }
+}
