@@ -215,6 +215,27 @@ impl Client {
         .map(drop)
     }
 
+    /// The named art assets uploaded for an application (used by games'
+    /// Rich Presence).
+    pub async fn application_assets(&self, application: &str) -> Result<Vec<ApplicationAsset>> {
+        self.get(&format!("/oauth2/applications/{application}/assets"))
+            .await
+    }
+
+    /// Proxies external image URLs so they can be used in a presence.
+    pub async fn external_assets(
+        &self,
+        application: &str,
+        urls: &[String],
+    ) -> Result<Vec<ExternalAsset>> {
+        self.send_json(
+            Method::POST,
+            &format!("/applications/{application}/external-assets"),
+            serde_json::json!({ "urls": urls }),
+        )
+        .await
+    }
+
     /// Sends a friend request by username.
     pub async fn send_friend_request(&self, username: &str) -> Result<()> {
         self.request_raw(
@@ -527,6 +548,20 @@ fn encode_path(segment: &str) -> String {
 struct RateLimitBody {
     retry_after: f64,
     global: bool,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct ApplicationAsset {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct ExternalAsset {
+    pub url: String,
+    pub external_asset_path: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

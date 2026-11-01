@@ -48,6 +48,9 @@ pub struct Session {
     pub connection: ConnectionState,
     /// Channels with a history request in flight.
     loading: std::collections::HashSet<Snowflake>,
+    /// The activity a game reported over local RPC, by connection.
+    game_activity: Option<(u64, serde_json::Value)>,
+    _rpc: Option<Task<()>>,
     _pump: Task<()>,
 }
 
@@ -94,6 +97,8 @@ impl Session {
             gateway,
             connection: ConnectionState::Connecting,
             loading: Default::default(),
+            game_activity: None,
+            _rpc: None,
             _pump: pump,
         }
     }
@@ -119,6 +124,7 @@ impl Session {
                         .update_token(ready.user.user.id, token)
                         .ok();
                 }
+                let is_ready = matches!(event, Event::Ready(_));
                 if matches!(event, Event::Ready(_) | Event::Resumed) {
                     self.connection = ConnectionState::Ready;
                     if matches!(event, Event::Resumed) {
@@ -135,6 +141,13 @@ impl Session {
                     cx.emit(notification);
                 }
                 let change = self.store.apply(event);
+                if is_ready {
+                    self.start_rpc(cx);
+                    // Re-assert presence after (re)identifying.
+                    if self.game_activity.is_some() {
+                        self.push_presence(cx);
+                    }
+                }
                 if change != Change::None {
                     cx.emit(SessionEvent::Changed(change));
                     cx.notify();
@@ -452,7 +465,26 @@ impl Session {
         self.store.settings.status = Some(status_name.to_owned());
         self.store.settings.custom_status = custom.clone();
 
-        let activities: Vec<Activity> = custom
+        self.push_presence(cx);
+
+        let body = crabcord_api::proto::encode_status_update(status_name, custom.as_ref());
+        let client = self.client.clone();
+        self.fire(cx, async move { client.patch_settings_proto(body).await });
+    }
+
+    /// Sends the current status, custom status and game activity to the
+    /// gateway and mirrors it locally.
+    fn push_presence(&mut self, cx: &mut Context<Self>) {
+        let status = match self.store.settings.status.as_deref() {
+            Some("idle") => Status::Idle,
+            Some("dnd") => Status::Dnd,
+            Some("invisible") => Status::Invisible,
+            _ => Status::Online,
+        };
+        let mut activities: Vec<Activity> = self
+            .store
+            .settings
+            .custom_status
             .as_ref()
             .filter(|c| !c.text.is_empty() || c.emoji_name.is_some())
             .map(|c| Activity {
@@ -468,9 +500,19 @@ impl Session {
             })
             .into_iter()
             .collect();
+        let mut raw: Vec<serde_json::Value> = activities
+            .iter()
+            .filter_map(|a| serde_json::to_value(a).ok())
+            .collect();
+        if let Some((_, game)) = &self.game_activity {
+            raw.push(game.clone());
+            if let Ok(typed) = serde_json::from_value::<Activity>(game.clone()) {
+                activities.push(typed);
+            }
+        }
         self.gateway.send(Command::UpdatePresence {
             status,
-            activities: activities.clone(),
+            activities: raw,
             afk: false,
         });
         let me = self.store.my_id();
@@ -485,10 +527,77 @@ impl Session {
         );
         cx.emit(SessionEvent::Changed(Change::Presences));
         cx.notify();
+    }
 
-        let body = crabcord_api::proto::encode_status_update(status_name, custom.as_ref());
-        let client = self.client.clone();
-        self.fire(cx, async move { client.patch_settings_proto(body).await });
+    /// Starts the local Rich Presence server once we know who we are.
+    fn start_rpc(&mut self, cx: &mut Context<Self>) {
+        if self._rpc.is_some() {
+            return;
+        }
+        let Some(me) = self.store.me.as_ref() else {
+            return;
+        };
+        let user = serde_json::json!({
+            "id": me.user.id,
+            "username": me.user.username,
+            "discriminator": me.user.discriminator,
+            "global_name": me.user.global_name,
+            "avatar": me.user.avatar,
+            "bot": false,
+        });
+        let mut events = crabcord_rpc::spawn(reqwest_client::runtime().handle(), user);
+        self._rpc = Some(cx.spawn(async move |this, cx| {
+            while let Some(event) = events.recv().await {
+                if this
+                    .update(cx, |this, cx| this.on_rpc_event(event, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn on_rpc_event(&mut self, event: crabcord_rpc::RpcEvent, cx: &mut Context<Self>) {
+        match event {
+            crabcord_rpc::RpcEvent::SetActivity {
+                connection,
+                application_id,
+                activity: Some(activity),
+            } => {
+                let client = self.client.clone();
+                cx.spawn(async move |this, cx| {
+                    let activity = on_tokio(async move {
+                        let mut activity =
+                            crabcord_rpc::to_gateway_activity(&application_id, &activity);
+                        resolve_assets(&client, &application_id, &mut activity).await;
+                        activity
+                    })
+                    .await;
+                    this.update(cx, |this, cx| {
+                        this.game_activity = Some((connection, activity));
+                        this.push_presence(cx);
+                    })
+                    .ok();
+                })
+                .detach();
+            }
+            crabcord_rpc::RpcEvent::SetActivity {
+                connection,
+                activity: None,
+                ..
+            }
+            | crabcord_rpc::RpcEvent::Disconnected { connection } => {
+                if self
+                    .game_activity
+                    .as_ref()
+                    .is_some_and(|(c, _)| *c == connection)
+                {
+                    self.game_activity = None;
+                    self.push_presence(cx);
+                }
+            }
+        }
     }
 
     pub fn relationship_action(&mut self, action: RelationshipAction, cx: &mut Context<Self>) {
@@ -576,5 +685,55 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         self.gateway.shutdown();
+    }
+}
+
+/// Rich Presence images arrive as asset names or URLs; the gateway wants
+/// asset IDs or `mp:` media proxy paths.
+async fn resolve_assets(client: &Client, application: &str, activity: &mut serde_json::Value) {
+    let Some(assets) = activity.get_mut("assets").and_then(|a| a.as_object_mut()) else {
+        return;
+    };
+    let keys = ["large_image", "small_image"];
+    let values: Vec<(&str, String)> = keys
+        .iter()
+        .filter_map(|key| Some((*key, assets.get(*key)?.as_str()?.to_owned())))
+        .collect();
+    if values.is_empty() {
+        return;
+    }
+    let urls: Vec<String> = values
+        .iter()
+        .filter(|(_, v)| v.starts_with("http://") || v.starts_with("https://"))
+        .map(|(_, v)| v.clone())
+        .collect();
+    let external = if urls.is_empty() {
+        Vec::new()
+    } else {
+        client
+            .external_assets(application, &urls)
+            .await
+            .unwrap_or_default()
+    };
+    let named = if values
+        .iter()
+        .any(|(_, v)| !v.starts_with("http") && !v.starts_with("mp:"))
+    {
+        client
+            .application_assets(application)
+            .await
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    for (key, value) in values {
+        let resolved = if let Some(asset) = external.iter().find(|a| a.url == value) {
+            Some(format!("mp:{}", asset.external_asset_path))
+        } else {
+            named.iter().find(|a| a.name == value).map(|a| a.id.clone())
+        };
+        if let Some(resolved) = resolved {
+            assets.insert(key.to_owned(), serde_json::Value::String(resolved));
+        }
     }
 }

@@ -1302,6 +1302,7 @@ dependencies = [
  "crabcord-gateway",
  "crabcord-login",
  "crabcord-markdown",
+ "crabcord-rpc",
  "crabcord-store",
  "dirs 7.0.0",
  "emojis",
@@ -1365,6 +1366,16 @@ dependencies = [
 [[package]]
 name = "crabcord-markdown"
 version = "0.1.0"
+
+[[package]]
+name = "crabcord-rpc"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
 
 [[package]]
 name = "crabcord-store"

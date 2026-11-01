@@ -14,6 +14,7 @@ crabcord-api = { path = "crates/api" }
 crabcord-gateway = { path = "crates/gateway" }
 crabcord-login = { path = "crates/login" }
 crabcord-markdown = { path = "crates/markdown" }
+crabcord-rpc = { path = "crates/rpc" }
 crabcord-store = { path = "crates/store" }
 
 anyhow = "1.0.104"

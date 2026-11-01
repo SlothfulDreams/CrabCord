@@ -13,6 +13,7 @@ crabcord-api.workspace = true
 crabcord-gateway.workspace = true
 crabcord-login.workspace = true
 crabcord-markdown.workspace = true
+crabcord-rpc.workspace = true
 crabcord-store.workspace = true
 dirs = "7.0.0"
 emojis = "0.9.1"

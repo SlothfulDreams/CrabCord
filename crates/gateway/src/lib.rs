@@ -11,7 +11,7 @@ mod events;
 
 use std::collections::HashMap;
 
-use crabcord_api::models::{Activity, Status};
+use crabcord_api::models::Status;
 use crabcord_api::{ClientProperties, Snowflake};
 use serde::Serialize;
 use serde_json::json;
@@ -40,7 +40,9 @@ pub enum GatewayEvent {
 pub enum Command {
     UpdatePresence {
         status: Status,
-        activities: Vec<Activity>,
+        /// Raw activities, since game-provided ones carry fields the typed
+        /// model doesn't (metadata, secrets...).
+        activities: Vec<serde_json::Value>,
         afk: bool,
     },
     UpdateVoiceState {
