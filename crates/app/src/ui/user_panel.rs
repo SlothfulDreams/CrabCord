@@ -20,6 +20,19 @@ use crate::session::Session;
 use crate::theme::palette;
 use crate::voice::VoiceStatus;
 
+/// A small icon-only button that tints the icon `hover_color` on hover.
+fn icon_button(id: &'static str, icon: IconName, color: Hsla, hover_color: Hsla) -> Stateful<Div> {
+    let palette = palette();
+    div()
+        .id(id)
+        .p_1p5()
+        .rounded_md()
+        .cursor_pointer()
+        .text_color(color)
+        .hover(move |s| s.bg(palette.hover).text_color(hover_color))
+        .child(Icon::new(icon).size_4())
+}
+
 pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
     let palette = palette();
     let state = session.read(cx);
@@ -110,19 +123,12 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
                   active: bool,
                   action: fn(&mut Session, &mut Context<Session>)| {
         let session = session.clone();
-        div()
-            .id(id)
-            .p_1p5()
-            .rounded_md()
-            .cursor_pointer()
-            .text_color(if active {
-                palette.danger
-            } else {
-                palette.text_muted
-            })
-            .hover(|s| s.bg(palette.hover))
-            .child(Icon::new(icon).size_4())
-            .on_click(move |_, _, cx| session.update(cx, action))
+        let color = if active {
+            palette.danger
+        } else {
+            palette.text_muted
+        };
+        icon_button(id, icon, color, color).on_click(move |_, _, cx| session.update(cx, action))
     };
     let mute_button = toggle(
         "toggle-mute",
@@ -158,27 +164,18 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
         .child(mute_button)
         .child(deafen_button)
         .child(
-            div()
-                .id("open-settings")
-                .p_1p5()
-                .rounded_md()
-                .cursor_pointer()
-                .text_color(palette.text_muted)
-                .hover(|s| s.bg(palette.hover).text_color(palette.text))
-                .child(Icon::new(IconName::Settings).size_4())
-                .on_click(|_, window, cx| {
-                    window.dispatch_action(Box::new(crate::actions::OpenSettings), cx)
-                }),
+            icon_button(
+                "open-settings",
+                IconName::Settings,
+                palette.text_muted,
+                palette.text,
+            )
+            .on_click(|_, window, cx| {
+                window.dispatch_action(Box::new(crate::actions::OpenSettings), cx)
+            }),
         )
         .child(
-            div()
-                .id("logout")
-                .p_1p5()
-                .rounded_md()
-                .cursor_pointer()
-                .text_color(palette.text_muted)
-                .hover(|s| s.bg(palette.hover).text_color(palette.text))
-                .child(Icon::new(IconName::LogOut).size_4())
+            icon_button("logout", IconName::LogOut, palette.text_muted, palette.text)
                 .on_click(move |_, _, cx| logout_session.update(cx, |s, cx| s.logout(cx))),
         );
 
@@ -196,16 +193,14 @@ fn video_button(session: &Entity<Session>, sending: bool) -> AnyElement {
     let palette = palette();
     let session = session.clone();
     if sending {
-        return div()
-            .id("stop-video")
-            .p_1p5()
-            .rounded_md()
-            .cursor_pointer()
-            .text_color(palette.online)
-            .hover(|s| s.bg(palette.hover))
-            .child(Icon::new(IconName::Video).size_4())
-            .on_click(move |_, _, cx| session.update(cx, |s, cx| s.set_video(None, cx)))
-            .into_any_element();
+        return icon_button(
+            "stop-video",
+            IconName::Video,
+            palette.online,
+            palette.online,
+        )
+        .on_click(move |_, _, cx| session.update(cx, |s, cx| s.set_video(None, cx)))
+        .into_any_element();
     }
     Button::new("start-video")
         .ghost()
@@ -308,15 +303,13 @@ fn render_voice_panel(session: &Entity<Session>, cx: &App) -> Option<impl IntoEl
             )
             .child(video_button(session, call.video_source.is_some()))
             .child(
-                div()
-                    .id("leave-voice")
-                    .p_1p5()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .text_color(palette.text_muted)
-                    .hover(|s| s.bg(palette.hover).text_color(palette.danger))
-                    .child(Icon::new(IconName::PhoneOff).size_4())
-                    .on_click(move |_, _, cx| leave.update(cx, |s, cx| s.leave_voice(cx))),
+                icon_button(
+                    "leave-voice",
+                    IconName::PhoneOff,
+                    palette.text_muted,
+                    palette.danger,
+                )
+                .on_click(move |_, _, cx| leave.update(cx, |s, cx| s.leave_voice(cx))),
             ),
     )
 }

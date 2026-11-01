@@ -1,6 +1,8 @@
 //! The second column: a guild's channels or the DM list, with the user panel
 //! at the bottom.
 
+use std::collections::HashSet;
+
 use crabcord_api::Snowflake;
 use crabcord_api::models::{Channel, ChannelType};
 use crabcord_store::Store;
@@ -29,6 +31,21 @@ pub fn channel_icon(kind: ChannelType) -> IconName {
     }
 }
 
+/// The title strip above a channel list.
+fn sidebar_header(title: impl IntoElement) -> Div {
+    let palette = palette();
+    div()
+        .flex_none()
+        .h(px(48.))
+        .px_4()
+        .flex()
+        .items_center()
+        .border_b_1()
+        .border_color(palette.rail)
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(title)
+}
+
 /// Callbacks for the guild channel list.
 pub struct ChannelListHandlers {
     pub on_select: SelectChannel,
@@ -40,9 +57,9 @@ pub fn render_guild_sidebar(
     store: &Store,
     guild_id: Snowflake,
     selected: Option<Snowflake>,
-    collapsed: &std::collections::HashSet<Snowflake>,
+    collapsed: &HashSet<Snowflake>,
     handlers: ChannelListHandlers,
-    speaking: &std::collections::HashSet<Snowflake>,
+    speaking: &HashSet<Snowflake>,
 ) -> Div {
     let ChannelListHandlers {
         on_select,
@@ -53,16 +70,7 @@ pub fn render_guild_sidebar(
     let Some(guild) = store.guilds.get(&guild_id) else {
         return div();
     };
-    let header = div()
-        .flex_none()
-        .h(px(48.))
-        .px_4()
-        .flex()
-        .items_center()
-        .border_b_1()
-        .border_color(palette.rail)
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(div().truncate().child(guild.properties.name.clone()));
+    let header = sidebar_header(div().truncate().child(guild.properties.name.clone()));
 
     let mut rows: Vec<AnyElement> = Vec::new();
     for group in store.channel_groups(guild_id) {
@@ -304,16 +312,7 @@ pub fn render_dm_sidebar(
     on_friends: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Div {
     let palette = palette();
-    let header = div()
-        .flex_none()
-        .h(px(48.))
-        .px_4()
-        .flex()
-        .items_center()
-        .border_b_1()
-        .border_color(palette.rail)
-        .font_weight(FontWeight::SEMIBOLD)
-        .child("Direct Messages");
+    let header = sidebar_header("Direct Messages");
 
     let pending = store
         .relationships
