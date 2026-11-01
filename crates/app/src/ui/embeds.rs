@@ -4,7 +4,7 @@ use crabcord_api::models::{Embed, EmbedMedia};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::chat::fit;
+use super::chat::{fit, proxied_image};
 use super::markdown::{LinkTarget, MarkdownContext, render_markdown};
 use crate::theme::{hex, palette};
 
@@ -180,16 +180,12 @@ pub fn render_embed(embed: &Embed, index: usize, cx: &MarkdownContext, app: &App
 
 pub fn render_media(media: &EmbedMedia, max_w: u32, max_h: u32) -> impl IntoElement {
     let palette = palette();
-    let (w, h) = fit(
-        media.width.unwrap_or(max_w),
-        media.height.unwrap_or(max_h),
-        max_w,
-        max_h,
-    );
+    let original = (media.width.unwrap_or(max_w), media.height.unwrap_or(max_h));
+    let (w, h) = fit(original.0, original.1, max_w, max_h);
     let url = media
         .proxy_url
         .as_deref()
-        .map(|proxy| crabcord_api::cdn::resized(proxy, w, h))
+        .map(|proxy| proxied_image(proxy, (w, h), original))
         .unwrap_or_else(|| media.url.clone());
     img(url)
         .w(px(w as f32))

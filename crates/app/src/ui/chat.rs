@@ -1303,16 +1303,15 @@ impl ChatView {
 fn render_attachment(attachment: &Attachment) -> AnyElement {
     let palette = palette();
     if attachment.is_image() && !attachment.is_spoiler() {
-        let (width, height) = fit(
+        let original = (
             attachment.width.unwrap_or(400),
             attachment.height.unwrap_or(300),
-            400,
-            300,
         );
-        let preview = img(crabcord_api::cdn::resized(
+        let (width, height) = fit(original.0, original.1, 400, 300);
+        let preview = img(proxied_image(
             &attachment.proxy_url,
-            width,
-            height,
+            (width, height),
+            original,
         ))
         .w(px(width as f32))
         .h(px(height as f32))
@@ -1453,6 +1452,17 @@ pub fn fit(w: u32, h: u32, max_w: u32, max_h: u32) -> (u32, u32) {
         ((w as f32) * scale).max(1.0) as u32,
         ((h as f32) * scale).max(1.0) as u32,
     )
+}
+
+/// The media proxy URL for an image shown at `(w, h)` logical pixels. It
+/// asks for twice that, for HiDPI screens, but never more than the original.
+pub fn proxied_image(
+    proxy_url: &str,
+    (w, h): (u32, u32),
+    (original_w, original_h): (u32, u32),
+) -> String {
+    let (w, h) = fit(w * 2, h * 2, original_w, original_h);
+    crabcord_api::cdn::resized(proxy_url, w, h)
 }
 
 fn format_size(bytes: u64) -> String {
