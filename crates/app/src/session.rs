@@ -367,6 +367,7 @@ impl Session {
                     return;
                 };
                 this.failed_loads.remove(&channel);
+                this.store.remember_users(&page);
                 let latest = this
                     .store
                     .channels

@@ -879,6 +879,25 @@ impl Store {
                 .is_some_and(|m| message.mention_roles.iter().any(|r| m.roles.contains(r)))
     }
 
+    /// Remembers the users that appear in fetched messages (authors,
+    /// mentions and reply authors), which the gateway never sends on its own.
+    /// Webhook authors are per-message names, so they aren't stored.
+    pub fn remember_users(&mut self, messages: &[Message]) {
+        for message in messages {
+            if message.webhook_id.is_none() {
+                self.users
+                    .entry(message.author.id)
+                    .or_insert_with(|| message.author.clone());
+            }
+            for user in &message.mentions {
+                self.users.entry(user.id).or_insert_with(|| user.clone());
+            }
+            if let Some(reply) = &message.referenced_message {
+                self.remember_users(std::slice::from_ref(reply));
+            }
+        }
+    }
+
     fn set_last_message(&mut self, channel: Snowflake, last_message_id: Option<Snowflake>) {
         if let Some(channel) = self.channels.get_mut(&channel) {
             channel.last_message_id = last_message_id;

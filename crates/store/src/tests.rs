@@ -244,3 +244,29 @@ fn notification_rules() {
     store.settings.status = Some("dnd".into());
     assert!(!store.should_notify(&dm));
 }
+
+#[test]
+fn fetched_messages_name_their_authors() {
+    let mut store = ready_store();
+    let page: Vec<Message> = serde_json::from_str(
+        r#"[{
+            "id": "30", "channel_id": "11", "content": "hi <@4>", "timestamp": "2026-01-01T00:00:00+00:00",
+            "author": {"id": "3", "username": "stranger", "global_name": "Stranger", "discriminator": "0"},
+            "mentions": [{"id": "4", "username": "pinged", "discriminator": "0"}],
+            "referenced_message": {
+                "id": "29", "channel_id": "11", "content": "first", "timestamp": "2026-01-01T00:00:00+00:00",
+                "author": {"id": "5", "username": "replied", "discriminator": "0"}
+            }
+        }, {
+            "id": "31", "channel_id": "11", "content": "hook", "timestamp": "2026-01-01T00:00:00+00:00",
+            "webhook_id": "99", "author": {"id": "6", "username": "Captain Hook", "discriminator": "0"}
+        }]"#,
+    )
+    .unwrap();
+    assert_eq!(store.display_name(None, Snowflake(3)), "Unknown User");
+    store.remember_users(&page);
+    assert_eq!(store.display_name(None, Snowflake(3)), "Stranger");
+    assert_eq!(store.display_name(None, Snowflake(4)), "pinged");
+    assert_eq!(store.display_name(None, Snowflake(5)), "replied");
+    assert_eq!(store.display_name(None, Snowflake(6)), "Unknown User");
+}

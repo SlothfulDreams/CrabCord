@@ -128,7 +128,11 @@ impl MessagePanel {
             .await;
             this.update(cx, |this, cx| {
                 this.state = match result {
-                    Ok((messages, total)) => State::Loaded { messages, total },
+                    Ok((messages, total)) => {
+                        this.session
+                            .update(cx, |session, _| session.store.remember_users(&messages));
+                        State::Loaded { messages, total }
+                    }
                     Err(err) => State::Failed(err.to_string()),
                 };
                 cx.notify();
