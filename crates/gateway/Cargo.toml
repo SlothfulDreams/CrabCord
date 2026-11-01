@@ -11,6 +11,7 @@ chrono = { version = "0.4.45", default-features = false, features = ["serde", "s
 crabcord-api.workspace = true
 futures-util = "0.3.34"
 rand = "0.10.3"
+rustls = { version = "0.23.46", default-features = false, features = ["aws-lc-rs", "std"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["raw_value"] }
 thiserror = "2.0.21"

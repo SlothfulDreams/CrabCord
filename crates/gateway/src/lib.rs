@@ -146,6 +146,9 @@ impl Gateway {
         token: String,
         properties: ClientProperties,
     ) -> (Self, mpsc::UnboundedReceiver<GatewayEvent>) {
+        // Several TLS backends end up enabled in the dependency tree, so
+        // rustls can't choose one for the WebSocket on its own.
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let (event_tx, event_rx) = mpsc::unbounded_channel();
         let (command_tx, command_rx) = mpsc::unbounded_channel();
         let runner = connection::Runner::new(token, properties, event_tx, command_rx);

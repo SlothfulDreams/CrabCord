@@ -90,6 +90,9 @@ impl VoiceConnection {
         audio: AudioConfig,
         control: Arc<AudioControl>,
     ) -> (Self, mpsc::UnboundedReceiver<VoiceEvent>) {
+        // Several TLS backends end up enabled in the dependency tree, so
+        // rustls can't choose one for the WebSocket on its own.
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let (events, receiver) = mpsc::unbounded_channel();
         let (commands, command_rx) = mpsc::unbounded_channel();
         let task_control = control.clone();
