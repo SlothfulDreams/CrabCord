@@ -169,6 +169,8 @@ impl ChatView {
                             }
                         }
                         Change::Typing(id) if *id == this.channel => this.watch_typing(cx),
+                        // Newly loaded members change author names and colours.
+                        Change::Members(guild) if this.guild(cx) == Some(*guild) => cx.notify(),
                         Change::Ready => this.rebuild_rows(cx),
                         _ => {}
                     }
@@ -204,6 +206,11 @@ impl ChatView {
 
     pub fn channel(&self) -> Snowflake {
         self.channel
+    }
+
+    fn guild(&self, cx: &App) -> Option<Snowflake> {
+        let store = &self.session.read(cx).store;
+        store.channels.get(&self.channel).and_then(|c| c.guild_id)
     }
 
     fn store<'a>(&self, cx: &'a App) -> &'a Store {

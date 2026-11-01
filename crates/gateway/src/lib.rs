@@ -113,11 +113,12 @@ impl Command {
             } => {
                 let mut d = json!({
                     "guild_id": [guild_id],
-                    "limit": limit,
                     "presences": presences,
                 });
+                // `limit` only applies to a query.
                 if user_ids.is_empty() {
                     d["query"] = json!(query.as_deref().unwrap_or(""));
+                    d["limit"] = json!(limit);
                 } else {
                     d["user_ids"] = json!(user_ids);
                 }

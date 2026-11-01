@@ -91,6 +91,8 @@ pub struct Session {
     _voice_events: Option<Task<()>>,
     /// Channel → newest read message, waiting to be sent to Discord.
     pending_acks: HashMap<Snowflake, Snowflake>,
+    /// Guild members already asked for, so each is requested only once.
+    requested_members: HashSet<(Snowflake, Snowflake)>,
     /// Guild → subscription last sent with opcode 37.
     subscriptions: HashMap<Snowflake, GuildSubscription>,
     ack_flush: Option<Task<()>>,
@@ -163,6 +165,7 @@ impl Session {
             loading: Default::default(),
             failed_loads: HashMap::new(),
             pending_acks: HashMap::new(),
+            requested_members: HashSet::new(),
             subscriptions: HashMap::new(),
             ack_flush: None,
             voice: None,
@@ -368,6 +371,7 @@ impl Session {
                 };
                 this.failed_loads.remove(&channel);
                 this.store.remember_users(&page);
+                this.request_missing_members(channel, &page);
                 let latest = this
                     .store
                     .channels
@@ -390,6 +394,35 @@ impl Session {
             .ok();
         })
         .detach();
+    }
+
+    /// Asks the gateway for the members behind messages we have no member
+    /// data for, so their names get nicknames and role colours. Message
+    /// history from the REST API doesn't include members; the web client
+    /// fills them in the same way.
+    fn request_missing_members(&mut self, channel: Snowflake, messages: &[Message]) {
+        let Some(guild) = self.store.channels.get(&channel).and_then(|c| c.guild_id) else {
+            return;
+        };
+        let mut missing: Vec<Snowflake> = Vec::new();
+        for message in messages.iter().filter(|m| m.webhook_id.is_none()) {
+            let user = message.author.id;
+            if self.store.member(guild, user).is_none()
+                && self.requested_members.insert((guild, user))
+            {
+                missing.push(user);
+            }
+        }
+        // Discord accepts at most 100 user IDs per request.
+        for user_ids in missing.chunks(100) {
+            self.gateway.send(Command::RequestGuildMembers {
+                guild_id: guild,
+                user_ids: user_ids.to_vec(),
+                query: None,
+                limit: 0,
+                presences: false,
+            });
+        }
     }
 
     pub fn send_message(
