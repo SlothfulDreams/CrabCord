@@ -196,6 +196,52 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// Camera / screen share menu, or a stop button while sending.
+fn video_button(session: &Entity<Session>, sending: bool) -> AnyElement {
+    let palette = palette();
+    let session = session.clone();
+    if sending {
+        return div()
+            .id("stop-video")
+            .p_1p5()
+            .rounded_md()
+            .cursor_pointer()
+            .text_color(palette.online)
+            .hover(|s| s.bg(palette.hover))
+            .child(Icon::new(IconName::Video).size_4())
+            .on_click(move |_, _, cx| session.update(cx, |s, cx| s.set_video(None, cx)))
+            .into_any_element();
+    }
+    Button::new("start-video")
+        .ghost()
+        .icon(Icon::new(IconName::Video))
+        .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
+            let mut menu = menu;
+            let sources = crabcord_voice::capture::cameras()
+                .into_iter()
+                .map(|s| (format!("Camera: {}", s.name), s.source))
+                .chain(
+                    crabcord_voice::capture::screens()
+                        .into_iter()
+                        .map(|s| (format!("Share screen: {}", s.name), s.source)),
+                );
+            let mut any = false;
+            for (label, source) in sources {
+                any = true;
+                let session = session.clone();
+                menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                    let source = source.clone();
+                    session.update(cx, |s, cx| s.set_video(Some(source), cx));
+                }));
+            }
+            if !any {
+                menu = menu.item(PopupMenuItem::new("No cameras or screens found").disabled(true));
+            }
+            menu
+        })
+        .into_any_element()
+}
+
 /// "Voice Connected" box shown while in a call.
 fn render_voice_panel(session: &Entity<Session>, cx: &App) -> Option<impl IntoElement> {
     let palette = palette();
@@ -267,6 +313,7 @@ fn render_voice_panel(session: &Entity<Session>, cx: &App) -> Option<impl IntoEl
                             .child(location),
                     ),
             )
+            .child(video_button(session, call.video_source.is_some()))
             .child(
                 div()
                     .id("leave-voice")

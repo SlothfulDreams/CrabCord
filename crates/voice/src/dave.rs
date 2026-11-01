@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 use std::num::NonZeroU16;
 
-use davey::{DaveSession, MediaType, ProposalsOperationType};
+use davey::{Codec, DaveSession, MediaType, ProposalsOperationType};
 use serde_json::{Value, json};
 
 /// Highest DAVE protocol version this client implements.
@@ -263,6 +263,32 @@ impl Dave {
                     return None;
                 }
                 session.encrypt_opus(frame).ok().map(|f| f.into_owned())
+            }
+            _ => Some(frame.to_vec()),
+        }
+    }
+
+    /// Encrypts an outgoing H.264 access unit.
+    pub fn encrypt_video(&mut self, frame: &[u8]) -> Option<Vec<u8>> {
+        match &mut self.session {
+            Some(session) if self.protocol_version > 0 => {
+                if !session.can_encrypt() {
+                    return None;
+                }
+                session
+                    .encrypt(MediaType::VIDEO, Codec::H264, frame)
+                    .ok()
+                    .map(|f| f.into_owned())
+            }
+            _ => Some(frame.to_vec()),
+        }
+    }
+
+    /// Decrypts an incoming H.264 access unit from `user`.
+    pub fn decrypt_video(&mut self, user: u64, frame: &[u8]) -> Option<Vec<u8>> {
+        match &mut self.session {
+            Some(session) if self.protocol_version > 0 => {
+                session.decrypt(user, MediaType::VIDEO, frame).ok()
             }
             _ => Some(frame.to_vec()),
         }

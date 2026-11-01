@@ -13,9 +13,11 @@ use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 
 use crate::audio::{AudioConfig, AudioControl, AudioEngine, Captured, FRAME_SAMPLES};
+use crate::capture::{self, Capture, VideoSource};
 use crate::dave::{self, Dave, Outgoing};
 use crate::discovery;
 use crate::rtp::{self, Mode, Transport};
+use crate::video::{self, Depacketizer, VideoDecoder, VideoEncoder, VideoFrame};
 
 mod op {
     pub const IDENTIFY: u8 = 0;
@@ -26,6 +28,7 @@ mod op {
     pub const SPEAKING: u8 = 5;
     pub const HELLO: u8 = 8;
     pub const CLIENTS_CONNECT: u8 = 11;
+    pub const VIDEO: u8 = 12;
     pub const CLIENT_DISCONNECT: u8 = 13;
 }
 
@@ -55,12 +58,22 @@ pub enum VoiceEvent {
     UserDisconnected(u64),
     /// The DAVE verification code changed (empty for transport-only calls).
     PrivacyCode(Option<String>),
+    /// A decoded video frame. `user_id` is our own ID for the local preview.
+    VideoFrame {
+        user_id: u64,
+        frame: Arc<VideoFrame>,
+    },
+    /// A user's camera or screen stopped.
+    VideoEnded(u64),
+    /// Starting our own video failed.
+    VideoError(String),
     Disconnected(String),
 }
 
 #[derive(Debug)]
 enum Command {
     Disconnect,
+    SetVideo(Option<VideoSource>),
 }
 
 /// Handle to a running voice connection. Dropping it disconnects.
@@ -91,6 +104,11 @@ impl VoiceConnection {
 
     pub fn disconnect(&self) {
         let _ = self.commands.send(Command::Disconnect);
+    }
+
+    /// Starts sending a camera or screen, or stops with `None`.
+    pub fn set_video(&self, source: Option<VideoSource>) {
+        let _ = self.commands.send(Command::SetVideo(source));
     }
 }
 
@@ -220,7 +238,8 @@ async fn run(
             "user_id": info.user_id.to_string(),
             "session_id": info.session_id,
             "token": info.token,
-            "video": false,
+            "video": true,
+            "streams": [{ "type": "video", "rid": "100", "quality": 100 }],
             "max_dave_protocol_version": dave::MAX_PROTOCOL_VERSION,
         }),
     )
@@ -228,6 +247,12 @@ async fn run(
 
     let ready = expect(&mut socket, op::READY, &mut dave).await?;
     let ssrc = ready["ssrc"].as_u64().unwrap_or(0) as u32;
+    let video_ssrc = ready["streams"][0]["ssrc"]
+        .as_u64()
+        .unwrap_or(u64::from(ssrc) + 1) as u32;
+    let rtx_ssrc = ready["streams"][0]["rtx_ssrc"]
+        .as_u64()
+        .unwrap_or(u64::from(ssrc) + 2) as u32;
     let modes: Vec<String> = serde_json::from_value(ready["modes"].clone()).unwrap_or_default();
     let mode = Mode::choose(&modes).ok_or("voice server offered no supported encryption mode")?;
     let server: SocketAddr = format!(
@@ -250,7 +275,18 @@ async fn run(
         json!({
             "protocol": "udp",
             "data": { "address": address, "port": port, "mode": mode.name() },
-            "codecs": [{ "name": "opus", "type": "audio", "priority": 1000, "payload_type": rtp::OPUS_PAYLOAD_TYPE }],
+            "codecs": [
+                { "name": "opus", "type": "audio", "priority": 1000, "payload_type": rtp::OPUS_PAYLOAD_TYPE },
+                {
+                    "name": "H264",
+                    "type": "video",
+                    "priority": 1000,
+                    "payload_type": video::H264_PAYLOAD_TYPE,
+                    "rtx_payload_type": video::H264_RTX_PAYLOAD_TYPE,
+                    "encode": true,
+                    "decode": true,
+                },
+            ],
         }),
     )
     .await?;
@@ -286,6 +322,11 @@ async fn run(
     let mut timestamp: u32 = rand::random();
     let mut seq_ack: i64 = -1;
     let mut users_by_ssrc: HashMap<u32, u64> = HashMap::new();
+    let mut video_users: HashMap<u32, u64> = HashMap::new();
+    let mut depacketizers: HashMap<u32, Depacketizer> = HashMap::new();
+    let mut decoders: HashMap<u32, VideoDecoder> = HashMap::new();
+    let mut outgoing_video = OutgoingVideo::new(video_ssrc);
+    let (captured_tx, mut captured_video) = mpsc::unbounded_channel::<VideoFrame>();
     let mut privacy_code = dave.privacy_code();
     let mut buffer = vec![0u8; 4096];
 
@@ -309,6 +350,41 @@ async fn run(
                         let _ = socket.close(None).await;
                         return Ok(());
                     }
+                    Some(Command::SetVideo(source)) => {
+                        let active = match source {
+                            Some(source) => {
+                                let sender = captured_tx.clone();
+                                let started = tokio::task::spawn_blocking(move || capture::start(source, 30, sender))
+                                    .await
+                                    .map_err(|e| e.to_string())
+                                    .and_then(|r| r);
+                                match started.and_then(|capture| VideoEncoder::new(2_500_000, 30.0).map(|e| (capture, e))) {
+                                    Ok((capture, encoder)) => {
+                                        outgoing_video.start(capture, encoder);
+                                        true
+                                    }
+                                    Err(err) => {
+                                        let _ = events.send(VoiceEvent::VideoError(err));
+                                        false
+                                    }
+                                }
+                            }
+                            None => {
+                                outgoing_video.stop();
+                                let _ = events.send(VoiceEvent::VideoEnded(info.user_id));
+                                false
+                            }
+                        };
+                        send_json(&mut socket, op::VIDEO, video_payload(ssrc, video_ssrc, rtx_ssrc, active)).await?;
+                    }
+                }
+            }
+            frame = captured_video.recv() => {
+                let Some(frame) = frame else { continue };
+                let frame = Arc::new(frame);
+                let _ = events.send(VoiceEvent::VideoFrame { user_id: info.user_id, frame: frame.clone() });
+                for packet in outgoing_video.encode(&frame, &mut dave, &mut transport) {
+                    let _ = udp.send_to(&packet, server).await;
                 }
             }
             captured = frames.recv() => {
@@ -341,6 +417,28 @@ async fn run(
                     continue;
                 }
                 let Ok(rtp_packet) = transport.open(packet) else { continue };
+                if rtp_packet.payload_type == video::H264_PAYLOAD_TYPE {
+                    let Some(user) = video_users.get(&rtp_packet.ssrc).copied() else { continue };
+                    let complete = depacketizers.entry(rtp_packet.ssrc).or_default().push(
+                        rtp_packet.sequence,
+                        rtp_packet.timestamp,
+                        rtp_packet.marker,
+                        &rtp_packet.payload,
+                    );
+                    let Some(access_unit) = complete else { continue };
+                    let Some(access_unit) = dave.decrypt_video(user, &access_unit) else { continue };
+                    let decoder = match decoders.entry(rtp_packet.ssrc) {
+                        std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                        std::collections::hash_map::Entry::Vacant(entry) => match VideoDecoder::new() {
+                            Ok(decoder) => entry.insert(decoder),
+                            Err(_) => continue,
+                        },
+                    };
+                    if let Some(frame) = decoder.decode(&access_unit) {
+                        let _ = events.send(VoiceEvent::VideoFrame { user_id: user, frame: Arc::new(frame) });
+                    }
+                    continue;
+                }
                 if rtp_packet.payload_type != rtp::OPUS_PAYLOAD_TYPE {
                     continue;
                 }
@@ -369,6 +467,28 @@ async fn run(
                                     users_by_ssrc.insert(speaking_ssrc, user);
                                     let speaking = data["speaking"].as_u64().unwrap_or(0) != 0;
                                     let _ = events.send(VoiceEvent::Speaking { user_id: user, speaking });
+                                }
+                            }
+                            op::VIDEO => {
+                                let user = data["user_id"].as_str().and_then(|u| u.parse::<u64>().ok());
+                                let Some(user) = user else { continue };
+                                if let Some(audio) = data["audio_ssrc"].as_u64() {
+                                    users_by_ssrc.insert(audio as u32, user);
+                                }
+                                let video = data["video_ssrc"].as_u64().unwrap_or(0) as u32;
+                                let active = data["streams"]
+                                    .as_array()
+                                    .is_none_or(|streams| streams.iter().any(|s| s["active"].as_bool().unwrap_or(true)));
+                                if video != 0 && active {
+                                    video_users.insert(video, user);
+                                } else {
+                                    let gone: Vec<u32> = video_users.iter().filter(|(_, u)| **u == user).map(|(s, _)| *s).collect();
+                                    for ssrc in gone {
+                                        video_users.remove(&ssrc);
+                                        depacketizers.remove(&ssrc);
+                                        decoders.remove(&ssrc);
+                                    }
+                                    let _ = events.send(VoiceEvent::VideoEnded(user));
                                 }
                             }
                             op::CLIENTS_CONNECT => {
@@ -409,5 +529,104 @@ async fn run(
                 }
             }
         }
+    }
+}
+
+fn video_payload(audio_ssrc: u32, video_ssrc: u32, rtx_ssrc: u32, active: bool) -> Value {
+    json!({
+        "audio_ssrc": audio_ssrc,
+        "video_ssrc": if active { video_ssrc } else { 0 },
+        "rtx_ssrc": if active { rtx_ssrc } else { 0 },
+        "streams": [{
+            "type": "video",
+            "rid": "100",
+            "ssrc": video_ssrc,
+            "active": active,
+            "quality": 100,
+            "rtx_ssrc": rtx_ssrc,
+            "max_bitrate": 2_500_000,
+            "max_framerate": 30,
+            "max_resolution": { "type": "fixed", "width": 1280, "height": 720 },
+        }],
+    })
+}
+
+/// Our camera or screen while it's being sent.
+struct OutgoingVideo {
+    ssrc: u32,
+    capture: Option<Capture>,
+    encoder: Option<VideoEncoder>,
+    sequence: u16,
+    started: std::time::Instant,
+    frames: u64,
+}
+
+impl OutgoingVideo {
+    fn new(ssrc: u32) -> Self {
+        Self {
+            ssrc,
+            capture: None,
+            encoder: None,
+            sequence: rand::random(),
+            started: std::time::Instant::now(),
+            frames: 0,
+        }
+    }
+
+    fn start(&mut self, capture: Capture, encoder: VideoEncoder) {
+        self.capture = Some(capture);
+        self.encoder = Some(encoder);
+        self.frames = 0;
+    }
+
+    fn stop(&mut self) {
+        self.capture = None;
+        self.encoder = None;
+    }
+
+    /// Encodes a frame into sealed RTP packets.
+    fn encode(
+        &mut self,
+        frame: &VideoFrame,
+        dave: &mut Dave,
+        transport: &mut Transport,
+    ) -> Vec<Vec<u8>> {
+        let Some(encoder) = &mut self.encoder else {
+            return Vec::new();
+        };
+        // Periodic keyframes let late joiners start decoding.
+        if self.frames.is_multiple_of(60) {
+            encoder.request_keyframe();
+        }
+        self.frames += 1;
+        let Ok(access_unit) = encoder.encode(frame) else {
+            return Vec::new();
+        };
+        if access_unit.is_empty() {
+            return Vec::new();
+        }
+        let Some(access_unit) = dave.encrypt_video(&access_unit) else {
+            return Vec::new();
+        };
+        let timestamp =
+            (self.started.elapsed().as_secs_f64() * f64::from(video::CLOCK_RATE)) as u32;
+        let payloads = video::packetize(&access_unit);
+        let last = payloads.len().saturating_sub(1);
+        payloads
+            .iter()
+            .enumerate()
+            .map(|(index, payload)| {
+                let packet = transport.seal_with(
+                    video::H264_PAYLOAD_TYPE,
+                    index == last,
+                    self.sequence,
+                    timestamp,
+                    self.ssrc,
+                    payload,
+                );
+                self.sequence = self.sequence.wrapping_add(1);
+                packet
+            })
+            .collect()
     }
 }

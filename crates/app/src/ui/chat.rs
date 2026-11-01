@@ -1619,6 +1619,11 @@ impl Render for ChatView {
                 this.add_paths(paths.paths().to_vec(), cx);
             }))
             .child(header)
+            .children(super::call::render_call_stage(
+                &self.session,
+                self.channel,
+                cx,
+            ))
             .child(
                 list(self.list.clone(), cx.processor(Self::render_row))
                     .flex_1()

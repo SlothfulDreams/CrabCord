@@ -1,5 +1,6 @@
 mod autocomplete;
 mod avatar;
+mod call;
 mod chat;
 mod embeds;
 mod emoji_picker;

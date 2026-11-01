@@ -38,6 +38,7 @@ gpui_kit::assets::icon_assets!(
         Trash,
         UserPlus,
         Users,
+        Video,
         Volume2,
         X
     ]

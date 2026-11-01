@@ -596,10 +596,34 @@ impl Session {
         self.fire(cx, async move { client.ring(channel).await });
     }
 
-    pub fn leave_voice(&mut self, cx: &mut Context<Self>) {
-        let Some(call) = self.voice.take() else {
+    pub fn set_video(
+        &mut self,
+        source: Option<crabcord_voice::VideoSource>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(call) = self.voice.as_mut() else {
             return;
         };
+        let active = source.is_some();
+        call.set_video(source);
+        let (guild_id, channel_id) = (call.guild_id, call.channel_id);
+        self.gateway.send(Command::UpdateVoiceState {
+            guild_id,
+            channel_id: Some(channel_id),
+            self_mute: self.voice_settings.muted(),
+            self_deaf: self.voice_settings.deafened(),
+            self_video: active,
+        });
+        cx.notify();
+    }
+
+    pub fn leave_voice(&mut self, cx: &mut Context<Self>) {
+        let Some(mut call) = self.voice.take() else {
+            return;
+        };
+        for (_, image) in call.videos.drain() {
+            cx.drop_image(image, None);
+        }
         self._voice_events = None;
         self.gateway.send(Command::UpdateVoiceState {
             guild_id: call.guild_id,

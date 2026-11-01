@@ -1,13 +1,24 @@
 //! Voice call state for the session: joining, the media connection and
 //! speaking indicators.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use crabcord_api::Snowflake;
 use crabcord_voice::audio::{AudioConfig, AudioControl};
-use crabcord_voice::{VoiceConnection, VoiceEvent, VoiceInfo};
+use crabcord_voice::{VideoFrame, VideoSource, VoiceConnection, VoiceEvent, VoiceInfo};
+use gpui_kit::RenderImage;
+
+/// Converts an RGBA frame to the BGRA image GPUI renders.
+fn to_render_image(frame: &VideoFrame) -> Option<Arc<RenderImage>> {
+    let mut bgra = frame.rgba.clone();
+    for pixel in bgra.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    let buffer = image::RgbaImage::from_raw(frame.width, frame.height, bgra)?;
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VoiceStatus {
@@ -24,6 +35,13 @@ pub struct VoiceCall {
     pub speaking: HashSet<Snowflake>,
     pub privacy_code: Option<String>,
     pub error: Option<String>,
+    /// Latest video frame from each user (including our own preview).
+    pub videos: HashMap<Snowflake, Arc<RenderImage>>,
+    /// What we're currently sending, if anything.
+    pub video_source: Option<VideoSource>,
+    pub video_error: Option<String>,
+    /// Replaced frames whose GPU textures must be released.
+    pub retired: Vec<Arc<RenderImage>>,
     session_id: Option<String>,
     server: Option<(String, String)>,
     connection: Option<VoiceConnection>,
@@ -38,6 +56,10 @@ impl VoiceCall {
             speaking: HashSet::new(),
             privacy_code: None,
             error: None,
+            videos: HashMap::new(),
+            video_source: None,
+            video_error: None,
+            retired: Vec::new(),
             session_id: None,
             server: None,
             connection: None,
@@ -82,6 +104,15 @@ impl VoiceCall {
         Some(events)
     }
 
+    /// Starts or stops sending video.
+    pub fn set_video(&mut self, source: Option<VideoSource>) {
+        self.video_error = None;
+        self.video_source = source.clone();
+        if let Some(connection) = &self.connection {
+            connection.set_video(source);
+        }
+    }
+
     /// Applies an event from the media connection. Returns false when the
     /// connection ended.
     pub fn apply(&mut self, event: VoiceEvent, me: Snowflake) -> bool {
@@ -110,10 +141,30 @@ impl VoiceCall {
             }
             VoiceEvent::UserConnected(_) => {}
             VoiceEvent::PrivacyCode(code) => self.privacy_code = code,
+            VoiceEvent::VideoFrame { user_id, frame } => {
+                if let Some(image) = to_render_image(&frame)
+                    && let Some(old) = self.videos.insert(Snowflake(user_id), image)
+                {
+                    self.retired.push(old);
+                }
+            }
+            VoiceEvent::VideoEnded(user) => {
+                self.retired.extend(self.videos.remove(&Snowflake(user)));
+                if Snowflake(user) == me {
+                    self.video_source = None;
+                }
+            }
+            VoiceEvent::VideoError(err) => {
+                self.video_source = None;
+                self.video_error = Some(err);
+            }
             VoiceEvent::Disconnected(reason) => {
                 tracing::info!("voice disconnected: {reason}");
                 self.connection = None;
                 self.speaking.clear();
+                self.retired
+                    .extend(self.videos.drain().map(|(_, image)| image));
+                self.video_source = None;
                 self.status = VoiceStatus::Requesting;
                 self.error = Some(reason);
                 return false;

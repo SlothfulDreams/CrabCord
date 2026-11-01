@@ -155,11 +155,17 @@ impl Depacketizer {
 }
 
 /// A decoded frame in RGBA.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct VideoFrame {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
+}
+
+impl std::fmt::Debug for VideoFrame {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "VideoFrame({}x{})", self.width, self.height)
+    }
 }
 
 pub struct VideoEncoder {

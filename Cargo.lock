@@ -1665,6 +1665,7 @@ dependencies = [
  "emojis",
  "gpui-kit",
  "gpui-pre-reqwest-client",
+ "image",
  "keyring",
  "serde",
  "serde_json",
