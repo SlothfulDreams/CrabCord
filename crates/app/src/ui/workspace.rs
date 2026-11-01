@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use crabcord_api::Snowflake;
 use crabcord_store::Change;
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -30,6 +31,11 @@ use crate::settings::AppSettings;
 use crate::theme::palette;
 use crabcord_api::SearchScope;
 use crabcord_api::models::ChannelType;
+
+/// Forum-style channels open a thread list instead of a chat.
+fn is_forum(kind: ChannelType) -> bool {
+    matches!(kind, ChannelType::GuildForum | ChannelType::GuildMedia)
+}
 
 pub struct Workspace {
     session: Entity<Session>,
@@ -155,7 +161,6 @@ impl Workspace {
                 }
             }
             SessionEvent::Error(message) => {
-                use gpui_kit::component::WindowExt as _;
                 window.push_notification(message.clone(), cx);
             }
             _ => {}
@@ -246,10 +251,7 @@ impl Workspace {
                         .is_none_or(|c| !self.collapsed_categories.contains(&c.id))
                 })
                 .flat_map(|g| g.channels)
-                .filter(|c| {
-                    c.kind.is_text_based()
-                        || matches!(c.kind, ChannelType::GuildForum | ChannelType::GuildMedia)
-                })
+                .filter(|c| c.kind.is_text_based() || is_forum(c.kind))
                 .map(|c| c.id)
                 .collect(),
             None => store.private_channels.clone(),
@@ -404,32 +406,16 @@ impl Workspace {
 
     fn open_channel(&mut self, channel: Snowflake, window: &mut Window, cx: &mut Context<Self>) {
         self.showing_friends = false;
-        let is_voice = self
-            .session
-            .read(cx)
-            .store
-            .channels
-            .get(&channel)
-            .is_some_and(|c| c.kind.is_voice());
+        let target = self.session.read(cx).store.channels.get(&channel);
+        let is_voice = target.is_some_and(|c| c.kind.is_voice());
+        let is_forum = target.is_some_and(|c| is_forum(c.kind));
+        let guild = target.and_then(|c| c.guild_id);
         if is_voice {
             self.session.update(cx, |s, cx| s.join_voice(channel, cx));
         }
         if self.current_channel(cx) == Some(channel) {
             return;
         }
-        let (guild, is_forum) = self
-            .session
-            .read(cx)
-            .store
-            .channels
-            .get(&channel)
-            .map(|c| {
-                (
-                    c.guild_id,
-                    matches!(c.kind, ChannelType::GuildForum | ChannelType::GuildMedia),
-                )
-            })
-            .unwrap_or_default();
         self.last_channel.insert(guild, channel);
         if let Some(guild) = guild {
             self.session.update(cx, |session, _| {
@@ -462,7 +448,6 @@ impl Workspace {
                     open_profile(this.session.clone(), *user, guild, window, cx);
                 }
                 ChatEvent::Notify(message) => {
-                    use gpui_kit::component::WindowExt as _;
                     window.push_notification(message.clone(), cx);
                 }
                 ChatEvent::StartCall => {
@@ -662,15 +647,14 @@ impl Render for Workspace {
             .friends
             .clone()
             .filter(|_| self.showing_friends && self.selected_guild.is_none());
-        let main = match (&self.chat, friends) {
-            (_, Some(friends)) => friends.into_any_element(),
-            (Some(chat), None) => chat.clone().into_any_element(),
-            (None, None) if self.forum.is_some() => self
-                .forum
-                .clone()
-                .map(|f| f.into_any_element())
-                .unwrap_or_else(|| div().into_any_element()),
-            (None, None) => div()
+        let main = if let Some(friends) = friends {
+            friends.into_any_element()
+        } else if let Some(chat) = &self.chat {
+            chat.clone().into_any_element()
+        } else if let Some(forum) = &self.forum {
+            forum.clone().into_any_element()
+        } else {
+            div()
                 .size_full()
                 .bg(palette.chat)
                 .flex()
@@ -678,7 +662,7 @@ impl Render for Workspace {
                 .justify_center()
                 .text_color(palette.text_faint)
                 .child("Pick a conversation to get started.")
-                .into_any_element(),
+                .into_any_element()
         };
 
         let switcher = self.switcher.as_ref().map(|(switcher, _)| {
