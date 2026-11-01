@@ -2,6 +2,7 @@
 //! audio engine, run as one task on the Tokio runtime.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -350,32 +351,23 @@ async fn run(
                         let _ = socket.close(None).await;
                         return Ok(());
                     }
-                    Some(Command::SetVideo(source)) => {
-                        let active = match source {
-                            Some(source) => {
-                                let sender = captured_tx.clone();
-                                let started = tokio::task::spawn_blocking(move || capture::start(source, 30, sender))
-                                    .await
-                                    .map_err(|e| e.to_string())
-                                    .and_then(|r| r);
-                                match started.and_then(|capture| VideoEncoder::new(2_500_000, 30.0).map(|e| (capture, e))) {
-                                    Ok((capture, encoder)) => {
-                                        outgoing_video.start(capture, encoder);
-                                        true
-                                    }
-                                    Err(err) => {
-                                        let _ = events.send(VoiceEvent::VideoError(err));
-                                        false
-                                    }
-                                }
+                    Some(Command::SetVideo(Some(source))) => {
+                        let active = match start_video(source, captured_tx.clone()).await {
+                            Ok((capture, encoder)) => {
+                                outgoing_video.start(capture, encoder);
+                                true
                             }
-                            None => {
-                                outgoing_video.stop();
-                                let _ = events.send(VoiceEvent::VideoEnded(info.user_id));
+                            Err(err) => {
+                                let _ = events.send(VoiceEvent::VideoError(err));
                                 false
                             }
                         };
                         send_json(&mut socket, op::VIDEO, video_payload(ssrc, video_ssrc, rtx_ssrc, active)).await?;
+                    }
+                    Some(Command::SetVideo(None)) => {
+                        outgoing_video.stop();
+                        let _ = events.send(VoiceEvent::VideoEnded(info.user_id));
+                        send_json(&mut socket, op::VIDEO, video_payload(ssrc, video_ssrc, rtx_ssrc, false)).await?;
                     }
                 }
             }
@@ -428,8 +420,8 @@ async fn run(
                     let Some(access_unit) = complete else { continue };
                     let Some(access_unit) = dave.decrypt_video(user, &access_unit) else { continue };
                     let decoder = match decoders.entry(rtp_packet.ssrc) {
-                        std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-                        std::collections::hash_map::Entry::Vacant(entry) => match VideoDecoder::new() {
+                        Entry::Occupied(entry) => entry.into_mut(),
+                        Entry::Vacant(entry) => match VideoDecoder::new() {
                             Ok(decoder) => entry.insert(decoder),
                             Err(_) => continue,
                         },
@@ -532,6 +524,21 @@ async fn run(
     }
 }
 
+const VIDEO_BITRATE: u32 = 2_500_000;
+const VIDEO_FPS: u32 = 30;
+
+/// Opens the capture source and an encoder for it.
+async fn start_video(
+    source: VideoSource,
+    frames: mpsc::UnboundedSender<VideoFrame>,
+) -> Result<(Capture, VideoEncoder), String> {
+    let capture = tokio::task::spawn_blocking(move || capture::start(source, VIDEO_FPS, frames))
+        .await
+        .map_err(|e| e.to_string())??;
+    let encoder = VideoEncoder::new(VIDEO_BITRATE, VIDEO_FPS as f32)?;
+    Ok((capture, encoder))
+}
+
 fn video_payload(audio_ssrc: u32, video_ssrc: u32, rtx_ssrc: u32, active: bool) -> Value {
     json!({
         "audio_ssrc": audio_ssrc,
@@ -544,8 +551,8 @@ fn video_payload(audio_ssrc: u32, video_ssrc: u32, rtx_ssrc: u32, active: bool) 
             "active": active,
             "quality": 100,
             "rtx_ssrc": rtx_ssrc,
-            "max_bitrate": 2_500_000,
-            "max_framerate": 30,
+            "max_bitrate": VIDEO_BITRATE,
+            "max_framerate": VIDEO_FPS,
             "max_resolution": { "type": "fixed", "width": 1280, "height": 720 },
         }],
     })

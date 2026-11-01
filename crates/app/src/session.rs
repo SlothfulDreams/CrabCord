@@ -604,17 +604,8 @@ impl Session {
         let Some(call) = self.voice.as_mut() else {
             return;
         };
-        let active = source.is_some();
         call.set_video(source);
-        let (guild_id, channel_id) = (call.guild_id, call.channel_id);
-        self.gateway.send(Command::UpdateVoiceState {
-            guild_id,
-            channel_id: Some(channel_id),
-            self_mute: self.voice_settings.muted(),
-            self_deaf: self.voice_settings.deafened(),
-            self_video: active,
-        });
-        cx.notify();
+        self.send_voice_state(cx);
     }
 
     pub fn leave_voice(&mut self, cx: &mut Context<Self>) {
@@ -667,7 +658,7 @@ impl Session {
                 channel_id: Some(call.channel_id),
                 self_mute: self.voice_settings.muted(),
                 self_deaf: self.voice_settings.deafened(),
-                self_video: false,
+                self_video: call.video_source.is_some(),
             });
         }
         cx.notify();

@@ -215,27 +215,25 @@ fn video_button(session: &Entity<Session>, sending: bool) -> AnyElement {
     Button::new("start-video")
         .ghost()
         .icon(Icon::new(IconName::Video))
-        .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
-            let mut menu = menu;
-            let sources = crabcord_voice::capture::cameras()
+        .dropdown_menu_with_anchor(Anchor::BottomRight, move |mut menu, _, _| {
+            let sources: Vec<_> = crabcord_voice::capture::cameras()
                 .into_iter()
                 .map(|s| (format!("Camera: {}", s.name), s.source))
                 .chain(
                     crabcord_voice::capture::screens()
                         .into_iter()
                         .map(|s| (format!("Share screen: {}", s.name), s.source)),
-                );
-            let mut any = false;
+                )
+                .collect();
+            if sources.is_empty() {
+                return menu.item(PopupMenuItem::new("No cameras or screens found").disabled(true));
+            }
             for (label, source) in sources {
-                any = true;
                 let session = session.clone();
                 menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
                     let source = source.clone();
                     session.update(cx, |s, cx| s.set_video(Some(source), cx));
                 }));
-            }
-            if !any {
-                menu = menu.item(PopupMenuItem::new("No cameras or screens found").disabled(true));
             }
             menu
         })

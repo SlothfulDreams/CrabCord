@@ -5,7 +5,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, Utc};
-use crabcord_api::models::{Attachment, Message, MessageReference, MessageType, Reaction};
+use crabcord_api::models::{
+    Attachment, Message, MessageReference, MessageType, Reaction, StickerItem,
+};
 use crabcord_api::{CreateMessage, Permissions, Snowflake};
 use crabcord_store::{Change, Store};
 use gpui_kit::assets::IconName;
@@ -1308,9 +1310,9 @@ fn render_attachment(attachment: &Attachment) -> AnyElement {
 
 /// Stickers render as images; Lottie stickers (vector animations) show
 /// their name instead.
-fn render_sticker(sticker: &crabcord_api::models::StickerItem) -> AnyElement {
+fn render_sticker(sticker: &StickerItem) -> AnyElement {
     let palette = palette();
-    if sticker.format_type == crabcord_api::models::StickerItem::FORMAT_LOTTIE {
+    if sticker.format_type == StickerItem::FORMAT_LOTTIE {
         return div()
             .p_2()
             .rounded_md()
