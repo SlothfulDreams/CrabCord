@@ -11,7 +11,7 @@ use crabcord_api::models::{
 use crabcord_api::{CreateMessage, Permissions, Snowflake};
 use crabcord_store::{Change, Store};
 use gpui_kit::assets::IconName;
-use gpui_kit::base::input::Position;
+use gpui_kit::base::input::{self, Position};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
@@ -461,6 +461,15 @@ fn composer_button(id: &'static str, icon: IconName) -> Stateful<Div> {
         .text_color(palette.text_muted)
         .hover(|s| s.text_color(palette.text))
         .child(Icon::new(icon).size_5())
+}
+
+/// Composer keys with chat-level meaning (completions, editing).
+#[derive(Clone, Copy)]
+enum ComposerKey {
+    Up,
+    Down,
+    Tab,
+    Escape,
 }
 
 fn day_divider(date: chrono::NaiveDate) -> impl IntoElement {
@@ -960,37 +969,36 @@ impl ChatView {
         cx.notify();
     }
 
+    /// Handles a navigation key in the composer; returns whether it was
+    /// consumed. The textarea binds these keys to its own actions, which run
+    /// before plain key listeners, so they're intercepted as actions.
     fn on_composer_key(
         &mut self,
-        event: &KeyDownEvent,
+        key: ComposerKey,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        let key = event.keystroke.key.as_str();
+    ) -> bool {
         if let Some(completion) = self.completion.as_mut() {
             let count = completion.suggestions.len();
             match key {
-                "up" => completion.selected = (completion.selected + count - 1) % count,
-                "down" => completion.selected = (completion.selected + 1) % count,
-                "tab" => {
+                ComposerKey::Up => completion.selected = (completion.selected + count - 1) % count,
+                ComposerKey::Down => completion.selected = (completion.selected + 1) % count,
+                ComposerKey::Tab => {
                     self.accept_completion(None, window, cx);
-                    cx.stop_propagation();
-                    return;
+                    return true;
                 }
-                "escape" => self.completion = None,
-                _ => return,
+                ComposerKey::Escape => self.completion = None,
             }
-            cx.stop_propagation();
             cx.notify();
-            return;
+            return true;
         }
         match key {
-            "escape" if self.reply_to.is_some() || self.editing.is_some() => {
+            ComposerKey::Escape if self.reply_to.is_some() || self.editing.is_some() => {
                 self.cancel_compose_mode(window, cx);
-                cx.stop_propagation();
+                true
             }
             // Up in an empty composer edits your last message.
-            "up" if self.composer.read(cx).value().is_empty() => {
+            ComposerKey::Up if self.composer.read(cx).value().is_empty() => {
                 let store = self.store(cx);
                 let me = store.my_id();
                 let last = store
@@ -1001,13 +1009,28 @@ impl ChatView {
                             .find(|m| m.author.id == me && m.kind.is_regular())
                     })
                     .map(|m| m.id);
-                if let Some(last) = last {
-                    self.start_edit(last, window, cx);
-                    cx.stop_propagation();
-                }
+                let Some(last) = last else {
+                    return false;
+                };
+                self.start_edit(last, window, cx);
+                true
             }
-            _ => {}
+            _ => false,
         }
+    }
+
+    /// A capture-phase action listener that routes `key` to
+    /// [`Self::on_composer_key`] and stops the textarea's own handling when
+    /// it was consumed.
+    fn composer_key_listener<A: Action>(
+        key: ComposerKey,
+        cx: &Context<Self>,
+    ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
+        cx.listener(move |this, _: &A, window, cx| {
+            if this.on_composer_key(key, window, cx) {
+                cx.stop_propagation();
+            }
+        })
     }
 
     fn pick_files(&mut self, cx: &mut Context<Self>) {
@@ -1628,7 +1651,22 @@ impl ChatView {
                         composer_button("attach", IconName::CirclePlus)
                             .on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))),
                     )
-                    .capture_key_down(cx.listener(Self::on_composer_key))
+                    .capture_action(Self::composer_key_listener::<input::MoveUp>(
+                        ComposerKey::Up,
+                        cx,
+                    ))
+                    .capture_action(Self::composer_key_listener::<input::MoveDown>(
+                        ComposerKey::Down,
+                        cx,
+                    ))
+                    .capture_action(Self::composer_key_listener::<input::IndentInline>(
+                        ComposerKey::Tab,
+                        cx,
+                    ))
+                    .capture_action(Self::composer_key_listener::<input::Escape>(
+                        ComposerKey::Escape,
+                        cx,
+                    ))
                     .child(div().flex_1().min_w_0().child(textarea))
                     .child(
                         composer_button("emoji-button", IconName::FaceSlightlySmilingPlus)
