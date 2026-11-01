@@ -1,0 +1,136 @@
+use super::*;
+use crabcord_gateway::Event;
+use serde_json::value::RawValue;
+
+fn event(name: &str, json: &str) -> Event {
+    Event::parse(name, RawValue::from_string(json.to_owned()).unwrap()).unwrap()
+}
+
+fn ready_store() -> Store {
+    let mut store = Store::new();
+    store.apply(event(
+        "READY",
+        r#"{
+            "user": {"id": "1", "username": "me", "discriminator": "0"},
+            "users": [{"id": "2", "username": "friend", "global_name": "Friend", "discriminator": "0"}],
+            "guilds": [{
+                "id": "10", "member_count": 2, "joined_at": "2020-01-01T00:00:00+00:00",
+                "properties": {"id": "10", "name": "Crab Club", "owner_id": "2"},
+                "channels": [
+                    {"id": "11", "type": 0, "name": "general", "position": 1, "parent_id": "15", "last_message_id": "900000000000000000"},
+                    {"id": "12", "type": 0, "name": "rules", "position": 0, "parent_id": "15"},
+                    {"id": "13", "type": 2, "name": "Voice", "position": 0, "parent_id": "15"},
+                    {"id": "14", "type": 0, "name": "secret", "position": 2, "parent_id": "15",
+                     "permission_overwrites": [{"id": "10", "type": 0, "allow": "0", "deny": "1024"}]},
+                    {"id": "15", "type": 4, "name": "Text", "position": 0}
+                ],
+                "roles": [
+                    {"id": "10", "name": "@everyone", "permissions": "3072", "position": 0},
+                    {"id": "16", "name": "mod", "permissions": "0", "position": 1, "color": 255}
+                ]
+            }],
+            "merged_members": [[{"user_id": "1", "roles": ["16"], "nick": "Crabby"}]],
+            "private_channels": [{"id": "20", "type": 1, "recipient_ids": ["2"], "last_message_id": "5"}],
+            "relationships": [{"id": "2", "type": 1, "user_id": "2"}],
+            "read_state": {"entries": [{"id": "11", "last_message_id": "800000000000000000", "mention_count": 0}], "partial": false, "version": 1},
+            "user_guild_settings": {"entries": [], "partial": false, "version": 1},
+            "session_id": "s", "resume_gateway_url": "wss://r"
+        }"#,
+    ));
+    store
+}
+
+#[test]
+fn ready_populates_store() {
+    let store = ready_store();
+    assert_eq!(store.my_id(), Snowflake(1));
+    assert_eq!(store.guilds_in_order().count(), 1);
+    assert_eq!(
+        store.display_name(Some(Snowflake(10)), Snowflake(1)),
+        "Crabby"
+    );
+    assert_eq!(store.display_name(None, Snowflake(2)), "Friend");
+    assert_eq!(store.member_color(Snowflake(10), Snowflake(1)), Some(255));
+    assert_eq!(
+        store.private_channel_name(&store.channels[&Snowflake(20)]),
+        "Friend"
+    );
+    assert_eq!(store.friends().count(), 1);
+}
+
+#[test]
+fn channel_groups_are_sorted_and_filtered() {
+    let store = ready_store();
+    let groups = store.channel_groups(Snowflake(10));
+    assert_eq!(groups.len(), 2);
+    assert!(groups[0].channels.is_empty());
+    let names: Vec<_> = groups[1]
+        .channels
+        .iter()
+        .map(|c| c.name.as_deref().unwrap())
+        .collect();
+    // Text before voice, by position; the hidden channel is filtered out.
+    assert_eq!(names, ["rules", "general", "Voice"]);
+}
+
+#[test]
+fn unread_and_mentions() {
+    let mut store = ready_store();
+    assert!(store.is_unread(Snowflake(11)));
+    assert!(store.guild_unread(Snowflake(10)));
+
+    store.messages_mut(Snowflake(11)).set_latest(Vec::new(), 50);
+    store.apply(event(
+        "MESSAGE_CREATE",
+        r#"{"id": "950000000000000000", "channel_id": "11", "guild_id": "10",
+            "author": {"id": "2", "username": "friend"}, "content": "hi <@1>",
+            "timestamp": "2026-01-01T00:00:00+00:00",
+            "mentions": [{"id": "1", "username": "me"}]}"#,
+    ));
+    assert_eq!(store.mention_count(Snowflake(11)), 1);
+    assert_eq!(store.guild_mentions(Snowflake(10)), 1);
+    assert_eq!(store.messages(Snowflake(11)).unwrap().len(), 1);
+
+    assert_eq!(
+        store.mark_read(Snowflake(11)),
+        Some(Snowflake(950000000000000000))
+    );
+    assert!(!store.is_unread(Snowflake(11)));
+    assert_eq!(store.mention_count(Snowflake(11)), 0);
+}
+
+#[test]
+fn dm_moves_to_top_on_message() {
+    let mut store = ready_store();
+    store.apply(event(
+        "CHANNEL_CREATE",
+        r#"{"id": "21", "type": 3, "name": "group", "recipients": [{"id": "3", "username": "x"}]}"#,
+    ));
+    assert_eq!(store.private_channels[0], Snowflake(21));
+    store.apply(event(
+        "MESSAGE_CREATE",
+        r#"{"id": "6", "channel_id": "20", "author": {"id": "2", "username": "friend"},
+            "content": "yo", "timestamp": "2026-01-01T00:00:00+00:00"}"#,
+    ));
+    assert_eq!(store.private_channels[0], Snowflake(20));
+    // DMs always count as mentions.
+    assert_eq!(store.mention_count(Snowflake(20)), 1);
+    assert!(store.user(Snowflake(3)).is_some());
+}
+
+#[test]
+fn typing_is_cleared_by_message() {
+    let mut store = ready_store();
+    let now = Utc::now().timestamp();
+    store.apply(event(
+        "TYPING_START",
+        &format!(r#"{{"channel_id": "20", "user_id": "2", "timestamp": {now}}}"#),
+    ));
+    assert_eq!(store.typing_users(Snowflake(20)), vec![Snowflake(2)]);
+    store.apply(event(
+        "MESSAGE_CREATE",
+        r#"{"id": "7", "channel_id": "20", "author": {"id": "2", "username": "friend"},
+            "content": "done", "timestamp": "2026-01-01T00:00:00+00:00"}"#,
+    ));
+    assert!(store.typing_users(Snowflake(20)).is_empty());
+}

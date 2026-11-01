@@ -1184,6 +1184,12 @@ version = "0.1.0"
 [[package]]
 name = "crabcord-store"
 version = "0.1.0"
+dependencies = [
+ "chrono",
+ "crabcord-api",
+ "crabcord-gateway",
+ "serde_json",
+]
 
 [[package]]
 name = "crc32fast"
