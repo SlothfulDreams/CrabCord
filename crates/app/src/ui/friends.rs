@@ -155,14 +155,9 @@ impl FriendsView {
             RelationshipType::Blocked => "Blocked".to_owned(),
             _ => activity_text(store, user).unwrap_or_else(|| status_label(status).to_owned()),
         };
-        let tag = store
-            .user(user)
-            .map(|u| u.username.clone())
-            .unwrap_or_default();
-        let url = store
-            .user(user)
-            .map(|u| u.avatar_url(64))
-            .unwrap_or_default();
+        let profile = store.user(user);
+        let tag = profile.map(|u| u.username.clone()).unwrap_or_default();
+        let url = profile.map(|u| u.avatar_url(64)).unwrap_or_default();
 
         let action = |name: &'static str, icon: IconName, danger: bool| {
             div()

@@ -21,6 +21,9 @@ pub fn render_embed(embed: &Embed, index: usize, cx: &MarkdownContext, app: &App
 
     let palette = palette();
     let accent = embed.color.map(hex).unwrap_or(palette.divider);
+    // Video and article thumbnails are wide, so they go below the text
+    // instead of beside it.
+    let wide_thumbnail = matches!(kind, "video" | "article");
     let on_link = cx.on_link.clone();
     let link = move |url: String| {
         let on_link = on_link.clone();
@@ -120,11 +123,7 @@ pub fn render_embed(embed: &Embed, index: usize, cx: &MarkdownContext, app: &App
     }
     if let Some(image) = &embed.image {
         body = body.child(div().mt_2().child(render_media(image, 400, 300)));
-    } else if let Some(thumbnail) = embed
-        .thumbnail
-        .as_ref()
-        .filter(|_| matches!(kind, "video" | "article"))
-    {
+    } else if let Some(thumbnail) = embed.thumbnail.as_ref().filter(|_| wide_thumbnail) {
         body = body.child(div().mt_2().child(render_media(thumbnail, 400, 225)));
     }
     let footer_text = embed.footer.as_ref().map(|f| f.text.clone());
@@ -153,9 +152,10 @@ pub fn render_embed(embed: &Embed, index: usize, cx: &MarkdownContext, app: &App
         body = body.child(footer);
     }
 
-    let thumbnail = (embed.image.is_none() && !matches!(kind, "video" | "article"))
-        .then_some(embed.thumbnail.as_ref())
-        .flatten()
+    let side_thumbnail = embed
+        .thumbnail
+        .as_ref()
+        .filter(|_| embed.image.is_none() && !wide_thumbnail)
         .map(|thumbnail| render_media(thumbnail, 80, 80));
 
     div()
@@ -173,7 +173,7 @@ pub fn render_embed(embed: &Embed, index: usize, cx: &MarkdownContext, app: &App
                 .flex()
                 .gap_3()
                 .child(body)
-                .children(thumbnail),
+                .children(side_thumbnail),
         )
         .into_any_element()
 }
