@@ -248,17 +248,13 @@ impl Store {
             }
             Event::ChannelUnreadUpdate(event) => {
                 for update in event.channel_unread_updates {
-                    if let Some(channel) = self.channels.get_mut(&update.id) {
-                        channel.last_message_id = update.last_message_id;
-                    }
+                    self.set_last_message(update.id, update.last_message_id);
                 }
                 Change::Channels(Some(event.guild_id))
             }
             Event::PassiveUpdateV2(update) => {
                 for unread in update.updated_channels {
-                    if let Some(channel) = self.channels.get_mut(&unread.id) {
-                        channel.last_message_id = unread.last_message_id;
-                    }
+                    self.set_last_message(unread.id, unread.last_message_id);
                 }
                 for member in update.updated_members {
                     self.insert_member(update.guild_id, member);
@@ -296,13 +292,7 @@ impl Store {
                 Change::Messages(event.channel_id)
             }
             Event::MessageAck(ack) => {
-                let state = self
-                    .read_states
-                    .entry(ack.channel_id)
-                    .or_insert_with(|| ReadState {
-                        id: ack.channel_id,
-                        ..Default::default()
-                    });
+                let state = self.read_state_mut(ack.channel_id);
                 state.last_message_id = Some(ack.message_id);
                 state.mention_count = ack.mention_count.unwrap_or(0);
                 Change::ReadState(ack.channel_id)
@@ -724,10 +714,12 @@ impl Store {
 
     fn insert_voice_state(&mut self, state: VoiceState) {
         let map = match state.guild_id {
-            Some(guild_id) => match self.guilds.get_mut(&guild_id) {
-                Some(guild) => &mut guild.voice_states,
-                None => return,
-            },
+            Some(guild_id) => {
+                let Some(guild) = self.guilds.get_mut(&guild_id) else {
+                    return;
+                };
+                &mut guild.voice_states
+            }
             None => &mut self.private_voice_states,
         };
         if state.channel_id.is_some() {
@@ -757,9 +749,7 @@ impl Store {
             .entry(author)
             .or_insert_with(|| message.author.clone());
 
-        if let Some(channel) = self.channels.get_mut(&channel_id) {
-            channel.last_message_id = Some(message.id);
-        }
+        self.set_last_message(channel_id, Some(message.id));
         if self.private_channels.first() != Some(&channel_id)
             && self.private_channels.contains(&channel_id)
         {
@@ -770,13 +760,7 @@ impl Store {
             typers.retain(|(user, _)| *user != author);
         }
 
-        let state = self
-            .read_states
-            .entry(channel_id)
-            .or_insert_with(|| ReadState {
-                id: channel_id,
-                ..Default::default()
-            });
+        let state = self.read_state_mut(channel_id);
         if mine {
             // Sending a message marks the channel read.
             state.last_message_id = Some(message.id);
@@ -831,8 +815,13 @@ impl Store {
     }
 
     fn is_dm_muted(&self) -> bool {
+        self.guild_settings_muted(None)
+    }
+
+    /// Whether the user muted a guild as a whole (`None` for DMs).
+    fn guild_settings_muted(&self, guild: Option<Snowflake>) -> bool {
         self.guild_settings
-            .get(&None)
+            .get(&guild)
             .is_some_and(|s| is_mute_active(s.muted, s.mute_config.as_ref()))
     }
 
@@ -888,6 +877,22 @@ impl Store {
                 .get(&guild_id)
                 .and_then(|g| g.members.get(&me))
                 .is_some_and(|m| message.mention_roles.iter().any(|r| m.roles.contains(r)))
+    }
+
+    fn set_last_message(&mut self, channel: Snowflake, last_message_id: Option<Snowflake>) {
+        if let Some(channel) = self.channels.get_mut(&channel) {
+            channel.last_message_id = last_message_id;
+        }
+    }
+
+    /// The read state for a channel, created empty if we have none yet.
+    fn read_state_mut(&mut self, channel: Snowflake) -> &mut ReadState {
+        self.read_states
+            .entry(channel)
+            .or_insert_with(|| ReadState {
+                id: channel,
+                ..Default::default()
+            })
     }
 
     fn sort_private_channels(&mut self) {
@@ -1127,9 +1132,7 @@ impl Store {
     }
 
     pub fn is_guild_muted(&self, guild: Snowflake) -> bool {
-        self.guild_settings
-            .get(&Some(guild))
-            .is_some_and(|s| is_mute_active(s.muted, s.mute_config.as_ref()))
+        self.guild_settings_muted(Some(guild))
     }
 
     pub fn guild_unread(&self, guild_id: Snowflake) -> bool {
@@ -1177,13 +1180,7 @@ impl Store {
     /// Records that we read a channel up to its latest message.
     pub fn mark_read(&mut self, channel: Snowflake) -> Option<Snowflake> {
         let last = self.channels.get(&channel)?.last_message_id?;
-        let state = self
-            .read_states
-            .entry(channel)
-            .or_insert_with(|| ReadState {
-                id: channel,
-                ..Default::default()
-            });
+        let state = self.read_state_mut(channel);
         if state.last_message_id == Some(last) && state.mention_count == 0 {
             return None;
         }
