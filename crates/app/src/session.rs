@@ -1,8 +1,9 @@
 //! The logged-in session: REST client, gateway connection and the store,
 //! wrapped in a GPUI entity that emits [`SessionEvent`]s as state changes.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -82,7 +83,7 @@ pub struct Session {
     pub gateway: Gateway,
     pub connection: ConnectionState,
     /// Channels with a history request in flight.
-    loading: std::collections::HashSet<Snowflake>,
+    loading: HashSet<Snowflake>,
     /// Channels whose last history request failed, and when.
     failed_loads: HashMap<Snowflake, Instant>,
     pub voice: Option<VoiceCall>,
@@ -188,50 +189,54 @@ impl Session {
                 tracing::error!("gateway stopped: {reason}");
                 cx.emit(SessionEvent::Error(reason.into()));
             }
-            GatewayEvent::Dispatch(event) => {
-                if let Event::Ready(ready) = &event
-                    && let Some(token) = &ready.auth_token
-                {
+            GatewayEvent::Dispatch(event) => self.handle_dispatch(event, cx),
+        }
+    }
+
+    fn handle_dispatch(&mut self, event: Event, cx: &mut Context<Self>) {
+        match &event {
+            Event::Ready(ready) => {
+                self.connection = ConnectionState::Ready;
+                if let Some(token) = &ready.auth_token {
                     self.client.set_token(token.clone());
                     crate::accounts::Accounts::load()
                         .update_token(ready.user.user.id, token)
                         .ok();
                 }
-                let is_ready = matches!(event, Event::Ready(_));
-                if matches!(event, Event::Ready(_) | Event::Resumed) {
-                    self.connection = ConnectionState::Ready;
-                    if matches!(event, Event::Resumed) {
-                        cx.notify();
-                    }
-                }
-                if let Event::Unknown { name, .. } = &event {
-                    tracing::trace!("unhandled event {name}");
-                }
-                self.observe_voice(&event, cx);
-                if let Event::MessageCreate(message) = &event
-                    && self.store.should_notify(message)
-                {
-                    let notification = self.describe_notification(message);
-                    cx.emit(notification);
-                }
-                let change = self.store.apply(event);
-                if is_ready {
-                    self.start_rpc(cx);
-                    // A fresh session starts with no subscriptions.
-                    if !self.subscriptions.is_empty() {
-                        self.gateway
-                            .send(Command::SubscribeGuilds(self.subscriptions.clone()));
-                    }
-                    // Re-assert presence after (re)identifying.
-                    if self.game_activity.is_some() {
-                        self.push_presence(cx);
-                    }
-                }
-                if change != Change::None {
-                    cx.emit(SessionEvent::Changed(change));
-                    cx.notify();
-                }
             }
+            Event::Resumed => {
+                self.connection = ConnectionState::Ready;
+                cx.notify();
+            }
+            Event::Unknown { name, .. } => tracing::trace!("unhandled event {name}"),
+            Event::MessageCreate(message) if self.store.should_notify(message) => {
+                let notification = self.describe_notification(message);
+                cx.emit(notification);
+            }
+            _ => {}
+        }
+        self.observe_voice(&event, cx);
+        let is_ready = matches!(event, Event::Ready(_));
+        let change = self.store.apply(event);
+        if is_ready {
+            self.on_ready(cx);
+        }
+        if change != Change::None {
+            cx.emit(SessionEvent::Changed(change));
+            cx.notify();
+        }
+    }
+
+    /// Restores what a fresh gateway session forgets: guild subscriptions
+    /// and the game presence.
+    fn on_ready(&mut self, cx: &mut Context<Self>) {
+        self.start_rpc(cx);
+        if !self.subscriptions.is_empty() {
+            self.gateway
+                .send(Command::SubscribeGuilds(self.subscriptions.clone()));
+        }
+        if self.game_activity.is_some() {
+            self.push_presence(cx);
         }
     }
 
@@ -690,25 +695,19 @@ impl Session {
 
     pub fn toggle_mute(&mut self, cx: &mut Context<Self>) {
         let control = &self.voice_settings.control;
-        let muted = !control.muted.load(std::sync::atomic::Ordering::Relaxed);
-        control
-            .muted
-            .store(muted, std::sync::atomic::Ordering::Relaxed);
+        let muted = !control.muted.load(Ordering::Relaxed);
+        control.muted.store(muted, Ordering::Relaxed);
         // Unmuting while deafened also undeafens, as users expect.
         if !muted {
-            control
-                .deafened
-                .store(false, std::sync::atomic::Ordering::Relaxed);
+            control.deafened.store(false, Ordering::Relaxed);
         }
         self.send_voice_state(cx);
     }
 
     pub fn toggle_deafen(&mut self, cx: &mut Context<Self>) {
         let control = &self.voice_settings.control;
-        let deafened = !control.deafened.load(std::sync::atomic::Ordering::Relaxed);
-        control
-            .deafened
-            .store(deafened, std::sync::atomic::Ordering::Relaxed);
+        let deafened = !control.deafened.load(Ordering::Relaxed);
+        control.deafened.store(deafened, Ordering::Relaxed);
         self.send_voice_state(cx);
     }
 
@@ -732,21 +731,24 @@ impl Session {
             return;
         };
         match event {
-            Event::VoiceStateUpdate(state) if state.user_id == me => {
-                if state.channel_id != Some(call.channel_id) {
-                    // Moved or disconnected elsewhere (another client, a moderator).
-                    if state.channel_id.is_none() {
-                        self.voice = None;
-                        self._voice_events = None;
-                        cx.notify();
-                    } else if let Some(channel) = state.channel_id {
-                        call.channel_id = channel;
-                        call.set_session_id(state.session_id.clone());
-                    }
+            Event::VoiceStateUpdate(state) if state.user_id == me => match state.channel_id {
+                Some(channel) if channel == call.channel_id => {
+                    call.set_session_id(state.session_id.clone());
+                }
+                Some(channel) => {
+                    // Moved elsewhere (by another client or a moderator).
+                    call.channel_id = channel;
+                    call.set_session_id(state.session_id.clone());
                     return;
                 }
-                call.set_session_id(state.session_id.clone());
-            }
+                None => {
+                    // Disconnected elsewhere.
+                    self.voice = None;
+                    self._voice_events = None;
+                    cx.notify();
+                    return;
+                }
+            },
             Event::VoiceServerUpdate(server) => {
                 let Some(endpoint) = server.endpoint.clone() else {
                     return;
@@ -755,6 +757,13 @@ impl Session {
             }
             _ => return,
         }
+        self.connect_voice(cx);
+        cx.notify();
+    }
+
+    /// Applies the audio settings and starts the media connection once the
+    /// call has both its session ID and server.
+    fn connect_voice(&mut self, cx: &mut Context<Self>) {
         let settings = AppSettings::get(cx);
         let audio = AudioConfig {
             input_device: settings.input_device.clone(),
@@ -766,30 +775,31 @@ impl Session {
         control.set_vad_threshold(settings.vad_threshold_db);
         control.push_to_talk.store(
             settings.input_mode == crate::settings::InputMode::PushToTalk,
-            std::sync::atomic::Ordering::Relaxed,
+            Ordering::Relaxed,
         );
+        let me = self.store.my_id();
         let Some(call) = &mut self.voice else {
             return;
         };
-        if let Some(mut events) = call.try_connect(me, audio, control) {
-            self._voice_events = Some(cx.spawn(async move |this, cx| {
-                while let Some(event) = events.recv().await {
-                    let alive = this.update(cx, |this, cx| {
-                        let me = this.store.my_id();
-                        let keep = this
-                            .voice
-                            .as_mut()
-                            .is_some_and(|call| call.apply(event, me));
-                        cx.notify();
-                        keep
-                    });
-                    if !matches!(alive, Ok(true)) {
-                        break;
-                    }
+        let Some(mut events) = call.try_connect(me, audio, control) else {
+            return;
+        };
+        self._voice_events = Some(cx.spawn(async move |this, cx| {
+            while let Some(event) = events.recv().await {
+                let alive = this.update(cx, |this, cx| {
+                    let me = this.store.my_id();
+                    let keep = this
+                        .voice
+                        .as_mut()
+                        .is_some_and(|call| call.apply(event, me));
+                    cx.notify();
+                    keep
+                });
+                if !matches!(alive, Ok(true)) {
+                    break;
                 }
-            }));
-        }
-        cx.notify();
+            }
+        }));
     }
 
     /// Tells the gateway which guild the user is looking at, so it sends
