@@ -22,17 +22,37 @@ actions!(
     ]
 );
 
+/// Builds a binding with Cmd on macOS and Ctrl elsewhere.
+macro_rules! primary {
+    ($key:literal) => {
+        if cfg!(target_os = "macos") {
+            concat!("cmd-", $key)
+        } else {
+            concat!("ctrl-", $key)
+        }
+    };
+}
+
 pub fn bind_keys(cx: &mut App) {
-    // `secondary` is Cmd on macOS and Ctrl elsewhere.
     cx.bind_keys([
-        KeyBinding::new("secondary-k", ToggleQuickSwitcher, None),
-        KeyBinding::new("secondary-t", ToggleQuickSwitcher, None),
+        KeyBinding::new(primary!("k"), ToggleQuickSwitcher, None),
+        KeyBinding::new(primary!("t"), ToggleQuickSwitcher, None),
         KeyBinding::new("alt-up", PreviousChannel, None),
         KeyBinding::new("alt-down", NextChannel, None),
         KeyBinding::new("alt-shift-down", NextUnreadChannel, None),
-        KeyBinding::new("secondary-u", ToggleMemberList, None),
-        KeyBinding::new("secondary-,", OpenSettings, None),
-        KeyBinding::new("secondary-q", Quit, None),
+        KeyBinding::new(primary!("u"), ToggleMemberList, None),
+        KeyBinding::new(primary!(","), OpenSettings, None),
+        KeyBinding::new(primary!("q"), Quit, None),
     ]);
     cx.on_action(|_: &Quit, cx| cx.quit());
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn bindings_parse() {
+        for binding in [primary!("k"), primary!(","), "alt-up", "alt-shift-down"] {
+            assert!(gpui_kit::Keystroke::parse(binding).is_ok(), "{binding}");
+        }
+    }
 }
