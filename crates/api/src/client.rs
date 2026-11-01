@@ -143,15 +143,10 @@ impl Client {
             let bytes = response.bytes().await?;
 
             if status == StatusCode::TOO_MANY_REQUESTS {
-                // Cloudflare's own 429s have no JSON body, only the header.
-                let limit: Option<RateLimitBody> = serde_json::from_slice(&bytes).ok();
-                let seconds = limit
-                    .as_ref()
-                    .map(|l| l.retry_after)
-                    .or(retry_after_header)
-                    .unwrap_or(UNKNOWN_RETRY_AFTER_SECS);
-                let retry_after = Duration::from_secs_f64(seconds.max(0.5));
-                let global = limit.is_none_or(|l| l.global);
+                let RateLimit {
+                    retry_after,
+                    global,
+                } = RateLimit::parse(&bytes, retry_after_header);
                 tracing::warn!(%route, ?retry_after, global, "rate limited");
                 if global {
                     self.inner.limiter.set_global(retry_after);
@@ -197,6 +192,18 @@ impl Client {
         self.request_raw(method, path, Body::None).await.map(drop)
     }
 
+    /// Sends a JSON body and ignores whatever the response contains.
+    async fn send_json_discard(
+        &self,
+        method: Method,
+        path: &str,
+        body: serde_json::Value,
+    ) -> Result<()> {
+        self.request_raw(method, path, Body::Json(body))
+            .await
+            .map(drop)
+    }
+
     // --- Users -------------------------------------------------------------
 
     pub async fn current_user(&self) -> Result<CurrentUser> {
@@ -228,13 +235,12 @@ impl Client {
 
     /// Updates the preloaded settings proto with a partial, base64 message.
     pub async fn patch_settings_proto(&self, settings: String) -> Result<()> {
-        self.request_raw(
+        self.send_json_discard(
             Method::PATCH,
             "/users/@me/settings-proto/1",
-            Body::Json(serde_json::json!({ "settings": settings })),
+            serde_json::json!({ "settings": settings }),
         )
         .await
-        .map(drop)
     }
 
     /// The named art assets uploaded for an application (used by games'
@@ -260,34 +266,31 @@ impl Client {
 
     /// Sends a friend request by username.
     pub async fn send_friend_request(&self, username: &str) -> Result<()> {
-        self.request_raw(
+        self.send_json_discard(
             Method::POST,
             "/users/@me/relationships",
-            Body::Json(serde_json::json!({ "username": username, "discriminator": null })),
+            serde_json::json!({ "username": username, "discriminator": null }),
         )
         .await
-        .map(drop)
     }
 
     /// Accepts an incoming request (or sends one) to a user.
     pub async fn add_friend(&self, user: Snowflake) -> Result<()> {
-        self.request_raw(
+        self.send_json_discard(
             Method::PUT,
             &format!("/users/@me/relationships/{user}"),
-            Body::Json(serde_json::json!({})),
+            serde_json::json!({}),
         )
         .await
-        .map(drop)
     }
 
     pub async fn block_user(&self, user: Snowflake) -> Result<()> {
-        self.request_raw(
+        self.send_json_discard(
             Method::PUT,
             &format!("/users/@me/relationships/{user}"),
-            Body::Json(serde_json::json!({ "type": 2 })),
+            serde_json::json!({ "type": 2 }),
         )
         .await
-        .map(drop)
     }
 
     /// Removes a friend, cancels or declines a request, or unblocks.
@@ -297,13 +300,12 @@ impl Client {
     }
 
     pub async fn logout(&self) -> Result<()> {
-        self.request_raw(
+        self.send_json_discard(
             Method::POST,
             "/auth/logout",
-            Body::Json(serde_json::json!({ "provider": null, "voip_provider": null })),
+            serde_json::json!({ "provider": null, "voip_provider": null }),
         )
         .await
-        .map(drop)
     }
 
     // --- Messages ----------------------------------------------------------
@@ -420,13 +422,12 @@ impl Client {
 
     /// Marks a channel as read up to `message`.
     pub async fn ack_message(&self, channel: Snowflake, message: Snowflake) -> Result<()> {
-        self.request_raw(
+        self.send_json_discard(
             Method::POST,
             &format!("/channels/{channel}/messages/{message}/ack"),
-            Body::Json(serde_json::json!({ "token": null })),
+            serde_json::json!({ "token": null }),
         )
         .await
-        .map(drop)
     }
 
     /// Searches a guild (or, with `scope` set to a DM, a private channel).
@@ -524,13 +525,12 @@ impl Client {
                 serde_json::json!({ "channel_id": channel, "message_id": message, "read_state_type": 0 })
             })
             .collect();
-        self.request_raw(
+        self.send_json_discard(
             Method::POST,
             "/read-states/ack-bulk",
-            Body::Json(serde_json::json!({ "read_states": read_states })),
+            serde_json::json!({ "read_states": read_states }),
         )
         .await
-        .map(drop)
     }
 
     /// Moves the read marker back so `message` and later are unread.
@@ -540,13 +540,12 @@ impl Client {
         before: Snowflake,
         mention_count: u32,
     ) -> Result<()> {
-        self.request_raw(
+        self.send_json_discard(
             Method::POST,
             &format!("/channels/{channel}/messages/{before}/ack"),
-            Body::Json(serde_json::json!({ "manual": true, "mention_count": mention_count })),
+            serde_json::json!({ "manual": true, "mention_count": mention_count }),
         )
         .await
-        .map(drop)
     }
 
     /// Patches the user's notification settings for a guild (`None` for DMs).
@@ -556,13 +555,12 @@ impl Client {
         patch: serde_json::Value,
     ) -> Result<()> {
         let target = guild.map_or_else(|| "%40me".to_owned(), |g| g.to_string());
-        self.request_raw(
+        self.send_json_discard(
             Method::PATCH,
             &format!("/users/@me/guilds/{target}/settings"),
-            Body::Json(patch),
+            patch,
         )
         .await
-        .map(drop)
     }
 
     pub async fn kick_member(&self, guild: Snowflake, user: Snowflake) -> Result<()> {
@@ -577,13 +575,12 @@ impl Client {
         user: Snowflake,
         delete_message_seconds: u32,
     ) -> Result<()> {
-        self.request_raw(
+        self.send_json_discard(
             Method::PUT,
             &format!("/guilds/{guild}/bans/{user}"),
-            Body::Json(serde_json::json!({ "delete_message_seconds": delete_message_seconds })),
+            serde_json::json!({ "delete_message_seconds": delete_message_seconds }),
         )
         .await
-        .map(drop)
     }
 
     /// Times a member out until `until`, or removes the timeout with `None`.
@@ -593,34 +590,31 @@ impl Client {
         user: Snowflake,
         until: Option<chrono::DateTime<chrono::Utc>>,
     ) -> Result<()> {
-        self.request_raw(
+        self.send_json_discard(
             Method::PATCH,
             &format!("/guilds/{guild}/members/{user}"),
-            Body::Json(serde_json::json!({ "communication_disabled_until": until })),
+            serde_json::json!({ "communication_disabled_until": until }),
         )
         .await
-        .map(drop)
     }
 
     pub async fn leave_guild(&self, guild: Snowflake) -> Result<()> {
-        self.request_raw(
+        self.send_json_discard(
             Method::DELETE,
             &format!("/users/@me/guilds/{guild}"),
-            Body::Json(serde_json::json!({ "lurking": false })),
+            serde_json::json!({ "lurking": false }),
         )
         .await
-        .map(drop)
     }
 
     /// Rings the other members of a DM or group DM.
     pub async fn ring(&self, channel: Snowflake) -> Result<()> {
-        self.request_raw(
+        self.send_json_discard(
             Method::POST,
             &format!("/channels/{channel}/call/ring"),
-            Body::Json(serde_json::json!({ "recipients": null })),
+            serde_json::json!({ "recipients": null }),
         )
         .await
-        .map(drop)
     }
 
     // --- Channels ----------------------------------------------------------
@@ -657,6 +651,29 @@ fn encode_path(segment: &str) -> String {
 struct RateLimitBody {
     retry_after: f64,
     global: bool,
+}
+
+/// What a 429 response asks of us.
+struct RateLimit {
+    retry_after: Duration,
+    global: bool,
+}
+
+impl RateLimit {
+    /// Discord's 429s carry a JSON body; Cloudflare's have only the
+    /// `Retry-After` header and are treated as global.
+    fn parse(bytes: &[u8], retry_after_header: Option<f64>) -> Self {
+        let body: Option<RateLimitBody> = serde_json::from_slice(bytes).ok();
+        let seconds = body
+            .as_ref()
+            .map(|body| body.retry_after)
+            .or(retry_after_header)
+            .unwrap_or(UNKNOWN_RETRY_AFTER_SECS);
+        Self {
+            retry_after: Duration::from_secs_f64(seconds.max(0.5)),
+            global: body.is_none_or(|body| body.global),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
