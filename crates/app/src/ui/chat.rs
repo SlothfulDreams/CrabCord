@@ -5,20 +5,21 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, Utc};
-use crabcord_api::models::{
-    Attachment, Message, MessageReference, MessageType, PartialEmoji, Reaction,
-};
+use crabcord_api::models::{Attachment, Message, MessageReference, MessageType, Reaction};
 use crabcord_api::{CreateMessage, Permissions, Snowflake};
 use crabcord_store::{Change, Store};
 use gpui_kit::assets::IconName;
+use gpui_kit::base::input::Position;
 use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::{Icon, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use super::autocomplete::{Completion, complete, render_suggestions};
 use super::avatar::avatar;
 use super::embeds::render_embed;
+use super::emoji_picker::{EmojiPicker, PickerEvent};
 use super::markdown::{LinkTarget, MarkdownContext, OnLink, render_markdown};
 use super::sidebar::channel_icon;
 use super::uploads::{FREE_UPLOAD_LIMIT, Upload, open_image_viewer, upload_chip};
@@ -48,6 +49,12 @@ enum Row {
     },
 }
 
+#[derive(Debug, Clone, Copy)]
+enum PickerTarget {
+    Composer,
+    React(Snowflake),
+}
+
 pub enum ChatEvent {
     OpenChannel(Snowflake),
     OpenProfile(Snowflake),
@@ -68,6 +75,8 @@ pub struct ChatView {
     editing: Option<Snowflake>,
     revealed_spoilers: HashSet<Snowflake>,
     uploads: Vec<Upload>,
+    picker: Option<(Entity<EmojiPicker>, PickerTarget, Subscription)>,
+    completion: Option<Completion>,
     /// A message to reveal once a jump's history page arrives.
     pending_jump: Option<Snowflake>,
     _subscriptions: Vec<Subscription>,
@@ -151,6 +160,8 @@ impl ChatView {
             editing: None,
             revealed_spoilers: HashSet::new(),
             uploads: Vec::new(),
+            picker: None,
+            completion: None,
             pending_jump: None,
             _subscriptions: subscriptions,
             _typing_refresh: None,
@@ -250,6 +261,10 @@ impl ChatView {
     ) {
         match event {
             InputEvent::PressEnter { shift: false, .. } => {
+                if self.completion.is_some() {
+                    self.accept_completion(None, window, cx);
+                    return;
+                }
                 let content = composer.read(cx).value().trim().to_owned();
                 if content.is_empty() && (self.uploads.is_empty() || self.editing.is_some()) {
                     return;
@@ -281,6 +296,7 @@ impl ChatView {
                 self.list.scroll_to_end();
             }
             InputEvent::Change => {
+                self.update_completion(cx);
                 let empty = composer.read(cx).value().is_empty();
                 let due = self
                     .last_typing
@@ -696,15 +712,8 @@ impl ChatView {
             .when(can_react, |s| {
                 s.child(
                     button("react", IconName::FaceSlightlySmilingPlus).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            this.session.update(cx, |session, cx| {
-                                session.toggle_reaction(
-                                    channel,
-                                    id,
-                                    PartialEmoji::unicode("👍"),
-                                    cx,
-                                )
-                            });
+                        move |this, _, window, cx| {
+                            this.open_picker(PickerTarget::React(id), window, cx);
                         },
                     )),
                 )
@@ -775,6 +784,148 @@ impl ChatView {
             )
             .child(div().truncate().child(snippet))
             .on_click(cx.listener(move |this, _, _, cx| this.jump_to(channel, target, cx)))
+    }
+
+    fn open_picker(&mut self, target: PickerTarget, window: &mut Window, cx: &mut Context<Self>) {
+        let guild = self
+            .session
+            .read(cx)
+            .store
+            .channels
+            .get(&self.channel)
+            .and_then(|c| c.guild_id);
+        let session = self.session.clone();
+        let picker = cx.new(|cx| EmojiPicker::new(session, guild, window, cx));
+        let subscription = cx.subscribe_in(
+            &picker,
+            window,
+            |this, _, event: &PickerEvent, window, cx| {
+                let Some((_, target, _)) = this.picker.take() else {
+                    return;
+                };
+                if let PickerEvent::Picked(item) = event {
+                    match target {
+                        PickerTarget::Composer => {
+                            let text = item.as_text();
+                            this.composer
+                                .update(cx, |state, cx| state.insert(text, window, cx));
+                        }
+                        PickerTarget::React(message) => {
+                            let channel = this.channel;
+                            let emoji = item.emoji.clone();
+                            this.session.update(cx, |session, cx| {
+                                session.toggle_reaction(channel, message, emoji, cx)
+                            });
+                        }
+                    }
+                }
+                window.focus(&this.composer.read(cx).focus_handle(cx), cx);
+                cx.notify();
+            },
+        );
+        self.picker = Some((picker, target, subscription));
+        cx.notify();
+    }
+
+    fn update_completion(&mut self, cx: &mut Context<Self>) {
+        let state = self.composer.read(cx);
+        let text = state.value().to_string();
+        let cursor = state.cursor();
+        let previous = self.completion.take();
+        self.completion =
+            complete(&self.session.read(cx).store, self.channel, &text, cursor).map(|mut c| {
+                // Keep the highlighted row while the list stays the same length.
+                if let Some(previous) = previous
+                    && previous.suggestions.len() == c.suggestions.len()
+                {
+                    c.selected = previous.selected;
+                }
+                c
+            });
+        cx.notify();
+    }
+
+    fn accept_completion(
+        &mut self,
+        index: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(completion) = self.completion.take() else {
+            return;
+        };
+        let index = index.unwrap_or(completion.selected);
+        let Some(suggestion) = completion.suggestions.get(index) else {
+            return;
+        };
+        let text = self.composer.read(cx).value().to_string();
+        let (Some(before), Some(after)) = (
+            text.get(..completion.range.start),
+            text.get(completion.range.end..),
+        ) else {
+            return;
+        };
+        let inserted = format!("{} ", suggestion.replacement);
+        let new_text = format!("{before}{inserted}{after}");
+        let head = &new_text[..before.len() + inserted.len()];
+        let line = head.matches('\n').count() as u32;
+        let column = head.rsplit('\n').next().map_or(0, |l| l.chars().count()) as u32;
+        self.composer.update(cx, |state, cx| {
+            state.set_value(new_text, window, cx);
+            state.set_cursor_position(Position::new(line, column), window, cx);
+        });
+        self.completion = None;
+        cx.notify();
+    }
+
+    fn on_composer_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = event.keystroke.key.as_str();
+        if let Some(completion) = self.completion.as_mut() {
+            let count = completion.suggestions.len();
+            match key {
+                "up" => completion.selected = (completion.selected + count - 1) % count,
+                "down" => completion.selected = (completion.selected + 1) % count,
+                "tab" => {
+                    self.accept_completion(None, window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                "escape" => self.completion = None,
+                _ => return,
+            }
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        match key {
+            "escape" if self.reply_to.is_some() || self.editing.is_some() => {
+                self.cancel_compose_mode(window, cx);
+                cx.stop_propagation();
+            }
+            // Up in an empty composer edits your last message.
+            "up" if self.composer.read(cx).value().is_empty() => {
+                let store = &self.session.read(cx).store;
+                let me = store.my_id();
+                let last = store
+                    .messages(self.channel)
+                    .and_then(|c| {
+                        c.iter()
+                            .rev()
+                            .find(|m| m.author.id == me && m.kind.is_regular())
+                    })
+                    .map(|m| m.id);
+                if let Some(last) = last {
+                    self.start_edit(last, window, cx);
+                    cx.stop_propagation();
+                }
+            }
+            _ => {}
+        }
     }
 
     fn pick_files(&mut self, cx: &mut Context<Self>) {
@@ -1205,6 +1356,15 @@ impl Render for ChatView {
             div()
                 .flex()
                 .flex_col()
+                .when_some(self.completion.as_ref(), |s, completion| {
+                    let this = cx.weak_entity();
+                    s.child(render_suggestions(completion, move |index, window, cx| {
+                        this.update(cx, |this, cx| {
+                            this.accept_completion(Some(index), window, cx)
+                        })
+                        .ok();
+                    }))
+                })
                 .children(compose_bar)
                 .when(!self.uploads.is_empty(), |s| {
                     s.child(
@@ -1256,6 +1416,7 @@ impl Render for ChatView {
                                 )
                                 .on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))),
                         )
+                        .capture_key_down(cx.listener(Self::on_composer_key))
                         .child(div().flex_1().min_w_0().child(
                             Textarea::new(&self.composer).appearance(false).on_paste({
                                 let this = cx.weak_entity();
@@ -1264,7 +1425,26 @@ impl Render for ChatView {
                                         .unwrap_or(false)
                                 }
                             }),
-                        )),
+                        ))
+                        .child(
+                            div()
+                                .id("emoji-button")
+                                .mt(px(6.))
+                                .p_1()
+                                .rounded_full()
+                                .cursor_pointer()
+                                .text_color(palette.text_muted)
+                                .hover(|s| s.text_color(palette.text))
+                                .child(
+                                    gpui_kit::component::Icon::new(
+                                        IconName::FaceSlightlySmilingPlus,
+                                    )
+                                    .size_5(),
+                                )
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.open_picker(PickerTarget::Composer, window, cx)
+                                })),
+                        ),
                 )
                 .into_any_element()
         } else {
@@ -1285,6 +1465,19 @@ impl Render for ChatView {
             .flex()
             .flex_col()
             .bg(palette.chat)
+            .relative()
+            .when_some(self.picker.as_ref(), |s, (picker, _, _)| {
+                s.child(
+                    deferred(
+                        div()
+                            .absolute()
+                            .right_4()
+                            .bottom(px(72.))
+                            .child(picker.clone()),
+                    )
+                    .with_priority(1),
+                )
+            })
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.add_paths(paths.paths().to_vec(), cx);
             }))

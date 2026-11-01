@@ -15,6 +15,7 @@ crabcord-login.workspace = true
 crabcord-markdown.workspace = true
 crabcord-store.workspace = true
 dirs = "7.0.0"
+emojis = "0.9.1"
 gpui-kit.workspace = true
 gpui-pre-reqwest-client = "=0.3.10"
 keyring = "4.2.0"

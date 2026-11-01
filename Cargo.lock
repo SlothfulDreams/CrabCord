@@ -1304,6 +1304,7 @@ dependencies = [
  "crabcord-markdown",
  "crabcord-store",
  "dirs 7.0.0",
+ "emojis",
  "gpui-kit",
  "gpui-pre-reqwest-client",
  "keyring",
@@ -1764,6 +1765,15 @@ dependencies = [
  "toml 1.1.8+spec-1.1.0",
  "vswhom",
  "winreg",
+]
+
+[[package]]
+name = "emojis"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "589871e639330783bc20ad89d32ac1b049e02c273d96c907ca27478c8bc674a2"
+dependencies = [
+ "phf 0.13.1",
 ]
 
 [[package]]

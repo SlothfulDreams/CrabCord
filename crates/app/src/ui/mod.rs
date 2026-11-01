@@ -1,6 +1,8 @@
+mod autocomplete;
 mod avatar;
 mod chat;
 mod embeds;
+mod emoji_picker;
 mod guild_rail;
 mod login;
 mod markdown;
