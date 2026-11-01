@@ -207,13 +207,25 @@ async fn expect(socket: &mut Socket, wanted: u8, dave: &mut Dave) -> Result<Valu
     }
 }
 
-async fn run(
-    info: VoiceInfo,
-    audio: AudioConfig,
-    control: Arc<AudioControl>,
-    mut commands: mpsc::UnboundedReceiver<Command>,
-    events: mpsc::UnboundedSender<VoiceEvent>,
-) -> Result<(), String> {
+/// Discord sends user IDs as decimal strings.
+fn user_id(value: &Value) -> Option<u64> {
+    value.as_str().and_then(|id| id.parse().ok())
+}
+
+/// Everything negotiated before media can flow.
+struct Handshake {
+    socket: Socket,
+    heartbeat_interval: Duration,
+    ssrc: u32,
+    video_ssrc: u32,
+    rtx_ssrc: u32,
+    udp: UdpSocket,
+    server: SocketAddr,
+    transport: Transport,
+}
+
+/// Opens the voice WebSocket and UDP socket and negotiates the session.
+async fn handshake(info: &VoiceInfo, dave: &mut Dave) -> Result<Handshake, String> {
     let endpoint = info
         .endpoint
         .trim_start_matches("wss://")
@@ -221,9 +233,8 @@ async fn run(
     let mut socket = crabcord_api::http::websocket(&format!("wss://{endpoint}/?v=8"))
         .await
         .map_err(|e| format!("voice connect failed: {e}"))?;
-    let mut dave = Dave::new(info.user_id, info.channel_id);
 
-    let hello = expect(&mut socket, op::HELLO, &mut dave).await?;
+    let hello = expect(&mut socket, op::HELLO, dave).await?;
     let heartbeat_interval =
         Duration::from_millis(hello["heartbeat_interval"].as_f64().unwrap_or(13_750.0) as u64);
 
@@ -243,7 +254,7 @@ async fn run(
     )
     .await?;
 
-    let ready = expect(&mut socket, op::READY, &mut dave).await?;
+    let ready = expect(&mut socket, op::READY, dave).await?;
     let ssrc = ready["ssrc"].as_u64().unwrap_or(0) as u32;
     let video_ssrc = ready["streams"][0]["ssrc"]
         .as_u64()
@@ -289,7 +300,7 @@ async fn run(
     )
     .await?;
 
-    let description = expect(&mut socket, op::SESSION_DESCRIPTION, &mut dave).await?;
+    let description = expect(&mut socket, op::SESSION_DESCRIPTION, dave).await?;
     let key: Vec<u8> =
         serde_json::from_value(description["secret_key"].clone()).unwrap_or_default();
     let key: [u8; 32] = key
@@ -301,7 +312,96 @@ async fn run(
         .unwrap_or(mode);
     let replies = dave.start(description["dave_protocol_version"].as_u64().unwrap_or(0) as u16);
     send_outgoing(&mut socket, replies).await?;
-    let mut transport = Transport::new(mode, &key);
+
+    Ok(Handshake {
+        socket,
+        heartbeat_interval,
+        ssrc,
+        video_ssrc,
+        rtx_ssrc,
+        udp,
+        server,
+        transport: Transport::new(mode, &key),
+    })
+}
+
+/// Other participants' media, keyed by SSRC.
+#[derive(Default)]
+struct RemoteStreams {
+    audio_users: HashMap<u32, u64>,
+    video_users: HashMap<u32, u64>,
+    depacketizers: HashMap<u32, Depacketizer>,
+    decoders: HashMap<u32, VideoDecoder>,
+}
+
+impl RemoteStreams {
+    /// Forgets a user's audio streams; returns their SSRCs so the mixer can
+    /// drop them too.
+    fn remove_audio(&mut self, user: u64) -> Vec<u32> {
+        let gone: Vec<u32> = self
+            .audio_users
+            .iter()
+            .filter(|(_, u)| **u == user)
+            .map(|(ssrc, _)| *ssrc)
+            .collect();
+        for ssrc in &gone {
+            self.audio_users.remove(ssrc);
+        }
+        gone
+    }
+
+    fn stop_video(&mut self, user: u64) {
+        let gone: Vec<u32> = self
+            .video_users
+            .iter()
+            .filter(|(_, u)| **u == user)
+            .map(|(ssrc, _)| *ssrc)
+            .collect();
+        for ssrc in gone {
+            self.video_users.remove(&ssrc);
+            self.depacketizers.remove(&ssrc);
+            self.decoders.remove(&ssrc);
+        }
+    }
+
+    /// Feeds a video packet to its stream; returns the sender and the frame
+    /// once one is complete and decoded.
+    fn decode_video(&mut self, packet: &rtp::Packet, dave: &mut Dave) -> Option<(u64, VideoFrame)> {
+        let user = *self.video_users.get(&packet.ssrc)?;
+        let access_unit = self.depacketizers.entry(packet.ssrc).or_default().push(
+            packet.sequence,
+            packet.timestamp,
+            packet.marker,
+            &packet.payload,
+        )?;
+        let access_unit = dave.decrypt_video(user, &access_unit)?;
+        let decoder = match self.decoders.entry(packet.ssrc) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(VideoDecoder::new().ok()?),
+        };
+        let frame = decoder.decode(&access_unit)?;
+        Some((user, frame))
+    }
+}
+
+async fn run(
+    info: VoiceInfo,
+    audio: AudioConfig,
+    control: Arc<AudioControl>,
+    mut commands: mpsc::UnboundedReceiver<Command>,
+    events: mpsc::UnboundedSender<VoiceEvent>,
+) -> Result<(), String> {
+    let mut dave = Dave::new(info.user_id, info.channel_id);
+    let Handshake {
+        mut socket,
+        heartbeat_interval,
+        ssrc,
+        video_ssrc,
+        rtx_ssrc,
+        udp,
+        server,
+        mut transport,
+    } = handshake(&info, &mut dave).await?;
 
     let (frames_tx, mut frames) = mpsc::unbounded_channel();
     let engine = {
@@ -319,10 +419,7 @@ async fn run(
     let mut sequence: u16 = rand::random();
     let mut timestamp: u32 = rand::random();
     let mut seq_ack: i64 = -1;
-    let mut users_by_ssrc: HashMap<u32, u64> = HashMap::new();
-    let mut video_users: HashMap<u32, u64> = HashMap::new();
-    let mut depacketizers: HashMap<u32, Depacketizer> = HashMap::new();
-    let mut decoders: HashMap<u32, VideoDecoder> = HashMap::new();
+    let mut remote = RemoteStreams::default();
     let mut outgoing_video = OutgoingVideo::new(video_ssrc);
     let (captured_tx, mut captured_video) = mpsc::unbounded_channel::<VideoFrame>();
     let mut privacy_code = dave.privacy_code();
@@ -406,34 +503,19 @@ async fn run(
                     continue;
                 }
                 let Ok(rtp_packet) = transport.open(packet) else { continue };
-                if rtp_packet.payload_type == video::H264_PAYLOAD_TYPE {
-                    let Some(user) = video_users.get(&rtp_packet.ssrc).copied() else { continue };
-                    let complete = depacketizers.entry(rtp_packet.ssrc).or_default().push(
-                        rtp_packet.sequence,
-                        rtp_packet.timestamp,
-                        rtp_packet.marker,
-                        &rtp_packet.payload,
-                    );
-                    let Some(access_unit) = complete else { continue };
-                    let Some(access_unit) = dave.decrypt_video(user, &access_unit) else { continue };
-                    let decoder = match decoders.entry(rtp_packet.ssrc) {
-                        Entry::Occupied(entry) => entry.into_mut(),
-                        Entry::Vacant(entry) => match VideoDecoder::new() {
-                            Ok(decoder) => entry.insert(decoder),
-                            Err(_) => continue,
-                        },
-                    };
-                    if let Some(frame) = decoder.decode(&access_unit) {
-                        let _ = events.send(VoiceEvent::VideoFrame { user_id: user, frame: Arc::new(frame) });
+                match rtp_packet.payload_type {
+                    video::H264_PAYLOAD_TYPE => {
+                        if let Some((user, frame)) = remote.decode_video(&rtp_packet, &mut dave) {
+                            let _ = events.send(VoiceEvent::VideoFrame { user_id: user, frame: Arc::new(frame) });
+                        }
                     }
-                    continue;
-                }
-                if rtp_packet.payload_type != rtp::OPUS_PAYLOAD_TYPE {
-                    continue;
-                }
-                let Some(user) = users_by_ssrc.get(&rtp_packet.ssrc).copied() else { continue };
-                if let Some(frame) = dave.decrypt_opus(user, &rtp_packet.payload) {
-                    engine.play(rtp_packet.ssrc, &frame);
+                    rtp::OPUS_PAYLOAD_TYPE => {
+                        let Some(user) = remote.audio_users.get(&rtp_packet.ssrc).copied() else { continue };
+                        if let Some(frame) = dave.decrypt_opus(user, &rtp_packet.payload) {
+                            engine.play(rtp_packet.ssrc, &frame);
+                        }
+                    }
+                    _ => {}
                 }
             }
             incoming = read(&mut socket) => {
@@ -450,54 +532,42 @@ async fn run(
                         }
                         match op {
                             op::SPEAKING => {
-                                let user = data["user_id"].as_str().and_then(|u| u.parse().ok());
+                                let user = user_id(&data["user_id"]);
                                 let speaking_ssrc = data["ssrc"].as_u64().map(|s| s as u32);
                                 if let (Some(user), Some(speaking_ssrc)) = (user, speaking_ssrc) {
-                                    users_by_ssrc.insert(speaking_ssrc, user);
+                                    remote.audio_users.insert(speaking_ssrc, user);
                                     let speaking = data["speaking"].as_u64().unwrap_or(0) != 0;
                                     let _ = events.send(VoiceEvent::Speaking { user_id: user, speaking });
                                 }
                             }
                             op::VIDEO => {
-                                let user = data["user_id"].as_str().and_then(|u| u.parse::<u64>().ok());
-                                let Some(user) = user else { continue };
+                                let Some(user) = user_id(&data["user_id"]) else { continue };
                                 if let Some(audio) = data["audio_ssrc"].as_u64() {
-                                    users_by_ssrc.insert(audio as u32, user);
+                                    remote.audio_users.insert(audio as u32, user);
                                 }
                                 let video = data["video_ssrc"].as_u64().unwrap_or(0) as u32;
                                 let active = data["streams"]
                                     .as_array()
                                     .is_none_or(|streams| streams.iter().any(|s| s["active"].as_bool().unwrap_or(true)));
                                 if video != 0 && active {
-                                    video_users.insert(video, user);
+                                    remote.video_users.insert(video, user);
                                 } else {
-                                    let gone: Vec<u32> = video_users.iter().filter(|(_, u)| **u == user).map(|(s, _)| *s).collect();
-                                    for ssrc in gone {
-                                        video_users.remove(&ssrc);
-                                        depacketizers.remove(&ssrc);
-                                        decoders.remove(&ssrc);
-                                    }
+                                    remote.stop_video(user);
                                     let _ = events.send(VoiceEvent::VideoEnded(user));
                                 }
                             }
                             op::CLIENTS_CONNECT => {
                                 for user in data["user_ids"].as_array().into_iter().flatten() {
-                                    if let Some(user) = user.as_str().and_then(|u| u.parse().ok()) {
+                                    if let Some(user) = user_id(user) {
                                         dave.connected.insert(user);
                                         let _ = events.send(VoiceEvent::UserConnected(user));
                                     }
                                 }
                             }
                             op::CLIENT_DISCONNECT => {
-                                if let Some(user) = data["user_id"].as_str().and_then(|u| u.parse::<u64>().ok()) {
+                                if let Some(user) = user_id(&data["user_id"]) {
                                     dave.connected.remove(&user);
-                                    let gone: Vec<u32> = users_by_ssrc
-                                        .iter()
-                                        .filter(|(_, u)| **u == user)
-                                        .map(|(s, _)| *s)
-                                        .collect();
-                                    for ssrc in gone {
-                                        users_by_ssrc.remove(&ssrc);
+                                    for ssrc in remote.remove_audio(user) {
                                         engine.remove_speaker(ssrc);
                                     }
                                     let _ = events.send(VoiceEvent::UserDisconnected(user));
