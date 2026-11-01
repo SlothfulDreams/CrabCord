@@ -10,8 +10,9 @@ use crabcord_api::{CreateMessage, Permissions, Snowflake};
 use crabcord_store::{Change, Store};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::input::Position;
+use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::ButtonVariant;
-use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::{Icon, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -60,6 +61,9 @@ pub enum ChatEvent {
     OpenProfile(Snowflake),
     ToggleMembers,
     Notify(SharedString),
+    ShowPins,
+    ShowMentions,
+    Search(String),
 }
 
 impl EventEmitter<ChatEvent> for ChatView {}
@@ -70,6 +74,7 @@ pub struct ChatView {
     list: ListState,
     rows: Vec<Row>,
     composer: Entity<TextareaState>,
+    search: Entity<InputState>,
     last_typing: Option<Instant>,
     reply_to: Option<Snowflake>,
     editing: Option<Snowflake>,
@@ -107,6 +112,7 @@ impl ChatView {
                 .placeholder(placeholder)
         });
 
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
         let list = ListState::new(0, ListAlignment::Bottom, px(800.));
         list.set_follow_mode(FollowMode::Tail);
         let weak = cx.weak_entity();
@@ -131,6 +137,14 @@ impl ChatView {
 
         let subscriptions = vec![
             cx.subscribe_in(&composer, window, Self::on_composer_event),
+            cx.subscribe(&search, |_, search, event: &InputEvent, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    let query = search.read(cx).value().trim().to_owned();
+                    if !query.is_empty() {
+                        cx.emit(ChatEvent::Search(query));
+                    }
+                }
+            }),
             cx.subscribe(&session, move |this, _, event: &SessionEvent, cx| {
                 if let SessionEvent::Changed(change) = event {
                     match change {
@@ -155,6 +169,7 @@ impl ChatView {
             list,
             rows: Vec::new(),
             composer,
+            search,
             last_typing: None,
             reply_to: None,
             editing: None,
@@ -381,6 +396,18 @@ fn build_rows(store: &Store, channel: Snowflake) -> Vec<Row> {
         }));
     }
     rows
+}
+
+fn header_button(id: &'static str, icon: IconName) -> Stateful<Div> {
+    let palette = palette();
+    div()
+        .id(id)
+        .p_1()
+        .rounded_md()
+        .cursor_pointer()
+        .text_color(palette.text_muted)
+        .hover(|s| s.text_color(palette.text))
+        .child(gpui_kit::component::Icon::new(icon).size_5())
 }
 
 fn day_divider(date: chrono::NaiveDate) -> impl IntoElement {
@@ -1031,7 +1058,7 @@ impl ChatView {
         })
     }
 
-    fn jump_to(&mut self, channel: Snowflake, message: Snowflake, cx: &mut Context<Self>) {
+    pub fn jump_to(&mut self, channel: Snowflake, message: Snowflake, cx: &mut Context<Self>) {
         let index = self
             .rows
             .iter()
@@ -1318,6 +1345,15 @@ impl Render for ChatView {
                     )
             })
             .child(div().flex_1())
+            .child(
+                header_button("pins", IconName::Pin)
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ShowPins))),
+            )
+            .child(
+                header_button("inbox", IconName::AtSign)
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ShowMentions))),
+            )
+            .child(div().w(px(180.)).child(Input::new(&self.search).small()))
             .when(show_members_button, |s| {
                 s.child(
                     div()

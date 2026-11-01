@@ -386,6 +386,52 @@ impl Client {
         .map(drop)
     }
 
+    /// Searches a guild (or, with `scope` set to a DM, a private channel).
+    pub async fn search_messages(
+        &self,
+        scope: SearchScope,
+        query: &SearchQuery,
+    ) -> Result<SearchResults> {
+        let mut path = match scope {
+            SearchScope::Guild(guild) => format!("/guilds/{guild}/messages/search?"),
+            SearchScope::Channel(channel) => format!("/channels/{channel}/messages/search?"),
+        };
+        let mut params: Vec<(String, String)> = Vec::new();
+        if !query.content.is_empty() {
+            params.push(("content".into(), query.content.clone()));
+        }
+        for has in &query.has {
+            params.push(("has".into(), has.clone()));
+        }
+        for author in &query.author_ids {
+            params.push(("author_id".into(), author.to_string()));
+        }
+        for channel in &query.channel_ids {
+            params.push(("channel_id".into(), channel.to_string()));
+        }
+        if query.offset > 0 {
+            params.push(("offset".into(), query.offset.to_string()));
+        }
+        params.push(("include_nsfw".into(), "true".into()));
+        path.push_str(
+            &params
+                .iter()
+                .map(|(k, v)| format!("{k}={}", encode_path(v)))
+                .collect::<Vec<_>>()
+                .join("&"),
+        );
+        self.get(&path).await
+    }
+
+    /// Recent messages that mention the current user.
+    pub async fn recent_mentions(&self, before: Option<Snowflake>) -> Result<Vec<Message>> {
+        let mut path = "/users/@me/mentions?limit=25&roles=true&everyone=true".to_owned();
+        if let Some(before) = before {
+            path.push_str(&format!("&before={before}"));
+        }
+        self.get(&path).await
+    }
+
     // --- Channels ----------------------------------------------------------
 
     pub async fn channel(&self, channel: Snowflake) -> Result<Channel> {
@@ -440,6 +486,32 @@ fn encode_path(segment: &str) -> String {
 struct RateLimitBody {
     retry_after: f64,
     global: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchScope {
+    Guild(Snowflake),
+    Channel(Snowflake),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SearchQuery {
+    pub content: String,
+    /// `link`, `embed`, `file`, `video`, `image`, `sound`, `sticker`, `poll`...
+    pub has: Vec<String>,
+    pub author_ids: Vec<Snowflake>,
+    pub channel_ids: Vec<Snowflake>,
+    pub offset: u32,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct SearchResults {
+    pub total_results: u32,
+    /// Each hit is wrapped in a one-element array.
+    pub messages: Vec<Vec<Message>>,
+    /// Set while Discord is still indexing (HTTP 202).
+    pub doing_deep_historical_index: bool,
 }
 
 #[derive(Debug, Clone, Copy)]

@@ -12,11 +12,13 @@ use super::chat::{ChatEvent, ChatView};
 use super::friends::{FriendsEvent, FriendsView};
 use super::guild_rail::{Rail, render_rail};
 use super::members::{OnUser, render_group_members, render_guild_members};
+use super::panel::{MessagePanel, PanelEvent, PanelKind, parse_search};
 use super::profile::open_profile;
 use super::sidebar::{SelectChannel, render_dm_sidebar, render_guild_sidebar};
 use super::user_panel::render_user_panel;
 use crate::session::{ConnectionState, Session, SessionEvent};
 use crate::theme::palette;
+use crabcord_api::SearchScope;
 use crabcord_api::models::ChannelType;
 
 pub struct Workspace {
@@ -31,6 +33,8 @@ pub struct Workspace {
     showing_friends: bool,
     friends: Option<Entity<FriendsView>>,
     _friends_subscription: Option<Subscription>,
+    panel: Option<Entity<MessagePanel>>,
+    _panel_subscription: Option<Subscription>,
     chat: Option<Entity<ChatView>>,
     _chat_subscription: Option<Subscription>,
     _subscriptions: Vec<Subscription>,
@@ -52,6 +56,8 @@ impl Workspace {
             showing_friends: true,
             friends: None,
             _friends_subscription: None,
+            panel: None,
+            _panel_subscription: None,
             chat: None,
             _chat_subscription: None,
             _subscriptions: subscriptions,
@@ -175,6 +181,39 @@ impl Workspace {
         }
     }
 
+    fn open_panel(&mut self, kind: PanelKind, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .panel
+            .as_ref()
+            .is_some_and(|p| *p.read(cx).kind() == kind)
+        {
+            self.panel = None;
+            cx.notify();
+            return;
+        }
+        let session = self.session.clone();
+        let panel = cx.new(|cx| MessagePanel::new(session, kind, cx));
+        self._panel_subscription = Some(cx.subscribe_in(
+            &panel,
+            window,
+            |this, _, event: &PanelEvent, window, cx| match event {
+                PanelEvent::Close => {
+                    this.panel = None;
+                    cx.notify();
+                }
+                PanelEvent::Jump { channel, message } => {
+                    let (channel, message) = (*channel, *message);
+                    this.open_channel_anywhere(channel, window, cx);
+                    if let Some(chat) = &this.chat {
+                        chat.update(cx, |chat, cx| chat.jump_to(channel, message, cx));
+                    }
+                }
+            },
+        ));
+        self.panel = Some(panel);
+        cx.notify();
+    }
+
     fn show_friends(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.selected_guild = None;
         self.showing_friends = true;
@@ -249,7 +288,19 @@ impl Workspace {
                     use gpui_kit::component::WindowExt as _;
                     window.push_notification(message.clone(), cx);
                 }
+                ChatEvent::ShowPins => this.open_panel(PanelKind::Pins(channel), window, cx),
+                ChatEvent::ShowMentions => this.open_panel(PanelKind::Mentions, window, cx),
+                ChatEvent::Search(text) => {
+                    let store = &this.session.read(cx).store;
+                    let scope = match guild {
+                        Some(guild) => SearchScope::Guild(guild),
+                        None => SearchScope::Channel(channel),
+                    };
+                    let query = parse_search(store, guild, text);
+                    this.open_panel(PanelKind::Search { scope, query }, window, cx);
+                }
                 ChatEvent::ToggleMembers => {
+                    this.panel = None;
                     this.show_members = !this.show_members;
                     cx.notify();
                 }
@@ -372,8 +423,9 @@ impl Render for Workspace {
                 .ok();
             }
         });
+        let side_panel = self.panel.clone().map(|p| p.into_any_element());
         let members = selected_channel
-            .filter(|_| self.show_members)
+            .filter(|_| self.show_members && side_panel.is_none())
             .and_then(|channel| store.channels.get(&channel))
             .and_then(|channel| match channel.guild_id {
                 Some(guild) if !channel.kind.is_voice() => {
@@ -458,6 +510,7 @@ impl Render for Workspace {
                             .child(user_panel),
                     )
                     .child(div().flex_1().min_w_0().h_full().child(main))
+                    .children(side_panel)
                     .children(members),
             )
     }

@@ -8,6 +8,7 @@ mod guild_rail;
 mod login;
 mod markdown;
 mod members;
+mod panel;
 mod profile;
 mod sidebar;
 mod uploads;
