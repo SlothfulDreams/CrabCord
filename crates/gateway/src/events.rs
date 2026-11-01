@@ -1,0 +1,359 @@
+//! Typed dispatch events. Anything we do not model yet is passed through as
+//! [`Event::Unknown`] so the store can still log or ignore it.
+
+use chrono::{DateTime, Utc};
+use crabcord_api::Snowflake;
+use crabcord_api::models::*;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::value::RawValue;
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Ready {
+    pub v: u8,
+    pub user: CurrentUser,
+    /// Deduplicated users referenced by ID elsewhere in the payload.
+    pub users: Vec<User>,
+    pub guilds: Vec<GatewayGuild>,
+    /// Members for each guild, parallel to `guilds`.
+    pub merged_members: Vec<Vec<Member>>,
+    pub private_channels: Vec<Channel>,
+    pub relationships: Vec<Relationship>,
+    pub read_state: Versioned<ReadState>,
+    pub user_guild_settings: Versioned<UserGuildSettings>,
+    pub user_settings_proto: Option<String>,
+    pub session_id: String,
+    pub resume_gateway_url: String,
+    pub auth_token: Option<String>,
+    pub static_client_session_id: Option<String>,
+    pub country_code: Option<String>,
+    pub geo_ordered_rtc_regions: Vec<String>,
+    pub sessions: Vec<Session>,
+    pub api_code_version: u32,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct ReadySupplemental {
+    pub guilds: Vec<SupplementalGuild>,
+    pub merged_members: Vec<Vec<Member>>,
+    pub merged_presences: MergedPresences,
+    pub lazy_private_channels: Vec<Channel>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct SupplementalGuild {
+    pub id: Snowflake,
+    pub voice_states: Vec<VoiceState>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct MergedPresences {
+    pub friends: Vec<Presence>,
+    /// Presences for each guild, parallel to READY's `guilds`.
+    pub guilds: Vec<Vec<Presence>>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Session {
+    pub session_id: String,
+    pub status: Status,
+    pub activities: Vec<Activity>,
+    pub client_info: serde_json::Value,
+    pub active: bool,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct GuildDelete {
+    pub id: Snowflake,
+    /// `true` for outages; absent when the user left or was removed.
+    pub unavailable: bool,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct GuildRoleEvent {
+    pub guild_id: Snowflake,
+    pub role: Role,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct GuildRoleDelete {
+    pub guild_id: Snowflake,
+    pub role_id: Snowflake,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct GuildMemberRemove {
+    pub guild_id: Snowflake,
+    pub user: User,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct GuildMembersChunk {
+    pub guild_id: Snowflake,
+    pub members: Vec<Member>,
+    pub presences: Vec<Presence>,
+    pub not_found: Vec<Snowflake>,
+    pub chunk_index: u32,
+    pub chunk_count: u32,
+    pub nonce: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct GuildEmojisUpdate {
+    pub guild_id: Snowflake,
+    pub emojis: Vec<Emoji>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct ThreadListSync {
+    pub guild_id: Snowflake,
+    pub channel_ids: Vec<Snowflake>,
+    pub threads: Vec<Channel>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct MessageDelete {
+    pub id: Snowflake,
+    pub channel_id: Snowflake,
+    pub guild_id: Option<Snowflake>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct MessageDeleteBulk {
+    pub ids: Vec<Snowflake>,
+    pub channel_id: Snowflake,
+    pub guild_id: Option<Snowflake>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct ReactionEvent {
+    pub user_id: Snowflake,
+    pub channel_id: Snowflake,
+    pub message_id: Snowflake,
+    pub guild_id: Option<Snowflake>,
+    pub emoji: PartialEmoji,
+    pub burst: bool,
+    #[serde(rename = "type")]
+    pub kind: u8,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct ReactionAddMany {
+    pub channel_id: Snowflake,
+    pub message_id: Snowflake,
+    pub guild_id: Option<Snowflake>,
+    pub reactions: Vec<DebouncedReaction>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct DebouncedReaction {
+    pub users: Vec<Snowflake>,
+    pub emoji: PartialEmoji,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct ReactionRemoveAll {
+    pub channel_id: Snowflake,
+    pub message_id: Snowflake,
+    pub guild_id: Option<Snowflake>,
+    /// Present for MESSAGE_REACTION_REMOVE_EMOJI.
+    pub emoji: Option<PartialEmoji>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct MessageAck {
+    pub channel_id: Snowflake,
+    pub message_id: Snowflake,
+    pub mention_count: Option<u32>,
+    pub version: u64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct ChannelUnreadUpdate {
+    pub guild_id: Snowflake,
+    pub channel_unread_updates: Vec<ChannelUnread>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct ChannelUnread {
+    pub id: Snowflake,
+    pub last_message_id: Option<Snowflake>,
+    pub last_pin_timestamp: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct TypingStart {
+    pub channel_id: Snowflake,
+    pub guild_id: Option<Snowflake>,
+    pub user_id: Snowflake,
+    pub timestamp: u64,
+    pub member: Option<Member>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct RelationshipRemove {
+    pub id: Snowflake,
+    #[serde(rename = "type")]
+    pub kind: RelationshipType,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct VoiceServerUpdate {
+    pub token: String,
+    pub guild_id: Option<Snowflake>,
+    pub channel_id: Option<Snowflake>,
+    pub endpoint: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct ChannelPinsUpdate {
+    pub guild_id: Option<Snowflake>,
+    pub channel_id: Snowflake,
+    pub last_pin_timestamp: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct PassiveUpdateV2 {
+    pub guild_id: Snowflake,
+    pub removed_voice_states: Vec<Snowflake>,
+    pub updated_channels: Vec<ChannelUnread>,
+    pub updated_voice_states: Vec<VoiceState>,
+    pub updated_members: Vec<Member>,
+}
+
+// Events are moved once through a channel, so boxing every variant buys nothing.
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone)]
+pub enum Event {
+    Ready(Box<Ready>),
+    ReadySupplemental(Box<ReadySupplemental>),
+    Resumed,
+    GuildCreate(Box<GatewayGuild>),
+    GuildUpdate(Box<GuildProperties>),
+    GuildDelete(GuildDelete),
+    GuildRoleCreate(GuildRoleEvent),
+    GuildRoleUpdate(GuildRoleEvent),
+    GuildRoleDelete(GuildRoleDelete),
+    GuildMemberAdd(Box<Member>),
+    GuildMemberUpdate(Box<Member>),
+    GuildMemberRemove(GuildMemberRemove),
+    GuildMembersChunk(GuildMembersChunk),
+    GuildMemberListUpdate(serde_json::Value),
+    GuildEmojisUpdate(GuildEmojisUpdate),
+    ChannelCreate(Box<Channel>),
+    ChannelUpdate(Box<Channel>),
+    ChannelDelete(Box<Channel>),
+    ChannelPinsUpdate(ChannelPinsUpdate),
+    ChannelUnreadUpdate(ChannelUnreadUpdate),
+    ThreadCreate(Box<Channel>),
+    ThreadUpdate(Box<Channel>),
+    ThreadDelete(Box<Channel>),
+    ThreadListSync(ThreadListSync),
+    MessageCreate(Box<Message>),
+    MessageUpdate(Box<Message>),
+    MessageDelete(MessageDelete),
+    MessageDeleteBulk(MessageDeleteBulk),
+    MessageAck(MessageAck),
+    ReactionAdd(ReactionEvent),
+    ReactionAddMany(ReactionAddMany),
+    ReactionRemove(ReactionEvent),
+    ReactionRemoveAll(ReactionRemoveAll),
+    ReactionRemoveEmoji(ReactionRemoveAll),
+    TypingStart(TypingStart),
+    PresenceUpdate(Box<Presence>),
+    RelationshipAdd(Box<Relationship>),
+    RelationshipUpdate(Box<Relationship>),
+    RelationshipRemove(RelationshipRemove),
+    UserUpdate(Box<CurrentUser>),
+    UserGuildSettingsUpdate(Box<UserGuildSettings>),
+    VoiceStateUpdate(Box<VoiceState>),
+    VoiceServerUpdate(VoiceServerUpdate),
+    SessionsReplace(Vec<Session>),
+    PassiveUpdateV2(Box<PassiveUpdateV2>),
+    Unknown { name: String, data: Box<RawValue> },
+}
+
+impl Event {
+    pub fn parse(name: &str, data: Box<RawValue>) -> serde_json::Result<Self> {
+        fn de<T: DeserializeOwned>(raw: &RawValue) -> serde_json::Result<T> {
+            serde_json::from_str(raw.get())
+        }
+        Ok(match name {
+            "READY" => Self::Ready(de(&data)?),
+            "READY_SUPPLEMENTAL" => Self::ReadySupplemental(de(&data)?),
+            "RESUMED" => Self::Resumed,
+            "GUILD_CREATE" => Self::GuildCreate(de(&data)?),
+            "GUILD_UPDATE" => Self::GuildUpdate(de(&data)?),
+            "GUILD_DELETE" => Self::GuildDelete(de(&data)?),
+            "GUILD_ROLE_CREATE" => Self::GuildRoleCreate(de(&data)?),
+            "GUILD_ROLE_UPDATE" => Self::GuildRoleUpdate(de(&data)?),
+            "GUILD_ROLE_DELETE" => Self::GuildRoleDelete(de(&data)?),
+            "GUILD_MEMBER_ADD" => Self::GuildMemberAdd(de(&data)?),
+            "GUILD_MEMBER_UPDATE" => Self::GuildMemberUpdate(de(&data)?),
+            "GUILD_MEMBER_REMOVE" => Self::GuildMemberRemove(de(&data)?),
+            "GUILD_MEMBERS_CHUNK" => Self::GuildMembersChunk(de(&data)?),
+            "GUILD_MEMBER_LIST_UPDATE" => Self::GuildMemberListUpdate(de(&data)?),
+            "GUILD_EMOJIS_UPDATE" => Self::GuildEmojisUpdate(de(&data)?),
+            "CHANNEL_CREATE" => Self::ChannelCreate(de(&data)?),
+            "CHANNEL_UPDATE" => Self::ChannelUpdate(de(&data)?),
+            "CHANNEL_DELETE" => Self::ChannelDelete(de(&data)?),
+            "CHANNEL_PINS_UPDATE" => Self::ChannelPinsUpdate(de(&data)?),
+            "CHANNEL_UNREAD_UPDATE" => Self::ChannelUnreadUpdate(de(&data)?),
+            "THREAD_CREATE" => Self::ThreadCreate(de(&data)?),
+            "THREAD_UPDATE" => Self::ThreadUpdate(de(&data)?),
+            "THREAD_DELETE" => Self::ThreadDelete(de(&data)?),
+            "THREAD_LIST_SYNC" => Self::ThreadListSync(de(&data)?),
+            "MESSAGE_CREATE" => Self::MessageCreate(de(&data)?),
+            "MESSAGE_UPDATE" => Self::MessageUpdate(de(&data)?),
+            "MESSAGE_DELETE" => Self::MessageDelete(de(&data)?),
+            "MESSAGE_DELETE_BULK" => Self::MessageDeleteBulk(de(&data)?),
+            "MESSAGE_ACK" => Self::MessageAck(de(&data)?),
+            "MESSAGE_REACTION_ADD" => Self::ReactionAdd(de(&data)?),
+            "MESSAGE_REACTION_ADD_MANY" => Self::ReactionAddMany(de(&data)?),
+            "MESSAGE_REACTION_REMOVE" => Self::ReactionRemove(de(&data)?),
+            "MESSAGE_REACTION_REMOVE_ALL" => Self::ReactionRemoveAll(de(&data)?),
+            "MESSAGE_REACTION_REMOVE_EMOJI" => Self::ReactionRemoveEmoji(de(&data)?),
+            "TYPING_START" => Self::TypingStart(de(&data)?),
+            "PRESENCE_UPDATE" => Self::PresenceUpdate(de(&data)?),
+            "RELATIONSHIP_ADD" => Self::RelationshipAdd(de(&data)?),
+            "RELATIONSHIP_UPDATE" => Self::RelationshipUpdate(de(&data)?),
+            "RELATIONSHIP_REMOVE" => Self::RelationshipRemove(de(&data)?),
+            "USER_UPDATE" => Self::UserUpdate(de(&data)?),
+            "USER_GUILD_SETTINGS_UPDATE" => Self::UserGuildSettingsUpdate(de(&data)?),
+            "VOICE_STATE_UPDATE" => Self::VoiceStateUpdate(de(&data)?),
+            "VOICE_SERVER_UPDATE" => Self::VoiceServerUpdate(de(&data)?),
+            "SESSIONS_REPLACE" => Self::SessionsReplace(de(&data)?),
+            "PASSIVE_UPDATE_V2" => Self::PassiveUpdateV2(de(&data)?),
+            _ => Self::Unknown {
+                name: name.to_owned(),
+                data,
+            },
+        })
+    }
+}
