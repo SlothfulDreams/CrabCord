@@ -28,6 +28,13 @@ pub enum SessionEvent {
     Error(SharedString),
 }
 
+#[derive(Debug, Clone, Copy)]
+pub enum RelationshipAction {
+    Accept(Snowflake),
+    Remove(Snowflake),
+    Block(Snowflake),
+}
+
 pub struct Session {
     pub store: Store,
     pub client: Client,
@@ -366,6 +373,76 @@ impl Session {
         }
         self.gateway
             .send(Command::SubscribeGuilds([(guild, subscription)].into()));
+    }
+
+    pub fn relationship_action(&mut self, action: RelationshipAction, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        match action {
+            RelationshipAction::Accept(user) => {
+                self.fire(cx, async move { client.add_friend(user).await })
+            }
+            RelationshipAction::Remove(user) => {
+                self.fire(cx, async move { client.remove_relationship(user).await })
+            }
+            RelationshipAction::Block(user) => {
+                self.fire(cx, async move { client.block_user(user).await })
+            }
+        }
+    }
+
+    /// Sends a friend request; the callback receives an error message on failure.
+    pub fn send_friend_request(
+        &mut self,
+        username: String,
+        cx: &mut Context<Self>,
+        done: impl FnOnce(Result<(), String>, &mut App) + 'static,
+    ) {
+        let client = self.client.clone();
+        cx.spawn(async move |_, cx| {
+            let result = on_tokio(async move { client.send_friend_request(&username).await }).await;
+            let result = result.map_err(|err| match err {
+                crabcord_api::Error::Api { body, .. } if !body.message.is_empty() => body.message,
+                other => other.to_string(),
+            });
+            cx.update(|cx| done(result, cx));
+        })
+        .detach();
+    }
+
+    /// Opens (creating if needed) a DM with `user`, then calls `then` with it.
+    pub fn open_dm(
+        &mut self,
+        user: Snowflake,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(Snowflake, &mut App) + 'static,
+    ) {
+        let existing = self.store.private_channels.iter().copied().find(|id| {
+            self.store.channels.get(id).is_some_and(|c| {
+                c.kind == crabcord_api::models::ChannelType::Dm && c.recipient_ids == [user]
+            })
+        });
+        if let Some(channel) = existing {
+            cx.defer(move |cx| then(channel, cx));
+            return;
+        }
+        let client = self.client.clone();
+        cx.spawn(async move |this, cx| {
+            let result = on_tokio(async move { client.create_dm(user).await }).await;
+            let channel = this
+                .update(cx, |this, cx| {
+                    let channel = Self::report(result, cx)?;
+                    let id = channel.id;
+                    this.store.apply(Event::ChannelCreate(Box::new(channel)));
+                    cx.notify();
+                    Some(id)
+                })
+                .ok()
+                .flatten();
+            if let Some(channel) = channel {
+                cx.update(|cx| then(channel, cx));
+            }
+        })
+        .detach();
     }
 
     pub fn logout(&mut self, cx: &mut Context<Self>) {

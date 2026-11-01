@@ -232,7 +232,9 @@ pub fn mention_badge(count: u32) -> Div {
 pub fn render_dm_sidebar(
     store: &Store,
     selected: Option<Snowflake>,
+    friends_selected: bool,
     on_select: SelectChannel,
+    on_friends: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Div {
     let palette = palette();
     let header = div()
@@ -246,13 +248,46 @@ pub fn render_dm_sidebar(
         .font_weight(FontWeight::SEMIBOLD)
         .child("Direct Messages");
 
+    let pending = store
+        .relationships
+        .values()
+        .filter(|r| r.kind == crabcord_api::models::RelationshipType::IncomingRequest)
+        .count() as u32;
+    let friends_row = div()
+        .id("friends-entry")
+        .h(px(42.))
+        .px_2()
+        .rounded_md()
+        .flex()
+        .items_center()
+        .gap_3()
+        .cursor_pointer()
+        .text_color(if friends_selected {
+            palette.text
+        } else {
+            palette.text_muted
+        })
+        .when(friends_selected, |s| s.bg(palette.selected))
+        .when(!friends_selected, |s| {
+            s.hover(|s| s.bg(palette.hover).text_color(palette.text))
+        })
+        .child(Icon::new(IconName::Users).size_5())
+        .child(
+            div()
+                .flex_1()
+                .font_weight(FontWeight::MEDIUM)
+                .child("Friends"),
+        )
+        .when(pending > 0, |s| s.child(mention_badge(pending)))
+        .on_click(move |_, window, cx| on_friends(window, cx));
+
     let rows = store
         .private_channels
         .iter()
         .filter_map(|id| store.channels.get(id))
         .map(|channel| {
             let id = channel.id;
-            let is_selected = selected == Some(id);
+            let is_selected = !friends_selected && selected == Some(id);
             let unread = store.is_unread(id);
             let mentions = store.mention_count(id);
             let is_group = channel.kind == ChannelType::GroupDm;
@@ -329,6 +364,17 @@ pub fn render_dm_sidebar(
             .overflow_y_scroll()
             .px_2()
             .py_2()
+            .child(friends_row)
+            .child(
+                div()
+                    .pt_4()
+                    .pb_1()
+                    .px_2()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(palette.text_faint)
+                    .child("DIRECT MESSAGES"),
+            )
             .children(rows),
     )
 }

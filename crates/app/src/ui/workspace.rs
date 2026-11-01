@@ -9,6 +9,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::chat::{ChatEvent, ChatView};
+use super::friends::{FriendsEvent, FriendsView};
 use super::guild_rail::{Rail, render_rail};
 use super::members::{OnUser, render_group_members, render_guild_members};
 use super::profile::open_profile;
@@ -26,6 +27,9 @@ pub struct Workspace {
     collapsed_categories: HashSet<Snowflake>,
     expanded_folders: HashSet<i64>,
     show_members: bool,
+    showing_friends: bool,
+    friends: Option<Entity<FriendsView>>,
+    _friends_subscription: Option<Subscription>,
     chat: Option<Entity<ChatView>>,
     _chat_subscription: Option<Subscription>,
     _subscriptions: Vec<Subscription>,
@@ -37,17 +41,22 @@ impl Workspace {
             cx.observe(&session, |_, _, cx| cx.notify()),
             cx.subscribe_in(&session, window, Self::on_session_event),
         ];
-        Self {
+        let mut this = Self {
             session,
             selected_guild: None,
             last_channel: HashMap::new(),
             collapsed_categories: HashSet::new(),
             expanded_folders: HashSet::new(),
             show_members: true,
+            showing_friends: true,
+            friends: None,
+            _friends_subscription: None,
             chat: None,
             _chat_subscription: None,
             _subscriptions: subscriptions,
-        }
+        };
+        this.show_friends(window, cx);
+        this
     }
 
     fn on_session_event(
@@ -89,6 +98,10 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.selected_guild = guild;
+        if guild.is_none() && !self.last_channel.contains_key(&None) {
+            self.show_friends(window, cx);
+            return;
+        }
         let channel = self
             .last_channel
             .get(&guild)
@@ -117,7 +130,46 @@ impl Workspace {
         }
     }
 
+    fn show_friends(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.selected_guild = None;
+        self.showing_friends = true;
+        if self.friends.is_none() {
+            let session = self.session.clone();
+            let friends = cx.new(|cx| FriendsView::new(session, window, cx));
+            self._friends_subscription = Some(cx.subscribe_in(
+                &friends,
+                window,
+                |this, _, event: &FriendsEvent, window, cx| match event {
+                    FriendsEvent::OpenDm(user) => this.open_dm(*user, window, cx),
+                    FriendsEvent::OpenProfile(user) => {
+                        open_profile(this.session.clone(), *user, None, window, cx)
+                    }
+                },
+            ));
+            self.friends = Some(friends);
+        }
+        cx.notify();
+    }
+
+    fn open_dm(&mut self, user: Snowflake, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        let window_handle = window.window_handle();
+        self.session.update(cx, |session, cx| {
+            session.open_dm(user, cx, move |channel, cx| {
+                window_handle
+                    .update(cx, |_, window, cx| {
+                        this.update(cx, |this, cx| {
+                            this.open_channel_anywhere(channel, window, cx)
+                        })
+                        .ok();
+                    })
+                    .ok();
+            })
+        });
+    }
+
     fn open_channel(&mut self, channel: Snowflake, window: &mut Window, cx: &mut Context<Self>) {
+        self.showing_friends = false;
         if self
             .chat
             .as_ref()
@@ -256,7 +308,13 @@ impl Render for Workspace {
                     on_toggle,
                 )
             }
-            None => render_dm_sidebar(store, selected_channel, on_select),
+            None => render_dm_sidebar(store, selected_channel, self.showing_friends, on_select, {
+                let this = this.clone();
+                move |window, cx| {
+                    this.update(cx, |this, cx| this.show_friends(window, cx))
+                        .ok();
+                }
+            }),
         };
         let user_panel = render_user_panel(store, {
             let session = self.session.clone();
@@ -286,9 +344,14 @@ impl Render for Workspace {
             });
 
         let reconnecting = session.connection == ConnectionState::Reconnecting;
-        let main = match &self.chat {
-            Some(chat) => chat.clone().into_any_element(),
-            None => div()
+        let friends = self
+            .friends
+            .clone()
+            .filter(|_| self.showing_friends && self.selected_guild.is_none());
+        let main = match (&self.chat, friends) {
+            (_, Some(friends)) => friends.into_any_element(),
+            (Some(chat), None) => chat.clone().into_any_element(),
+            (None, None) => div()
                 .size_full()
                 .bg(palette.chat)
                 .flex()

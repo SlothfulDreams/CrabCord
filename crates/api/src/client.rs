@@ -204,6 +204,44 @@ impl Client {
         .await
     }
 
+    /// Sends a friend request by username.
+    pub async fn send_friend_request(&self, username: &str) -> Result<()> {
+        self.request_raw(
+            Method::POST,
+            "/users/@me/relationships",
+            Body::Json(serde_json::json!({ "username": username, "discriminator": null })),
+        )
+        .await
+        .map(drop)
+    }
+
+    /// Accepts an incoming request (or sends one) to a user.
+    pub async fn add_friend(&self, user: Snowflake) -> Result<()> {
+        self.request_raw(
+            Method::PUT,
+            &format!("/users/@me/relationships/{user}"),
+            Body::Json(serde_json::json!({})),
+        )
+        .await
+        .map(drop)
+    }
+
+    pub async fn block_user(&self, user: Snowflake) -> Result<()> {
+        self.request_raw(
+            Method::PUT,
+            &format!("/users/@me/relationships/{user}"),
+            Body::Json(serde_json::json!({ "type": 2 })),
+        )
+        .await
+        .map(drop)
+    }
+
+    /// Removes a friend, cancels or declines a request, or unblocks.
+    pub async fn remove_relationship(&self, user: Snowflake) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/users/@me/relationships/{user}"))
+            .await
+    }
+
     pub async fn logout(&self) -> Result<()> {
         self.request_raw(
             Method::POST,
