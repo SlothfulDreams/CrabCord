@@ -76,7 +76,7 @@ async fn write_frame<S: AsyncWrite + Unpin>(
     stream.write_all(&frame).await
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct Handshake {
     #[serde(default)]
     client_id: String,
@@ -115,9 +115,7 @@ async fn serve_inner<S: AsyncRead + AsyncWrite + Unpin>(
     if opcode != op::HANDSHAKE {
         return Err(std::io::Error::other("expected handshake"));
     }
-    let handshake: Handshake = serde_json::from_value(payload).unwrap_or(Handshake {
-        client_id: String::new(),
-    });
+    let handshake: Handshake = serde_json::from_value(payload).unwrap_or_default();
     if handshake.client_id.is_empty() {
         write_frame(
             stream,
@@ -128,25 +126,7 @@ async fn serve_inner<S: AsyncRead + AsyncWrite + Unpin>(
         return Ok(());
     }
     let application_id = handshake.client_id;
-    write_frame(
-        stream,
-        op::FRAME,
-        &json!({
-            "cmd": "DISPATCH",
-            "evt": "READY",
-            "nonce": null,
-            "data": {
-                "v": 1,
-                "config": {
-                    "cdn_host": "cdn.discordapp.com",
-                    "api_endpoint": "//discord.com/api",
-                    "environment": "production",
-                },
-                "user": user,
-            },
-        }),
-    )
-    .await?;
+    write_frame(stream, op::FRAME, &ready_payload(user)).await?;
 
     loop {
         let (opcode, payload) = read_frame(stream).await?;
@@ -183,6 +163,24 @@ async fn serve_inner<S: AsyncRead + AsyncWrite + Unpin>(
             _ => {}
         }
     }
+}
+
+/// The READY dispatch that answers a successful handshake.
+fn ready_payload(user: &Value) -> Value {
+    json!({
+        "cmd": "DISPATCH",
+        "evt": "READY",
+        "nonce": null,
+        "data": {
+            "v": 1,
+            "config": {
+                "cdn_host": "cdn.discordapp.com",
+                "api_endpoint": "//discord.com/api",
+                "environment": "production",
+            },
+            "user": user,
+        },
+    })
 }
 
 /// Converts an SDK activity into the shape the gateway expects for a user
@@ -234,20 +232,17 @@ mod platform {
 
     use super::{RpcEvent, serve};
 
-    fn base_dirs() -> Vec<PathBuf> {
-        let mut dirs: Vec<PathBuf> = ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"]
+    /// Where SDKs look for the socket: the first runtime or temp directory
+    /// the environment names, else `/tmp`.
+    fn socket_dir() -> PathBuf {
+        ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"]
             .iter()
-            .filter_map(|var| std::env::var_os(var).map(PathBuf::from))
-            .collect();
-        dirs.push(PathBuf::from("/tmp"));
-        dirs
+            .find_map(|var| std::env::var_os(var).map(PathBuf::from))
+            .unwrap_or_else(|| PathBuf::from("/tmp"))
     }
 
     async fn bind() -> std::io::Result<UnixListener> {
-        let base = base_dirs()
-            .into_iter()
-            .next()
-            .unwrap_or_else(|| PathBuf::from("/tmp"));
+        let base = socket_dir();
         for index in 0..10 {
             let path = base.join(format!("discord-ipc-{index}"));
             if path.exists() {
