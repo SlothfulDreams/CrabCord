@@ -5,6 +5,7 @@
 //! encoded on the audio thread. Incoming frames are decoded per speaker and
 //! mixed in the output callback.
 
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -109,19 +110,15 @@ pub enum Captured {
 }
 
 pub fn input_devices() -> Vec<String> {
-    let host = cpal::default_host();
-    host.input_devices()
-        .map(|devices| {
-            devices
-                .filter_map(|d| d.description().ok().map(|d| d.name().to_owned()))
-                .collect()
-        })
-        .unwrap_or_default()
+    device_names(cpal::default_host().input_devices())
 }
 
 pub fn output_devices() -> Vec<String> {
-    let host = cpal::default_host();
-    host.output_devices()
+    device_names(cpal::default_host().output_devices())
+}
+
+fn device_names<I: Iterator<Item = cpal::Device>>(devices: Result<I, cpal::Error>) -> Vec<String> {
+    devices
         .map(|devices| {
             devices
                 .filter_map(|d| d.description().ok().map(|d| d.name().to_owned()))
@@ -272,8 +269,8 @@ impl AudioEngine {
     pub fn play(&self, ssrc: u32, frame: &[u8]) {
         let mut mixer = self.mixer.lock().unwrap();
         let speaker = match mixer.speakers.entry(ssrc) {
-            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::hash_map::Entry::Vacant(entry) => {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
                 let Ok(decoder) = opus::Decoder::new(SAMPLE_RATE, opus::Channels::Stereo) else {
                     return;
                 };
