@@ -17,6 +17,9 @@ pub const API_BASE: &str = "https://discord.com/api/v9";
 
 const MAX_ATTEMPTS: u32 = 3;
 
+/// How long to wait after a 429 that doesn't say.
+const UNKNOWN_RETRY_AFTER_SECS: f64 = 10.0;
+
 /// A cheaply cloneable handle to the REST API for one account.
 #[derive(Clone)]
 pub struct Client {
@@ -630,9 +633,6 @@ impl Client {
         self.get("/users/@me/guilds?with_counts=true").await
     }
 }
-
-/// How long to wait after a 429 that doesn't say.
-const UNKNOWN_RETRY_AFTER_SECS: f64 = 10.0;
 
 fn backoff(attempt: u32) -> Duration {
     Duration::from_millis(500 * 2u64.pow(attempt - 1))

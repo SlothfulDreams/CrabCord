@@ -7,7 +7,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crabcord_api::http::{Message as WsMessage, WebSocket};
+use crabcord_api::http::{Message as WsMessage, WebSocket as Socket};
 use futures_util::StreamExt as _;
 use serde_json::{Value, json};
 use tokio::net::UdpSocket;
@@ -118,8 +118,6 @@ impl Drop for VoiceConnection {
         self.disconnect();
     }
 }
-
-type Socket = WebSocket;
 
 async fn send_json(socket: &mut Socket, opcode: u8, data: Value) -> Result<(), String> {
     socket

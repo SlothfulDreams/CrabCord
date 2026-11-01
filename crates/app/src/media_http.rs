@@ -66,21 +66,16 @@ impl HttpClient for MediaHttpClient {
             if !body.is_empty() {
                 builder = builder.body(body);
             }
-            let response = crate::session::on_tokio(async move {
+            crate::session::on_tokio(async move {
                 let response = builder.send().await?;
-                let status = response.status();
-                let version = response.version();
-                let headers = response.headers().clone();
+                let mut converted = http::Response::builder()
+                    .status(response.status().as_u16())
+                    .version(response.version());
+                *converted.headers_mut().expect("fresh builder") = response.headers().clone();
                 let bytes = response.bytes().await?;
-                anyhow::Ok((status, version, headers, bytes))
+                Ok(converted.body(AsyncBody::from_bytes(bytes))?)
             })
-            .await?;
-            let (status, version, headers, bytes) = response;
-            let mut builder = http::Response::builder()
-                .status(status.as_u16())
-                .version(version);
-            *builder.headers_mut().expect("fresh builder") = headers;
-            Ok(builder.body(AsyncBody::from_bytes(bytes))?)
+            .await
         }
         .boxed()
     }

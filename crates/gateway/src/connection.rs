@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use crabcord_api::ClientProperties;
-use crabcord_api::http::{CloseCode, CloseFrame, Message as WsMessage, WebSocket};
+use crabcord_api::http::{CloseCode, CloseFrame, Message as WsMessage, WebSocket as Socket};
 use futures_util::StreamExt as _;
 use serde::Deserialize;
 use serde_json::json;
@@ -33,8 +33,6 @@ mod op {
     pub const HELLO: u8 = 10;
     pub const HEARTBEAT_ACK: u8 = 11;
 }
-
-type Socket = WebSocket;
 
 /// Close code for dropping a connection we intend to resume.
 const RESUMABLE_CLOSE: u16 = 4000;

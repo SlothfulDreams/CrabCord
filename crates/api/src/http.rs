@@ -5,8 +5,8 @@
 
 use std::sync::LazyLock;
 
+use wreq::Version;
 use wreq::header::{HeaderMap, HeaderName, HeaderValue, OrigHeaderMap};
-use wreq::{IntoEmulation as _, Version};
 use wreq_util::{Platform, Profile};
 
 use crate::properties::{accept_language, chrome_major, system_locale, user_agent};
@@ -103,12 +103,10 @@ fn platform() -> Platform {
 }
 
 fn sec_ch_ua_platform() -> &'static str {
-    if cfg!(target_os = "windows") {
-        "\"Windows\""
-    } else if cfg!(target_os = "macos") {
-        "\"macOS\""
-    } else {
-        "\"Linux\""
+    match platform() {
+        Platform::Windows => "\"Windows\"",
+        Platform::MacOS => "\"macOS\"",
+        _ => "\"Linux\"",
     }
 }
 
@@ -160,21 +158,24 @@ fn insert(headers: &mut HeaderMap, name: &'static str, value: &str) {
 }
 
 /// Client hints and user agent, sent on every request.
-fn browser_headers(headers: &mut HeaderMap) {
-    let locale = system_locale();
-    insert(headers, "sec-ch-ua", &sec_ch_ua(chrome_major()));
-    insert(headers, "sec-ch-ua-mobile", "?0");
-    insert(headers, "sec-ch-ua-platform", sec_ch_ua_platform());
-    insert(headers, "user-agent", &user_agent());
-    insert(headers, "accept-encoding", ACCEPT_ENCODING);
-    insert(headers, "accept-language", &accept_language(&locale));
+fn browser_headers() -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    insert(&mut headers, "sec-ch-ua", &sec_ch_ua(chrome_major()));
+    insert(&mut headers, "sec-ch-ua-mobile", "?0");
+    insert(&mut headers, "sec-ch-ua-platform", sec_ch_ua_platform());
+    insert(&mut headers, "user-agent", &user_agent());
+    insert(&mut headers, "accept-encoding", ACCEPT_ENCODING);
+    insert(
+        &mut headers,
+        "accept-language",
+        &accept_language(&system_locale()),
+    );
+    headers
 }
 
 /// Headers of a `fetch()` from the web app at discord.com.
 fn api_headers() -> HeaderMap {
-    let mut headers = HeaderMap::new();
-    browser_headers(&mut headers);
-    let locale = system_locale();
+    let mut headers = browser_headers();
     insert(&mut headers, "accept", "*/*");
     insert(&mut headers, "sec-fetch-site", "same-origin");
     insert(&mut headers, "sec-fetch-mode", "cors");
@@ -182,15 +183,14 @@ fn api_headers() -> HeaderMap {
     insert(&mut headers, "referer", "https://discord.com/channels/@me");
     insert(&mut headers, "priority", "u=1, i");
     insert(&mut headers, "x-debug-options", "bugReporterEnabled");
-    insert(&mut headers, "x-discord-locale", &locale);
+    insert(&mut headers, "x-discord-locale", &system_locale());
     insert(&mut headers, "x-discord-timezone", &timezone());
     headers
 }
 
 /// Headers of an `<img>` on discord.com loading from the CDN.
 fn image_headers() -> HeaderMap {
-    let mut headers = HeaderMap::new();
-    browser_headers(&mut headers);
+    let mut headers = browser_headers();
     insert(
         &mut headers,
         "accept",
@@ -206,8 +206,7 @@ fn image_headers() -> HeaderMap {
 
 /// Headers of a top-level page load typed into the address bar.
 pub(crate) fn navigation_headers() -> (HeaderMap, OrigHeaderMap) {
-    let mut headers = HeaderMap::new();
-    browser_headers(&mut headers);
+    let mut headers = browser_headers();
     insert(&mut headers, "upgrade-insecure-requests", "1");
     insert(
         &mut headers,
@@ -226,21 +225,21 @@ fn timezone() -> String {
     iana_time_zone::get_timezone().unwrap_or_else(|_| "UTC".to_owned())
 }
 
-/// Chrome's transport (TLS and HTTP/2) without its default headers, which
-/// are for page loads; each request kind sets its own.
-fn transport() -> wreq::Emulation {
-    wreq_util::Emulation::builder()
+/// A client builder with Chrome's transport (TLS and HTTP/2) but none of
+/// its default headers, which are for page loads; each request kind sets
+/// its own.
+fn chrome() -> wreq::ClientBuilder {
+    let transport = wreq_util::Emulation::builder()
         .profile(TRANSPORT)
         .platform(platform())
         .headers(false)
-        .build()
-        .into_emulation()
+        .build();
+    wreq::Client::builder().emulation(transport)
 }
 
 /// A client for the REST API. It keeps cookies, like the browser would.
 pub(crate) fn api_client() -> wreq::Client {
-    wreq::Client::builder()
-        .emulation(transport())
+    chrome()
         .default_headers(api_headers())
         .orig_headers(order(API_HEADER_ORDER))
         .cookie_store(true)
@@ -251,20 +250,15 @@ pub(crate) fn api_client() -> wreq::Client {
 /// A client for images and other media from Discord's CDN, as loaded by
 /// the web app's `<img>` tags.
 pub fn media_client() -> wreq::Client {
-    wreq::Client::builder()
-        .emulation(transport())
+    chrome()
         .default_headers(image_headers())
         .orig_headers(order(IMAGE_HEADER_ORDER))
         .build()
         .expect("media client builds")
 }
 
-static WEBSOCKET_CLIENT: LazyLock<wreq::Client> = LazyLock::new(|| {
-    wreq::Client::builder()
-        .emulation(transport())
-        .build()
-        .expect("websocket client builds")
-});
+static WEBSOCKET_CLIENT: LazyLock<wreq::Client> =
+    LazyLock::new(|| chrome().build().expect("websocket client builds"));
 
 pub type WebSocket = wreq::ws::WebSocket;
 pub use wreq::ws::message::{CloseCode, CloseFrame, Message};
@@ -272,13 +266,16 @@ pub use wreq::ws::message::{CloseCode, CloseFrame, Message};
 /// Opens a WebSocket the way the web app's `new WebSocket(url)` does.
 pub async fn websocket(url: &str) -> wreq::Result<WebSocket> {
     let mut headers = HeaderMap::new();
-    let locale = system_locale();
     insert(&mut headers, "pragma", "no-cache");
     insert(&mut headers, "cache-control", "no-cache");
     insert(&mut headers, "user-agent", &user_agent());
     insert(&mut headers, "origin", "https://discord.com");
     insert(&mut headers, "accept-encoding", ACCEPT_ENCODING);
-    insert(&mut headers, "accept-language", &accept_language(&locale));
+    insert(
+        &mut headers,
+        "accept-language",
+        &accept_language(&system_locale()),
+    );
     WEBSOCKET_CLIENT
         .websocket(url)
         .version(Version::HTTP_11)
