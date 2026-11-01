@@ -136,19 +136,8 @@ impl SettingsView {
             .unwrap_or_else(|| "Not set".to_owned());
         let phone = me
             .phone
-            .clone()
-            .map(|p| {
-                format!(
-                    "******{}",
-                    p.chars()
-                        .rev()
-                        .take(4)
-                        .collect::<Vec<_>>()
-                        .into_iter()
-                        .rev()
-                        .collect::<String>()
-                )
-            })
+            .as_deref()
+            .map(redact_phone)
             .unwrap_or_else(|| "Not set".to_owned());
         div()
             .flex()
@@ -309,6 +298,13 @@ fn redact_email(email: String) -> String {
         Some((_, domain)) => format!("**********@{domain}"),
         None => email,
     }
+}
+
+/// Keeps only the last four characters of a phone number.
+fn redact_phone(phone: &str) -> String {
+    let chars: Vec<char> = phone.chars().collect();
+    let last_four: String = chars[chars.len().saturating_sub(4)..].iter().collect();
+    format!("******{last_four}")
 }
 
 impl Focusable for SettingsView {

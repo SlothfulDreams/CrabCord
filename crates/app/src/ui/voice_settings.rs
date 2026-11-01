@@ -141,44 +141,49 @@ impl Render for VoiceSettingsView {
         // Map -100..0 dB onto the meter's width.
         let fraction = |db: f32| ((db + 100.0) / 100.0).clamp(0.0, 1.0);
 
-        let control = self.control.clone();
-        let input_volume = stepper(
+        // Each stepper nudges a setting and pushes the new value to the audio thread.
+        let settings_stepper =
+            |id: &'static str,
+             label: String,
+             step: f32,
+             apply: fn(&mut AppSettings, &AudioControl, f32)| {
+                let control = self.control.clone();
+                stepper(
+                    id,
+                    label,
+                    move |delta, cx| {
+                        let control = control.clone();
+                        AppSettings::update(cx, move |s| apply(s, &control, delta))
+                    },
+                    step,
+                )
+            };
+        let input_volume = settings_stepper(
             "input-volume",
             format!("{:.0}%", settings.input_volume * 100.0),
-            move |delta, cx| {
-                let control = control.clone();
-                AppSettings::update(cx, move |s| {
-                    s.input_volume = (s.input_volume + delta).clamp(0.0, 2.0);
-                    control.set_input_volume(s.input_volume);
-                })
-            },
             0.1,
+            |s, control, delta| {
+                s.input_volume = (s.input_volume + delta).clamp(0.0, 2.0);
+                control.set_input_volume(s.input_volume);
+            },
         );
-        let control = self.control.clone();
-        let output_volume = stepper(
+        let output_volume = settings_stepper(
             "output-volume",
             format!("{:.0}%", settings.output_volume * 100.0),
-            move |delta, cx| {
-                let control = control.clone();
-                AppSettings::update(cx, move |s| {
-                    s.output_volume = (s.output_volume + delta).clamp(0.0, 2.0);
-                    control.set_output_volume(s.output_volume);
-                })
-            },
             0.1,
+            |s, control, delta| {
+                s.output_volume = (s.output_volume + delta).clamp(0.0, 2.0);
+                control.set_output_volume(s.output_volume);
+            },
         );
-        let control = self.control.clone();
-        let sensitivity = stepper(
+        let sensitivity = settings_stepper(
             "sensitivity",
             format!("{threshold:.0} dB"),
-            move |delta, cx| {
-                let control = control.clone();
-                AppSettings::update(cx, move |s| {
-                    s.vad_threshold_db = (s.vad_threshold_db + delta * 10.0).clamp(-100.0, 0.0);
-                    control.set_vad_threshold(s.vad_threshold_db);
-                })
-            },
             0.5,
+            |s, control, delta| {
+                s.vad_threshold_db = (s.vad_threshold_db + delta * 10.0).clamp(-100.0, 0.0);
+                control.set_vad_threshold(s.vad_threshold_db);
+            },
         );
 
         let mode_button = |id: &'static str, label: &'static str, mode: InputMode| {
