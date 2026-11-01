@@ -6,6 +6,7 @@ mod error;
 pub mod models;
 mod permissions;
 pub mod properties;
+pub mod proto;
 mod ratelimit;
 mod snowflake;
 

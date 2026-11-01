@@ -11,6 +11,7 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 use crabcord_api::models::*;
+use crabcord_api::proto::UserSettings;
 use crabcord_api::{Permissions, Snowflake};
 use crabcord_gateway::{Event, Ready, ReadySupplemental};
 
@@ -96,8 +97,20 @@ pub struct Store {
     pub typing: HashMap<Snowflake, Vec<(Snowflake, DateTime<Utc>)>>,
     /// Voice states for DM calls, keyed by user.
     pub private_voice_states: HashMap<Snowflake, VoiceState>,
+    pub settings: UserSettings,
     /// The member sidebar of the channel last subscribed to in each guild.
     pub member_lists: HashMap<Snowflake, MemberList>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RailEntry {
+    Guild(Snowflake),
+    Folder {
+        id: i64,
+        name: Option<String>,
+        color: Option<u32>,
+        guilds: Vec<Snowflake>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -361,6 +374,30 @@ impl Store {
                 self.me = Some(*user);
                 Change::User
             }
+            Event::UserSettingsProtoUpdate(update) => {
+                if update.settings.kind != 1 {
+                    return Change::None;
+                }
+                let Some(settings) = UserSettings::from_base64(&update.settings.proto) else {
+                    return Change::None;
+                };
+                if update.partial {
+                    // Partial updates only contain the changed sub-messages.
+                    if !settings.guild_folders.is_empty() {
+                        self.settings.guild_folders = settings.guild_folders;
+                    }
+                    if settings.status.is_some() {
+                        self.settings.status = settings.status;
+                    }
+                    if settings.custom_status.is_some() {
+                        self.settings.custom_status = settings.custom_status;
+                    }
+                } else {
+                    self.settings = settings;
+                }
+                self.apply_guild_order();
+                Change::Guilds
+            }
             Event::UserGuildSettingsUpdate(settings) => {
                 self.guild_settings.insert(settings.guild_id, *settings);
                 Change::Guilds
@@ -402,6 +439,70 @@ impl Store {
         for settings in ready.user_guild_settings.entries {
             self.guild_settings.insert(settings.guild_id, settings);
         }
+        if let Some(settings) = ready
+            .user_settings_proto
+            .as_deref()
+            .and_then(UserSettings::from_base64)
+        {
+            self.settings = settings;
+        }
+        self.apply_guild_order();
+    }
+
+    /// Orders guilds by the user's folders. Guilds missing from the folder
+    /// list (just joined) go first, as Discord does.
+    fn apply_guild_order(&mut self) {
+        let in_folders: Vec<Snowflake> = self
+            .settings
+            .guild_folders
+            .iter()
+            .flat_map(|f| f.guild_ids.iter().copied())
+            .filter(|id| self.guilds.contains_key(id))
+            .collect();
+        let mut order: Vec<Snowflake> = self
+            .guild_order
+            .iter()
+            .copied()
+            .filter(|id| !in_folders.contains(id))
+            .collect();
+        order.extend(in_folders);
+        self.guild_order = order;
+    }
+
+    /// The rail layout: folders with more than one guild or a name, and
+    /// loose guilds, in display order.
+    pub fn rail_entries(&self) -> Vec<RailEntry> {
+        let mut entries = Vec::new();
+        let mut placed = std::collections::HashSet::new();
+        let folders = &self.settings.guild_folders;
+        for id in &self.guild_order {
+            if placed.contains(id) {
+                continue;
+            }
+            let folder = folders.iter().find(|f| f.guild_ids.contains(id));
+            match folder {
+                Some(folder) if folder.id.is_some() => {
+                    let guilds: Vec<Snowflake> = folder
+                        .guild_ids
+                        .iter()
+                        .copied()
+                        .filter(|g| self.guilds.contains_key(g))
+                        .collect();
+                    placed.extend(guilds.iter().copied());
+                    entries.push(RailEntry::Folder {
+                        id: folder.id.unwrap_or_default(),
+                        name: folder.name.clone(),
+                        color: folder.color,
+                        guilds,
+                    });
+                }
+                _ => {
+                    placed.insert(*id);
+                    entries.push(RailEntry::Guild(*id));
+                }
+            }
+        }
+        entries
     }
 
     fn load_supplemental(&mut self, supplemental: ReadySupplemental) {

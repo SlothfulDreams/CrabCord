@@ -167,3 +167,37 @@ fn member_list_ops() {
     assert_eq!(list.entries[1], Some(MemberListEntry::Member(Snowflake(3))));
     assert_eq!(list.entries.len(), 4);
 }
+
+#[test]
+fn folders_order_the_rail() {
+    use crabcord_api::proto::{GuildFolder, UserSettings};
+    let mut store = ready_store();
+    // A second guild joined later.
+    store.apply(event(
+        "GUILD_CREATE",
+        r#"{"id": "30", "properties": {"id": "30", "name": "New", "owner_id": "1"}}"#,
+    ));
+    store.settings = UserSettings {
+        guild_folders: vec![GuildFolder {
+            id: Some(5),
+            name: Some("Stuff".into()),
+            color: None,
+            guild_ids: vec![Snowflake(10)],
+        }],
+        ..Default::default()
+    };
+    store.apply_guild_order();
+    assert_eq!(store.guild_order, vec![Snowflake(30), Snowflake(10)]);
+    assert_eq!(
+        store.rail_entries(),
+        vec![
+            RailEntry::Guild(Snowflake(30)),
+            RailEntry::Folder {
+                id: 5,
+                name: Some("Stuff".into()),
+                color: None,
+                guilds: vec![Snowflake(10)],
+            },
+        ]
+    );
+}

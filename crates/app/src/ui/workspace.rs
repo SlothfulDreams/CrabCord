@@ -9,7 +9,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::chat::{ChatEvent, ChatView};
-use super::guild_rail::{home_mentions, rail_items, render_rail};
+use super::guild_rail::{Rail, render_rail};
 use super::members::{OnUser, render_group_members, render_guild_members};
 use super::profile::open_profile;
 use super::sidebar::{SelectChannel, render_dm_sidebar, render_guild_sidebar, render_user_panel};
@@ -24,6 +24,7 @@ pub struct Workspace {
     /// The last channel opened in each guild (and in the DM home).
     last_channel: HashMap<Option<Snowflake>, Snowflake>,
     collapsed_categories: HashSet<Snowflake>,
+    expanded_folders: HashSet<i64>,
     show_members: bool,
     chat: Option<Entity<ChatView>>,
     _chat_subscription: Option<Subscription>,
@@ -41,6 +42,7 @@ impl Workspace {
             selected_guild: None,
             last_channel: HashMap::new(),
             collapsed_categories: HashSet::new(),
+            expanded_folders: HashSet::new(),
             show_members: true,
             chat: None,
             _chat_subscription: None,
@@ -204,16 +206,28 @@ impl Render for Workspace {
 
         let this = cx.weak_entity();
         let rail = render_rail(
-            rail_items(store),
-            home_mentions(store),
+            Rail::from_store(store),
             self.selected_guild,
-            {
+            &self.expanded_folders,
+            Rc::new({
                 let this = this.clone();
                 move |guild, window, cx| {
                     this.update(cx, |this, cx| this.select_guild(guild, window, cx))
                         .ok();
                 }
-            },
+            }),
+            Rc::new({
+                let this = this.clone();
+                move |folder, _, cx| {
+                    this.update(cx, |this, cx| {
+                        if !this.expanded_folders.remove(&folder) {
+                            this.expanded_folders.insert(folder);
+                        }
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            }),
         );
 
         let selected_channel = self.chat.as_ref().map(|chat| chat.read(cx).channel());

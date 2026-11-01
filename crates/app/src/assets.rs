@@ -12,6 +12,7 @@ gpui_kit::assets::icon_assets!(
         CirclePlus,
         Copy,
         File,
+        Folder,
         Hash,
         HeadphoneOff,
         Headphones,

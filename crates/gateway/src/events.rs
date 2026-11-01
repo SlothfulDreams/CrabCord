@@ -282,6 +282,24 @@ pub struct RelationshipRemove {
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
+pub struct UserSettingsProtoUpdate {
+    pub settings: ProtoSettings,
+    /// A partial update only carries the changed fields.
+    pub partial: bool,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct ProtoSettings {
+    /// 1 is the preloaded settings this client reads.
+    #[serde(rename = "type")]
+    pub kind: u8,
+    /// Base64-encoded protobuf.
+    pub proto: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct VoiceServerUpdate {
     pub token: String,
     pub guild_id: Option<Snowflake>,
@@ -352,6 +370,7 @@ pub enum Event {
     RelationshipRemove(RelationshipRemove),
     UserUpdate(Box<CurrentUser>),
     UserGuildSettingsUpdate(Box<UserGuildSettings>),
+    UserSettingsProtoUpdate(UserSettingsProtoUpdate),
     VoiceStateUpdate(Box<VoiceState>),
     VoiceServerUpdate(VoiceServerUpdate),
     SessionsReplace(Vec<Session>),
@@ -406,6 +425,7 @@ impl Event {
             "RELATIONSHIP_REMOVE" => Self::RelationshipRemove(de(&data)?),
             "USER_UPDATE" => Self::UserUpdate(de(&data)?),
             "USER_GUILD_SETTINGS_UPDATE" => Self::UserGuildSettingsUpdate(de(&data)?),
+            "USER_SETTINGS_PROTO_UPDATE" => Self::UserSettingsProtoUpdate(de(&data)?),
             "VOICE_STATE_UPDATE" => Self::VoiceStateUpdate(de(&data)?),
             "VOICE_SERVER_UPDATE" => Self::VoiceServerUpdate(de(&data)?),
             "SESSIONS_REPLACE" => Self::SessionsReplace(de(&data)?),
