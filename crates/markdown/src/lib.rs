@@ -322,6 +322,21 @@ mod tests {
     }
 
     #[test]
+    fn never_panics_on_truncated_input() {
+        let samples = [
+            "**😀 _é_ ~~ñ~~ ||ß||** `ç` [🦀](https://x.y) <@1> <a:x:2> <t:3:R> > q\n```rs\n😀\n```",
+            "__*~~||`\\é😀*__",
+            "- 😀\n  1. é\n>>> ü",
+        ];
+        for sample in samples {
+            for (index, _) in sample.char_indices() {
+                parse(&sample[..index]);
+                parse(&sample[index..]);
+            }
+        }
+    }
+
+    #[test]
     fn paragraphs_and_breaks() {
         assert_eq!(
             parse("hello\nworld"),

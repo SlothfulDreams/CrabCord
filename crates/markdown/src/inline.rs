@@ -126,7 +126,9 @@ fn find_closing(body: &str, delim: &str) -> Option<usize> {
             }
             _ => {}
         }
-        if index > 0 && body[index..].starts_with(delim) {
+        // Byte comparison: `index` may sit inside a multi-byte character, but
+        // delimiters are ASCII so a match is always on a char boundary.
+        if index > 0 && bytes[index..].starts_with(delim.as_bytes()) {
             let run = bytes[index..]
                 .iter()
                 .take_while(|b| **b == delim_char)
@@ -375,6 +377,8 @@ mod tests {
         assert_eq!(parse_inline("**"), vec![t("**")]);
         assert_eq!(parse_inline(r"\*not\*"), vec![t("*not*")]);
         assert_eq!(parse_inline("unclosed **bold"), vec![t("unclosed **bold")]);
+        assert_eq!(parse_inline("**😀 é**"), vec![Bold(vec![t("😀 é")])]);
+        assert_eq!(parse_inline("*😀"), vec![t("*😀")]);
     }
 
     #[test]
