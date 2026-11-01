@@ -1099,9 +1099,12 @@ impl Drop for Session {
     }
 }
 
-/// Rich Presence image lookups, per application.
+/// Rich Presence image lookups, per application. Failed lookups are
+/// cached too, so a game updating its activity doesn't repeat them.
 #[derive(Default)]
-struct AssetCache(HashMap<String, AppAssets>);
+struct AssetCache {
+    apps: HashMap<String, AppAssets>,
+}
 
 #[derive(Default)]
 struct AppAssets {
@@ -1111,13 +1114,42 @@ struct AppAssets {
     external: HashMap<String, String>,
 }
 
+impl AssetCache {
+    fn app(&self, application: &str) -> Option<&AppAssets> {
+        self.apps.get(application)
+    }
+
+    fn app_mut(&mut self, application: &str) -> &mut AppAssets {
+        self.apps.entry(application.to_owned()).or_default()
+    }
+
+    fn has_url(&self, application: &str, url: &str) -> bool {
+        self.app(application)
+            .is_some_and(|app| app.external.contains_key(url))
+    }
+
+    fn has_named(&self, application: &str) -> bool {
+        self.app(application).is_some_and(|app| app.named.is_some())
+    }
+
+    /// The gateway form of `value`: an asset ID for a named asset, or an
+    /// `mp:` path for a proxied URL.
+    fn resolve(&self, application: &str, value: &str) -> Option<String> {
+        let app = self.app(application)?;
+        if is_url(value) {
+            return app.external.get(value).filter(|p| !p.is_empty()).cloned();
+        }
+        let named = app.named.as_deref()?;
+        named.iter().find(|a| a.name == value).map(|a| a.id.clone())
+    }
+}
+
 fn is_url(value: &str) -> bool {
     value.starts_with("http://") || value.starts_with("https://")
 }
 
 /// Rich Presence images arrive as asset names or URLs; the gateway wants
-/// asset IDs or `mp:` media proxy paths. Lookups are cached, including
-/// failed ones, so a game updating its activity doesn't repeat them.
+/// asset IDs or `mp:` media proxy paths.
 async fn resolve_assets(
     client: &Client,
     cache: &Mutex<AssetCache>,
@@ -1135,23 +1167,22 @@ async fn resolve_assets(
 
     let uncached_urls: Vec<String> = {
         let cache = cache.lock().unwrap();
-        let known = cache.0.get(application);
         values
             .iter()
             .map(|(_, v)| v)
-            .filter(|v| is_url(v) && !known.is_some_and(|app| app.external.contains_key(*v)))
+            .filter(|v| is_url(v) && !cache.has_url(application, v))
             .cloned()
             .collect()
     };
     if !uncached_urls.is_empty() {
-        let resolved = client
+        let proxied = client
             .external_assets(application, &uncached_urls)
             .await
             .unwrap_or_default();
         let mut cache = cache.lock().unwrap();
-        let app = cache.0.entry(application.to_owned()).or_default();
+        let app = cache.app_mut(application);
         for url in uncached_urls {
-            let path = resolved
+            let path = proxied
                 .iter()
                 .find(|a| a.url == url)
                 .map(|a| format!("mp:{}", a.external_asset_path))
@@ -1163,39 +1194,17 @@ async fn resolve_assets(
     let needs_named = values
         .iter()
         .any(|(_, v)| !is_url(v) && !v.starts_with("mp:"));
-    let named_cached = cache
-        .lock()
-        .unwrap()
-        .0
-        .get(application)
-        .is_some_and(|app| app.named.is_some());
-    if needs_named && !named_cached {
+    if needs_named && !cache.lock().unwrap().has_named(application) {
         let named = client
             .application_assets(application)
             .await
             .unwrap_or_default();
-        let mut cache = cache.lock().unwrap();
-        cache.0.entry(application.to_owned()).or_default().named = Some(named);
+        cache.lock().unwrap().app_mut(application).named = Some(named);
     }
 
     let cache = cache.lock().unwrap();
-    let Some(app) = cache.0.get(application) else {
-        return;
-    };
     for (key, value) in values {
-        let resolved = if is_url(&value) {
-            app.external
-                .get(&value)
-                .filter(|path| !path.is_empty())
-                .cloned()
-        } else {
-            app.named
-                .iter()
-                .flatten()
-                .find(|a| a.name == value)
-                .map(|a| a.id.clone())
-        };
-        if let Some(resolved) = resolved {
+        if let Some(resolved) = cache.resolve(application, &value) {
             assets.insert(key.to_owned(), serde_json::Value::String(resolved));
         }
     }
