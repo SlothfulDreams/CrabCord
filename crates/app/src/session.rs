@@ -432,12 +432,14 @@ impl Session {
         .detach();
     }
 
-    /// Fires a request and only reports failures.
-    fn fire<T: Send + 'static>(
-        &self,
-        cx: &mut Context<Self>,
-        request: impl Future<Output = crabcord_api::Result<T>> + Send + 'static,
-    ) {
+    /// Fires a request built from a clone of the client and only reports
+    /// failures.
+    fn fire<T, Fut>(&self, cx: &mut Context<Self>, request: impl FnOnce(Client) -> Fut)
+    where
+        T: Send + 'static,
+        Fut: Future<Output = crabcord_api::Result<T>> + Send + 'static,
+    {
+        let request = request(self.client.clone());
         cx.spawn(async move |this, cx| {
             let result = on_tokio(request).await;
             this.update(cx, |_, cx| {
@@ -455,8 +457,7 @@ impl Session {
         content: String,
         cx: &mut Context<Self>,
     ) {
-        let client = self.client.clone();
-        self.fire(cx, async move {
+        self.fire(cx, |client| async move {
             client.edit_message(channel, message, &content).await
         });
     }
@@ -467,11 +468,9 @@ impl Session {
         message: Snowflake,
         cx: &mut Context<Self>,
     ) {
-        let client = self.client.clone();
-        self.fire(
-            cx,
-            async move { client.delete_message(channel, message).await },
-        );
+        self.fire(cx, |client| async move {
+            client.delete_message(channel, message).await
+        });
     }
 
     pub fn toggle_reaction(
@@ -487,21 +486,22 @@ impl Session {
             .and_then(|c| c.find(message))
             .and_then(|m| m.reactions.iter().find(|r| r.emoji == emoji))
             .is_some_and(|r| r.me);
-        let client = self.client.clone();
         if reacted {
-            self.fire(cx, async move {
+            self.fire(cx, |client| async move {
                 client.remove_reaction(channel, message, &emoji).await
             });
         } else {
-            self.fire(cx, async move {
+            self.fire(cx, |client| async move {
                 client.add_reaction(channel, message, &emoji).await
             });
         }
     }
 
     pub fn trigger_typing(&mut self, channel: Snowflake, cx: &mut Context<Self>) {
-        let client = self.client.clone();
-        self.fire(cx, async move { client.trigger_typing(channel).await });
+        self.fire(
+            cx,
+            |client| async move { client.trigger_typing(channel).await },
+        );
     }
 
     /// Marks a channel read locally right away and tells Discord shortly
@@ -521,11 +521,9 @@ impl Session {
             this.update(cx, |this, cx| {
                 this._ack_flush = None;
                 for (channel, message) in std::mem::take(&mut this.pending_acks) {
-                    let client = this.client.clone();
-                    this.fire(
-                        cx,
-                        async move { client.ack_message(channel, message).await },
-                    );
+                    this.fire(cx, |client| async move {
+                        client.ack_message(channel, message).await
+                    });
                 }
             })
             .ok();
@@ -539,17 +537,14 @@ impl Session {
         pinned: bool,
         cx: &mut Context<Self>,
     ) {
-        let client = self.client.clone();
         if pinned {
-            self.fire(
-                cx,
-                async move { client.pin_message(channel, message).await },
-            );
+            self.fire(cx, |client| async move {
+                client.pin_message(channel, message).await
+            });
         } else {
-            self.fire(
-                cx,
-                async move { client.unpin_message(channel, message).await },
-            );
+            self.fire(cx, |client| async move {
+                client.unpin_message(channel, message).await
+            });
         }
     }
 
@@ -561,11 +556,9 @@ impl Session {
         state.last_message_id = Some(before);
         cx.emit(SessionEvent::Changed(Change::ReadState(channel)));
         cx.notify();
-        let client = self.client.clone();
-        self.fire(
-            cx,
-            async move { client.mark_unread(channel, before, 0).await },
-        );
+        self.fire(cx, |client| async move {
+            client.mark_unread(channel, before, 0).await
+        });
     }
 
     pub fn mark_guild_read(&mut self, guild: Snowflake, cx: &mut Context<Self>) {
@@ -588,17 +581,14 @@ impl Session {
         }
         cx.emit(SessionEvent::Changed(Change::Guild(guild)));
         cx.notify();
-        let client = self.client.clone();
         // The bulk endpoint takes at most 100 entries per request.
         for chunk in acks.chunks(100).map(<[_]>::to_vec) {
-            let client = client.clone();
-            self.fire(cx, async move { client.ack_bulk(&chunk).await });
+            self.fire(cx, |client| async move { client.ack_bulk(&chunk).await });
         }
     }
 
     pub fn set_guild_muted(&mut self, guild: Snowflake, muted: bool, cx: &mut Context<Self>) {
-        let client = self.client.clone();
-        self.fire(cx, async move {
+        self.fire(cx, |client| async move {
             client
                 .update_guild_settings(Some(guild), serde_json::json!({ "muted": muted }))
                 .await
@@ -607,8 +597,7 @@ impl Session {
 
     pub fn set_channel_muted(&mut self, channel: Snowflake, muted: bool, cx: &mut Context<Self>) {
         let guild = self.store.channels.get(&channel).and_then(|c| c.guild_id);
-        let client = self.client.clone();
-        self.fire(cx, async move {
+        self.fire(cx, |client| async move {
             client
                 .update_guild_settings(
                     guild,
@@ -619,16 +608,18 @@ impl Session {
     }
 
     pub fn moderate(&mut self, action: ModerationAction, cx: &mut Context<Self>) {
-        let client = self.client.clone();
         match action {
             ModerationAction::Kick { guild, user } => {
-                self.fire(cx, async move { client.kick_member(guild, user).await })
+                self.fire(
+                    cx,
+                    |client| async move { client.kick_member(guild, user).await },
+                )
             }
             ModerationAction::Ban {
                 guild,
                 user,
                 delete_seconds,
-            } => self.fire(cx, async move {
+            } => self.fire(cx, |client| async move {
                 client.ban_member(guild, user, delete_seconds).await
             }),
             ModerationAction::Timeout {
@@ -638,7 +629,7 @@ impl Session {
             } => {
                 let until = (seconds > 0)
                     .then(|| chrono::Utc::now() + chrono::Duration::seconds(seconds as i64));
-                self.fire(cx, async move {
+                self.fire(cx, |client| async move {
                     client.timeout_member(guild, user, until).await
                 })
             }
@@ -646,8 +637,7 @@ impl Session {
     }
 
     pub fn leave_guild(&mut self, guild: Snowflake, cx: &mut Context<Self>) {
-        let client = self.client.clone();
-        self.fire(cx, async move { client.leave_guild(guild).await });
+        self.fire(cx, |client| async move { client.leave_guild(guild).await });
     }
 
     /// Joins a voice channel or DM call, leaving any current one.
@@ -664,8 +654,7 @@ impl Session {
     /// Starts a DM call: join it and ring the other side.
     pub fn start_call(&mut self, channel: Snowflake, cx: &mut Context<Self>) {
         self.join_voice(channel, cx);
-        let client = self.client.clone();
-        self.fire(cx, async move { client.ring(channel).await });
+        self.fire(cx, |client| async move { client.ring(channel).await });
     }
 
     pub fn set_video(
@@ -845,8 +834,9 @@ impl Session {
         self.push_presence(cx);
 
         let body = crabcord_api::proto::encode_status_update(status_name, custom.as_ref());
-        let client = self.client.clone();
-        self.fire(cx, async move { client.patch_settings_proto(body).await });
+        self.fire(cx, |client| async move {
+            client.patch_settings_proto(body).await
+        });
     }
 
     /// Sends the current status, custom status and game activity to the
@@ -1012,16 +1002,15 @@ impl Session {
     }
 
     pub fn relationship_action(&mut self, action: RelationshipAction, cx: &mut Context<Self>) {
-        let client = self.client.clone();
         match action {
             RelationshipAction::Accept(user) => {
-                self.fire(cx, async move { client.add_friend(user).await })
+                self.fire(cx, |client| async move { client.add_friend(user).await })
             }
-            RelationshipAction::Remove(user) => {
-                self.fire(cx, async move { client.remove_relationship(user).await })
-            }
+            RelationshipAction::Remove(user) => self.fire(cx, |client| async move {
+                client.remove_relationship(user).await
+            }),
             RelationshipAction::Block(user) => {
-                self.fire(cx, async move { client.block_user(user).await })
+                self.fire(cx, |client| async move { client.block_user(user).await })
             }
         }
     }
