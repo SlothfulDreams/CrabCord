@@ -12,6 +12,7 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock", "s
 crabcord-api.workspace = true
 crabcord-gateway.workspace = true
 crabcord-login.workspace = true
+crabcord-markdown.workspace = true
 crabcord-store.workspace = true
 dirs = "7.0.0"
 gpui-kit.workspace = true

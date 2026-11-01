@@ -1,7 +1,10 @@
 mod avatar;
 mod chat;
+mod embeds;
 mod guild_rail;
 mod login;
+mod markdown;
+mod profile;
 mod sidebar;
 mod workspace;
 

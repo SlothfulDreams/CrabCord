@@ -1,5 +1,7 @@
 //! A channel's message list and composer.
 
+use std::collections::HashSet;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, Utc};
@@ -16,6 +18,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::avatar::avatar;
+use super::embeds::render_embed;
+use super::markdown::{LinkTarget, MarkdownContext, OnLink, render_markdown};
 use super::sidebar::channel_icon;
 use crate::session::{Session, SessionEvent};
 use crate::theme::palette;
@@ -43,6 +47,13 @@ enum Row {
     },
 }
 
+pub enum ChatEvent {
+    OpenChannel(Snowflake),
+    OpenProfile(Snowflake),
+}
+
+impl EventEmitter<ChatEvent> for ChatView {}
+
 pub struct ChatView {
     session: Entity<Session>,
     channel: Snowflake,
@@ -52,6 +63,7 @@ pub struct ChatView {
     last_typing: Option<Instant>,
     reply_to: Option<Snowflake>,
     editing: Option<Snowflake>,
+    revealed_spoilers: HashSet<Snowflake>,
     /// A message to reveal once a jump's history page arrives.
     pending_jump: Option<Snowflake>,
     _subscriptions: Vec<Subscription>,
@@ -133,6 +145,7 @@ impl ChatView {
             last_typing: None,
             reply_to: None,
             editing: None,
+            revealed_spoilers: HashSet::new(),
             pending_jump: None,
             _subscriptions: subscriptions,
             _typing_refresh: None,
@@ -434,6 +447,13 @@ impl ChatView {
         let me = store.my_id();
         let mentioned = author_id != me && (message.mentions_user(me) || message.mention_everyone);
         let highlighted = self.reply_to == Some(message.id) || self.editing == Some(message.id);
+        let markdown = MarkdownContext {
+            store,
+            guild,
+            id: format!("msg-{}", message.id).into(),
+            spoilers_revealed: self.revealed_spoilers.contains(&message.id),
+            on_link: self.link_handler(message.id, cx),
+        };
 
         let reactions = message.reactions.iter().map(|reaction| {
             let emoji = reaction.emoji.clone();
@@ -477,19 +497,28 @@ impl ChatView {
                             } else {
                                 palette.text
                             })
-                            .child(message.content.clone())
+                            .child(render_markdown(&message.content, &markdown, cx))
                             .when_some(message.edited_timestamp, |s, _| {
                                 s.child(
                                     div()
                                         .text_xs()
                                         .text_color(palette.text_faint)
-                                        .child(" (edited)"),
+                                        .child("(edited)"),
                                 )
                             }),
                     )
                 },
             )
             .children(message.attachments.iter().map(render_attachment))
+            .when(message.flags & Message::FLAG_SUPPRESS_EMBEDS == 0, |s| {
+                s.children(
+                    message
+                        .embeds
+                        .iter()
+                        .enumerate()
+                        .map(|(index, embed)| render_embed(embed, index, &markdown, cx)),
+                )
+            })
             .when(!message.reactions.is_empty(), |s| {
                 s.child(div().flex().flex_wrap().gap_1().children(reactions))
             });
@@ -537,9 +566,15 @@ impl ChatView {
             .gap_2()
             .child(
                 div()
+                    .id(ElementId::Name(format!("name-{}", message.id).into()))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(name_color)
-                    .child(name),
+                    .cursor_pointer()
+                    .hover(|s| s.underline())
+                    .child(name)
+                    .on_click(
+                        cx.listener(move |_, _, _, cx| cx.emit(ChatEvent::OpenProfile(author_id))),
+                    ),
             )
             .when(message.author.bot, |s| {
                 s.child(
@@ -566,16 +601,25 @@ impl ChatView {
             .flex_col()
             .when_some(reply, |s, reply| s.child(reply))
             .child(
-                row.child(avatar(message.author.avatar_url(80), px(40.), None))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(header)
-                            .child(body),
-                    ),
+                row.child(
+                    div()
+                        .id(ElementId::Name(format!("avatar-{}", message.id).into()))
+                        .flex_none()
+                        .cursor_pointer()
+                        .child(avatar(message.author.avatar_url(80), px(40.), None))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(ChatEvent::OpenProfile(author_id))
+                        })),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(header)
+                        .child(body),
+                ),
             )
     }
 
@@ -702,6 +746,28 @@ impl ChatView {
             )
             .child(div().truncate().child(snippet))
             .on_click(cx.listener(move |this, _, _, cx| this.jump_to(channel, target, cx)))
+    }
+
+    fn link_handler(&self, message: Snowflake, cx: &Context<Self>) -> OnLink {
+        let this = cx.weak_entity();
+        Rc::new(move |target, _, cx| match target {
+            LinkTarget::Url(url) => cx.open_url(&url),
+            LinkTarget::RevealSpoilers => {
+                this.update(cx, |this, cx| {
+                    this.revealed_spoilers.insert(message);
+                    cx.notify();
+                })
+                .ok();
+            }
+            LinkTarget::Channel(channel) => {
+                this.update(cx, |_, cx| cx.emit(ChatEvent::OpenChannel(channel)))
+                    .ok();
+            }
+            LinkTarget::User(user) => {
+                this.update(cx, |_, cx| cx.emit(ChatEvent::OpenProfile(user)))
+                    .ok();
+            }
+        })
     }
 
     fn jump_to(&mut self, channel: Snowflake, message: Snowflake, cx: &mut Context<Self>) {

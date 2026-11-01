@@ -8,8 +8,9 @@ use crabcord_store::Change;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::chat::ChatView;
+use super::chat::{ChatEvent, ChatView};
 use super::guild_rail::{home_mentions, rail_items, render_rail};
+use super::profile::open_profile;
 use super::sidebar::{SelectChannel, render_dm_sidebar, render_guild_sidebar, render_user_panel};
 use crate::session::{ConnectionState, Session, SessionEvent};
 use crate::theme::palette;
@@ -22,6 +23,7 @@ pub struct Workspace {
     last_channel: HashMap<Option<Snowflake>, Snowflake>,
     collapsed_categories: HashSet<Snowflake>,
     chat: Option<Entity<ChatView>>,
+    _chat_subscription: Option<Subscription>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -37,6 +39,7 @@ impl Workspace {
             last_channel: HashMap::new(),
             collapsed_categories: HashSet::new(),
             chat: None,
+            _chat_subscription: None,
             _subscriptions: subscriptions,
         }
     }
@@ -130,8 +133,37 @@ impl Workspace {
             });
         }
         let session = self.session.clone();
-        self.chat = Some(cx.new(|cx| ChatView::new(session, channel, window, cx)));
+        let chat = cx.new(|cx| ChatView::new(session, channel, window, cx));
+        self._chat_subscription = Some(cx.subscribe_in(
+            &chat,
+            window,
+            move |this, _, event: &ChatEvent, window, cx| match event {
+                ChatEvent::OpenChannel(channel) => this.open_channel_anywhere(*channel, window, cx),
+                ChatEvent::OpenProfile(user) => {
+                    open_profile(this.session.clone(), *user, guild, window, cx);
+                }
+            },
+        ));
+        self.chat = Some(chat);
         cx.notify();
+    }
+
+    /// Opens a channel from a link, switching guilds if needed.
+    fn open_channel_anywhere(
+        &mut self,
+        channel: Snowflake,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let store = &self.session.read(cx).store;
+        let Some(target) = store.channels.get(&channel) else {
+            return;
+        };
+        if !store.can_view(channel) && target.guild_id.is_some() {
+            return;
+        }
+        self.selected_guild = target.guild_id;
+        self.open_channel(channel, window, cx);
     }
 
     fn toggle_category(&mut self, category: Snowflake, cx: &mut Context<Self>) {

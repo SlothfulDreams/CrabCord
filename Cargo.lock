@@ -1301,6 +1301,7 @@ dependencies = [
  "crabcord-api",
  "crabcord-gateway",
  "crabcord-login",
+ "crabcord-markdown",
  "crabcord-store",
  "dirs 7.0.0",
  "gpui-kit",
