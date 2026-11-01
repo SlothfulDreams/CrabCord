@@ -164,39 +164,16 @@ impl Runner {
             Err(err) => return Exit::Fatal(err.to_string()),
         };
 
-        // Wait for HELLO before anything else.
-        let interval = loop {
-            match read(&mut socket, &mut zstd).await {
-                Ok(Some(payload)) if payload.op == op::HELLO => {
-                    #[derive(Deserialize)]
-                    struct Hello {
-                        heartbeat_interval: u64,
-                    }
-                    let hello: Option<Hello> =
-                        payload.d.and_then(|d| serde_json::from_str(d.get()).ok());
-                    match hello {
-                        Some(hello) => break Duration::from_millis(hello.heartbeat_interval),
-                        None => return Exit::Reconnect,
-                    }
-                }
-                Ok(Some(_)) => continue,
-                Ok(None) => return Exit::Reconnect,
-                Err(exit) => return exit,
-            }
+        let interval = match await_hello(&mut socket, &mut zstd).await {
+            Ok(interval) => interval,
+            Err(exit) => return exit,
         };
 
-        let hello_payload = match &self.session {
-            Some(session) => json!({
-                "op": op::RESUME,
-                "d": {
-                    "token": self.token,
-                    "session_id": session.id,
-                    "seq": session.sequence,
-                }
-            }),
+        let handshake = match &self.session {
+            Some(session) => self.resume_payload(session),
             None => self.identify_payload(),
         };
-        if send(&mut socket, &hello_payload).await.is_err() {
+        if send(&mut socket, &handshake).await.is_err() {
             return Exit::Reconnect;
         }
         let mut budget = SendBudget::default();
@@ -228,14 +205,13 @@ impl Runner {
                     }
                 }
                 command = self.commands.recv() => {
-                    let Some(command) = command else {
-                        let _ = close(&mut socket, NORMAL_CLOSE).await;
-                        return Exit::Shutdown;
+                    let command = match command {
+                        Some(Command::Shutdown) | None => {
+                            let _ = close(&mut socket, NORMAL_CLOSE).await;
+                            return Exit::Shutdown;
+                        }
+                        Some(command) => command,
                     };
-                    if let Command::Shutdown = command {
-                        let _ = close(&mut socket, NORMAL_CLOSE).await;
-                        return Exit::Shutdown;
-                    }
                     self.enqueue(command);
                     if self.flush(&mut socket, &mut budget).await.is_err() {
                         return Exit::Reconnect;
@@ -336,6 +312,17 @@ impl Runner {
         send(socket, &json!({ "op": op::HEARTBEAT, "d": seq })).await
     }
 
+    fn resume_payload(&self, session: &Session) -> serde_json::Value {
+        json!({
+            "op": op::RESUME,
+            "d": {
+                "token": self.token,
+                "session_id": session.id,
+                "seq": session.sequence,
+            }
+        })
+    }
+
     fn identify_payload(&self) -> serde_json::Value {
         let mut properties = serde_json::to_value(&self.properties).unwrap_or_default();
         if let Some(object) = properties.as_object_mut() {
@@ -391,6 +378,30 @@ impl SendBudget {
         match self.sent.front() {
             Some(oldest) if self.sent.len() >= SEND_LIMIT => *oldest + SEND_WINDOW,
             _ => Instant::now(),
+        }
+    }
+}
+
+/// Waits for HELLO, which must arrive before anything else, and returns the
+/// heartbeat interval it carries.
+async fn await_hello(socket: &mut Socket, zstd: &mut ZstdStream) -> Result<Duration, Exit> {
+    #[derive(Deserialize)]
+    struct Hello {
+        heartbeat_interval: u64,
+    }
+    loop {
+        match read(socket, zstd).await {
+            Ok(Some(payload)) if payload.op == op::HELLO => {
+                let hello: Option<Hello> =
+                    payload.d.and_then(|d| serde_json::from_str(d.get()).ok());
+                return match hello {
+                    Some(hello) => Ok(Duration::from_millis(hello.heartbeat_interval)),
+                    None => Err(Exit::Reconnect),
+                };
+            }
+            Ok(Some(_)) => continue,
+            Ok(None) => return Err(Exit::Reconnect),
+            Err(exit) => return Err(exit),
         }
     }
 }
