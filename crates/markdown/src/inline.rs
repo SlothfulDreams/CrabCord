@@ -268,70 +268,79 @@ fn everyone_or_here(rest: &str, previous: Option<char>) -> Option<(Inline, usize
 fn angle(rest: &str) -> Option<(Inline, usize)> {
     let end = rest.find('>')?;
     let inner = &rest[1..end];
-    let len = end + 1;
-    let id = |s: &str| -> Option<u64> {
-        (!s.is_empty() && s.len() <= 20 && s.bytes().all(|b| b.is_ascii_digit()))
-            .then(|| s.parse().ok())
-            .flatten()
+    let node = if is_http_url(inner) {
+        Inline::Url(inner.to_owned())
+    } else if let Some(mention) = inner.strip_prefix('@') {
+        match mention.strip_prefix('&') {
+            Some(role) => Inline::RoleMention(snowflake(role)?),
+            None => Inline::UserMention(snowflake(mention.strip_prefix('!').unwrap_or(mention))?),
+        }
+    } else if let Some(channel) = inner.strip_prefix('#') {
+        Inline::ChannelMention(snowflake(channel)?)
+    } else if let Some(command) = inner.strip_prefix('/') {
+        slash_command(command)?
+    } else if let Some(timestamp) = inner.strip_prefix("t:") {
+        timestamp_token(timestamp)?
+    } else {
+        custom_emoji(inner)?
     };
+    Some((node, end + 1))
+}
 
-    if is_http_url(inner) {
-        return Some((Inline::Url(inner.to_owned()), len));
+/// A Discord ID: up to 20 digits.
+fn snowflake(digits: &str) -> Option<u64> {
+    if digits.is_empty() || digits.len() > 20 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
     }
-    if let Some(mention) = inner.strip_prefix('@') {
-        if let Some(role) = mention.strip_prefix('&') {
-            return Some((Inline::RoleMention(id(role)?), len));
-        }
-        let user = mention.strip_prefix('!').unwrap_or(mention);
-        return Some((Inline::UserMention(id(user)?), len));
+    digits.parse().ok()
+}
+
+/// `name:id`, as written after `</`.
+fn slash_command(command: &str) -> Option<Inline> {
+    let (name, id) = command.rsplit_once(':')?;
+    if name.is_empty() || name.len() > 100 {
+        return None;
     }
-    if let Some(channel) = inner.strip_prefix('#') {
-        return Some((Inline::ChannelMention(id(channel)?), len));
-    }
-    if let Some(command) = inner.strip_prefix('/') {
-        let (name, cmd_id) = command.rsplit_once(':')?;
-        if name.is_empty() || name.len() > 100 {
-            return None;
-        }
-        return Some((
-            Inline::SlashCommand {
-                name: name.to_owned(),
-                id: id(cmd_id)?,
-            },
-            len,
-        ));
-    }
-    if let Some(timestamp) = inner.strip_prefix("t:") {
-        let (unix, style) = match timestamp.split_once(':') {
-            Some((unix, style)) => {
-                let mut chars = style.chars();
-                let style = chars.next().filter(|c| "tTdDfFR".contains(*c))?;
-                if chars.next().is_some() {
-                    return None;
-                }
-                (unix, Some(style))
+    Some(Inline::SlashCommand {
+        name: name.to_owned(),
+        id: snowflake(id)?,
+    })
+}
+
+/// `unix` or `unix:style`, as written after `<t:`.
+fn timestamp_token(timestamp: &str) -> Option<Inline> {
+    let (unix, style) = match timestamp.split_once(':') {
+        Some((unix, style)) => {
+            let mut chars = style.chars();
+            let style = chars.next().filter(|c| "tTdDfFR".contains(*c))?;
+            if chars.next().is_some() {
+                return None;
             }
-            None => (timestamp, None),
-        };
-        let unix = unix.parse().ok()?;
-        return Some((Inline::Timestamp { unix, style }, len));
-    }
+            (unix, Some(style))
+        }
+        None => (timestamp, None),
+    };
+    Some(Inline::Timestamp {
+        unix: unix.parse().ok()?,
+        style,
+    })
+}
+
+/// `:name:id`, or `a:name:id` for animated emoji.
+fn custom_emoji(inner: &str) -> Option<Inline> {
     let (animated, emoji) = match inner.strip_prefix("a:") {
         Some(emoji) => (true, emoji),
         None => (false, inner.strip_prefix(':')?),
     };
-    let (name, emoji_id) = emoji.split_once(':')?;
+    let (name, id) = emoji.split_once(':')?;
     if name.len() < 2 || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
         return None;
     }
-    Some((
-        Inline::CustomEmoji {
-            name: name.to_owned(),
-            id: id(emoji_id)?,
-            animated,
-        },
-        len,
-    ))
+    Some(Inline::CustomEmoji {
+        name: name.to_owned(),
+        id: snowflake(id)?,
+        animated,
+    })
 }
 
 #[cfg(test)]
