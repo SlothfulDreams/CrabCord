@@ -21,6 +21,7 @@ use super::avatar::avatar;
 use super::embeds::render_embed;
 use super::markdown::{LinkTarget, MarkdownContext, OnLink, render_markdown};
 use super::sidebar::channel_icon;
+use super::uploads::{FREE_UPLOAD_LIMIT, Upload, open_image_viewer, upload_chip};
 use crate::session::{Session, SessionEvent};
 use crate::theme::palette;
 
@@ -51,6 +52,7 @@ pub enum ChatEvent {
     OpenChannel(Snowflake),
     OpenProfile(Snowflake),
     ToggleMembers,
+    Notify(SharedString),
 }
 
 impl EventEmitter<ChatEvent> for ChatView {}
@@ -65,6 +67,7 @@ pub struct ChatView {
     reply_to: Option<Snowflake>,
     editing: Option<Snowflake>,
     revealed_spoilers: HashSet<Snowflake>,
+    uploads: Vec<Upload>,
     /// A message to reveal once a jump's history page arrives.
     pending_jump: Option<Snowflake>,
     _subscriptions: Vec<Subscription>,
@@ -147,6 +150,7 @@ impl ChatView {
             reply_to: None,
             editing: None,
             revealed_spoilers: HashSet::new(),
+            uploads: Vec::new(),
             pending_jump: None,
             _subscriptions: subscriptions,
             _typing_refresh: None,
@@ -247,7 +251,7 @@ impl ChatView {
         match event {
             InputEvent::PressEnter { shift: false, .. } => {
                 let content = composer.read(cx).value().trim().to_owned();
-                if content.is_empty() {
+                if content.is_empty() && (self.uploads.is_empty() || self.editing.is_some()) {
                     return;
                 }
                 composer.update(cx, |state, cx| state.set_value("", window, cx));
@@ -261,6 +265,9 @@ impl ChatView {
                     return;
                 }
                 let mut request = CreateMessage::text(content);
+                for upload in self.uploads.drain(..) {
+                    request = request.attach(upload.name, upload.data, upload.spoiler);
+                }
                 if let Some(reply) = self.reply_to.take() {
                     request.message_reference = Some(MessageReference {
                         message_id: Some(reply),
@@ -510,7 +517,28 @@ impl ChatView {
                     )
                 },
             )
-            .children(message.attachments.iter().map(render_attachment))
+            .children(message.attachments.iter().map(|attachment| {
+                let element = render_attachment(attachment);
+                if !(attachment.is_image() && !attachment.is_spoiler()) {
+                    return element;
+                }
+                let url = attachment.proxy_url.clone();
+                let original = attachment.url.clone();
+                let (w, h) = (
+                    attachment.width.unwrap_or(800),
+                    attachment.height.unwrap_or(600),
+                );
+                div()
+                    .id(ElementId::Name(
+                        format!("attachment-{}", attachment.id).into(),
+                    ))
+                    .cursor_pointer()
+                    .child(element)
+                    .on_click(move |_, window, cx| {
+                        open_image_viewer(url.clone(), original.clone(), w, h, window, cx)
+                    })
+                    .into_any_element()
+            }))
             .when(message.flags & Message::FLAG_SUPPRESS_EMBEDS == 0, |s| {
                 s.children(
                     message
@@ -747,6 +775,87 @@ impl ChatView {
             )
             .child(div().truncate().child(snippet))
             .on_click(cx.listener(move |this, _, _, cx| this.jump_to(channel, target, cx)))
+    }
+
+    fn pick_files(&mut self, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("Upload".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = paths.await {
+                this.update(cx, |this, cx| this.add_paths(paths, cx)).ok();
+            }
+        })
+        .detach();
+    }
+
+    fn add_paths(&mut self, paths: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
+        let read = cx.background_executor().spawn(async move {
+            paths
+                .iter()
+                .filter(|path| path.is_file())
+                .map(|path| {
+                    Upload::from_path(path).map_err(|err| format!("{}: {err}", path.display()))
+                })
+                .collect::<Vec<_>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let results = read.await;
+            this.update(cx, |this, cx| {
+                for result in results {
+                    match result {
+                        Ok(upload) => this.queue_upload(upload, cx),
+                        Err(err) => tracing::warn!("could not read file {err}"),
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn queue_upload(&mut self, upload: Upload, cx: &mut Context<Self>) {
+        let premium = self
+            .session
+            .read(cx)
+            .store
+            .me
+            .as_ref()
+            .is_some_and(|me| me.premium_type.unwrap_or(0) > 0);
+        if !premium && upload.data.len() as u64 > FREE_UPLOAD_LIMIT {
+            cx.emit(ChatEvent::Notify(
+                format!("{} is larger than 10 MB.", upload.name).into(),
+            ));
+            return;
+        }
+        if self.uploads.len() >= 10 {
+            cx.emit(ChatEvent::Notify("You can attach up to 10 files.".into()));
+            return;
+        }
+        self.uploads.push(upload);
+        cx.notify();
+    }
+
+    /// Images and files on the clipboard become uploads instead of text.
+    fn paste(&mut self, item: &ClipboardItem, cx: &mut Context<Self>) -> bool {
+        let mut handled = false;
+        for entry in item.entries() {
+            match entry {
+                ClipboardEntry::Image(image) => {
+                    self.queue_upload(Upload::from_clipboard_image(image), cx);
+                    handled = true;
+                }
+                ClipboardEntry::ExternalPaths(paths) => {
+                    self.add_paths(paths.paths().to_vec(), cx);
+                    handled = true;
+                }
+                _ => {}
+            }
+        }
+        handled
     }
 
     fn link_handler(&self, message: Snowflake, cx: &Context<Self>) -> OnLink {
@@ -1097,12 +1206,65 @@ impl Render for ChatView {
                 .flex()
                 .flex_col()
                 .children(compose_bar)
+                .when(!self.uploads.is_empty(), |s| {
+                    s.child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .p_2()
+                            .rounded_t_lg()
+                            .bg(palette.input)
+                            .children(self.uploads.iter().enumerate().map(|(index, upload)| {
+                                upload_chip(
+                                    index,
+                                    upload,
+                                    cx.listener(move |this, _, _, cx| {
+                                        if index < this.uploads.len() {
+                                            this.uploads.remove(index);
+                                        }
+                                        cx.notify();
+                                    }),
+                                    cx.listener(move |this, _, _, cx| {
+                                        if let Some(upload) = this.uploads.get_mut(index) {
+                                            upload.spoiler = !upload.spoiler;
+                                        }
+                                        cx.notify();
+                                    }),
+                                )
+                            })),
+                    )
+                })
                 .child(
                     div()
                         .rounded_lg()
                         .bg(palette.input)
                         .px_2()
-                        .child(Textarea::new(&self.composer).appearance(false)),
+                        .flex()
+                        .items_start()
+                        .gap_1()
+                        .child(
+                            div()
+                                .id("attach")
+                                .mt(px(6.))
+                                .p_1()
+                                .rounded_full()
+                                .cursor_pointer()
+                                .text_color(palette.text_muted)
+                                .hover(|s| s.text_color(palette.text))
+                                .child(
+                                    gpui_kit::component::Icon::new(IconName::CirclePlus).size_5(),
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))),
+                        )
+                        .child(div().flex_1().min_w_0().child(
+                            Textarea::new(&self.composer).appearance(false).on_paste({
+                                let this = cx.weak_entity();
+                                move |item, _, cx| {
+                                    this.update(cx, |this, cx| this.paste(item, cx))
+                                        .unwrap_or(false)
+                                }
+                            }),
+                        )),
                 )
                 .into_any_element()
         } else {
@@ -1123,6 +1285,9 @@ impl Render for ChatView {
             .flex()
             .flex_col()
             .bg(palette.chat)
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                this.add_paths(paths.paths().to_vec(), cx);
+            }))
             .child(header)
             .child(
                 list(self.list.clone(), cx.processor(Self::render_row))

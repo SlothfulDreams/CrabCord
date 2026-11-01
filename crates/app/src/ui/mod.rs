@@ -7,6 +7,7 @@ mod markdown;
 mod members;
 mod profile;
 mod sidebar;
+mod uploads;
 mod workspace;
 
 use crabcord_api::Client;

@@ -146,6 +146,10 @@ impl Workspace {
                 ChatEvent::OpenProfile(user) => {
                     open_profile(this.session.clone(), *user, guild, window, cx);
                 }
+                ChatEvent::Notify(message) => {
+                    use gpui_kit::component::WindowExt as _;
+                    window.push_notification(message.clone(), cx);
+                }
                 ChatEvent::ToggleMembers => {
                     this.show_members = !this.show_members;
                     cx.notify();
