@@ -12,6 +12,7 @@ mod members;
 mod panel;
 mod profile;
 mod sidebar;
+mod switcher;
 mod uploads;
 mod user_panel;
 mod workspace;

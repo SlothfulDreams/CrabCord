@@ -1,4 +1,5 @@
 mod accounts;
+mod actions;
 mod assets;
 mod session;
 mod theme;
@@ -25,6 +26,7 @@ fn main() {
         .with_assets(assets::Assets)
         .run(|cx| {
             gpui_kit::init(cx);
+            actions::bind_keys(cx);
             gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
             match reqwest_client::ReqwestClient::user_agent(&crabcord_api::properties::user_agent())
             {

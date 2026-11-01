@@ -16,7 +16,11 @@ use super::members::{OnUser, render_group_members, render_guild_members};
 use super::panel::{MessagePanel, PanelEvent, PanelKind, parse_search};
 use super::profile::open_profile;
 use super::sidebar::{SelectChannel, render_dm_sidebar, render_guild_sidebar};
+use super::switcher::{QuickSwitcher, SwitcherEvent, Target as SwitcherTarget};
 use super::user_panel::render_user_panel;
+use crate::actions::{
+    NextChannel, NextUnreadChannel, PreviousChannel, ToggleMemberList, ToggleQuickSwitcher,
+};
 use crate::session::{ConnectionState, Session, SessionEvent};
 use crate::theme::palette;
 use crabcord_api::SearchScope;
@@ -36,6 +40,8 @@ pub struct Workspace {
     _friends_subscription: Option<Subscription>,
     panel: Option<Entity<MessagePanel>>,
     _panel_subscription: Option<Subscription>,
+    focus_handle: FocusHandle,
+    switcher: Option<(Entity<QuickSwitcher>, Subscription)>,
     chat: Option<Entity<ChatView>>,
     forum: Option<Entity<ForumView>>,
     _chat_subscription: Option<Subscription>,
@@ -60,6 +66,8 @@ impl Workspace {
             _friends_subscription: None,
             panel: None,
             _panel_subscription: None,
+            focus_handle: cx.focus_handle(),
+            switcher: None,
             chat: None,
             forum: None,
             _chat_subscription: None,
@@ -181,6 +189,95 @@ impl Workspace {
                 .find(|c| c.kind.is_text_based() && !c.kind.is_voice())
                 .map(|c| c.id),
             None => store.private_channels.first().copied(),
+        }
+    }
+
+    fn toggle_switcher(
+        &mut self,
+        _: &ToggleQuickSwitcher,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.switcher.take().is_some() {
+            cx.notify();
+            return;
+        }
+        let session = self.session.clone();
+        let switcher = cx.new(|cx| QuickSwitcher::new(session, window, cx));
+        let subscription = cx.subscribe_in(
+            &switcher,
+            window,
+            |this, _, event: &SwitcherEvent, window, cx| {
+                this.switcher = None;
+                if let SwitcherEvent::Open(target) = event {
+                    match target {
+                        SwitcherTarget::Channel(channel) => {
+                            this.open_channel_anywhere(*channel, window, cx)
+                        }
+                        SwitcherTarget::Guild(guild) => this.select_guild(Some(*guild), window, cx),
+                    }
+                }
+                window.focus(&this.focus_handle, cx);
+                cx.notify();
+            },
+        );
+        self.switcher = Some((switcher, subscription));
+        cx.notify();
+    }
+
+    /// Text channels in sidebar order for the current guild (or DMs).
+    fn navigable_channels(&self, cx: &App) -> Vec<Snowflake> {
+        let store = &self.session.read(cx).store;
+        match self.selected_guild {
+            Some(guild) => store
+                .channel_groups(guild)
+                .into_iter()
+                .filter(|g| {
+                    g.category
+                        .is_none_or(|c| !self.collapsed_categories.contains(&c.id))
+                })
+                .flat_map(|g| g.channels)
+                .filter(|c| {
+                    c.kind.is_text_based()
+                        || matches!(c.kind, ChannelType::GuildForum | ChannelType::GuildMedia)
+                })
+                .map(|c| c.id)
+                .collect(),
+            None => store.private_channels.clone(),
+        }
+    }
+
+    fn step_channel(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let channels = self.navigable_channels(cx);
+        if channels.is_empty() {
+            return;
+        }
+        let current = self
+            .current_channel(cx)
+            .and_then(|c| channels.iter().position(|id| *id == c));
+        let next = match current {
+            Some(index) => (index as isize + delta).rem_euclid(channels.len() as isize) as usize,
+            None => 0,
+        };
+        self.open_channel(channels[next], window, cx);
+    }
+
+    fn next_unread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let channels = self.navigable_channels(cx);
+        let store = &self.session.read(cx).store;
+        let current = self.current_channel(cx);
+        let start = current
+            .and_then(|c| channels.iter().position(|id| *id == c))
+            .map_or(0, |i| i + 1);
+        let unread = channels
+            .iter()
+            .cycle()
+            .skip(start)
+            .take(channels.len())
+            .find(|id| Some(**id) != current && store.is_unread(**id))
+            .copied();
+        if let Some(channel) = unread {
+            self.open_channel(channel, window, cx);
         }
     }
 
@@ -506,10 +603,42 @@ impl Render for Workspace {
                 .into_any_element(),
         };
 
+        let switcher = self.switcher.as_ref().map(|(switcher, _)| {
+            deferred(
+                div()
+                    .absolute()
+                    .size_full()
+                    .flex()
+                    .justify_center()
+                    .pt(px(120.))
+                    .bg(gpui_kit::black().opacity(0.4))
+                    .child(switcher.clone()),
+            )
+            .with_priority(2)
+        });
+
         div()
             .size_full()
+            .relative()
             .flex()
             .flex_col()
+            .track_focus(&self.focus_handle)
+            .key_context("Workspace")
+            .on_action(cx.listener(Self::toggle_switcher))
+            .on_action(cx.listener(|this, _: &PreviousChannel, window, cx| {
+                this.step_channel(-1, window, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &NextChannel, window, cx| this.step_channel(1, window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &NextUnreadChannel, window, cx| this.next_unread(window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &ToggleMemberList, _, cx| {
+                this.show_members = !this.show_members;
+                cx.notify();
+            }))
+            .children(switcher)
             .when(reconnecting, |s| {
                 s.child(
                     div()
