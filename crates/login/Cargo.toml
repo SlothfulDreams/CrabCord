@@ -1,0 +1,12 @@
+[package]
+name = "crabcord-login"
+description = "Webview-based login flow that captures the user token."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

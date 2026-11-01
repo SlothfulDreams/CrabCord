@@ -1,0 +1,12 @@
+[package]
+name = "crabcord-store"
+description = "Client-side cache of Discord state, fed by the gateway."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true
