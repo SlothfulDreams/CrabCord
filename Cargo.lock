@@ -1576,11 +1576,14 @@ dependencies = [
  "chacha20poly1305 0.11.0",
  "cpal",
  "davey",
+ "futures-util",
  "opus",
+ "rand 0.10.3",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-tungstenite",
  "tracing",
 ]
 
