@@ -791,6 +791,77 @@ impl Store {
         Change::Messages(channel_id)
     }
 
+    /// Whether a new message should raise a desktop notification, following
+    /// the user's mute, notification level and status settings.
+    pub fn should_notify(&self, message: &Message) -> bool {
+        let me = self.my_id();
+        if message.author.id == me || message.flags & Message::FLAG_SUPPRESS_NOTIFICATIONS != 0 {
+            return false;
+        }
+        let status = self.settings.status.as_deref().unwrap_or("online");
+        if status == "dnd" {
+            return false;
+        }
+        if self
+            .relationships
+            .get(&message.author.id)
+            .is_some_and(|r| r.kind == RelationshipType::Blocked)
+        {
+            return false;
+        }
+        let Some(channel) = self.channels.get(&message.channel_id) else {
+            return false;
+        };
+        if self.is_channel_muted(channel) {
+            return false;
+        }
+        let Some(guild_id) = channel.guild_id else {
+            // DMs and group DMs.
+            return !self.is_dm_muted();
+        };
+        if self.is_guild_muted(guild_id) {
+            return false;
+        }
+        let level = self.notification_level(channel);
+        match level {
+            NotificationLevel::AllMessages => true,
+            NotificationLevel::OnlyMentions => self.mentions_me(message),
+            _ => false,
+        }
+    }
+
+    fn is_dm_muted(&self) -> bool {
+        self.guild_settings
+            .get(&None)
+            .is_some_and(|s| is_mute_active(s.muted, s.mute_config.as_ref()))
+    }
+
+    /// The effective level: channel, then category, then guild override,
+    /// then the guild's default.
+    pub fn notification_level(&self, channel: &Channel) -> NotificationLevel {
+        let settings = self.guild_settings.get(&channel.guild_id);
+        let override_for = |id: Snowflake| {
+            settings
+                .and_then(|s| s.channel_overrides.iter().find(|o| o.channel_id == id))
+                .map(|o| o.message_notifications)
+                .filter(|level| *level != NotificationLevel::Inherit)
+        };
+        override_for(channel.id)
+            .or_else(|| channel.parent_id.and_then(override_for))
+            .or_else(|| {
+                settings
+                    .map(|s| s.message_notifications)
+                    .filter(|level| *level != NotificationLevel::Inherit)
+            })
+            .unwrap_or_else(|| {
+                let default = channel
+                    .guild_id
+                    .and_then(|g| self.guilds.get(&g))
+                    .map_or(0, |g| g.properties.default_message_notifications);
+                NotificationLevel::from(default)
+            })
+    }
+
     fn mentions_me(&self, message: &Message) -> bool {
         let me = self.my_id();
         if message.mentions_user(me) {

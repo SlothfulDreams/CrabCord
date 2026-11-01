@@ -201,3 +201,46 @@ fn folders_order_the_rail() {
         ]
     );
 }
+
+#[test]
+fn notification_rules() {
+    let mut store = ready_store();
+    let message = |channel: &str, content: &str, mention: bool| -> Message {
+        let mentions = if mention {
+            r#"[{"id": "1", "username": "me"}]"#
+        } else {
+            "[]"
+        };
+        serde_json::from_str(&format!(
+            r#"{{"id": "990000000000000000", "channel_id": "{channel}", "guild_id": "10",
+                "author": {{"id": "2", "username": "friend"}}, "content": "{content}",
+                "timestamp": "2026-01-01T00:00:00+00:00", "mentions": {mentions}}}"#
+        ))
+        .unwrap()
+    };
+    // Guild default is "all messages" (0).
+    assert!(store.should_notify(&message("11", "hi", false)));
+
+    // Only mentions for the guild.
+    store.apply(event(
+        "USER_GUILD_SETTINGS_UPDATE",
+        r#"{"guild_id": "10", "message_notifications": 1, "channel_overrides": []}"#,
+    ));
+    assert!(!store.should_notify(&message("11", "hi", false)));
+    assert!(store.should_notify(&message("11", "hi", true)));
+
+    // Muted channel never notifies.
+    store.apply(event(
+        "USER_GUILD_SETTINGS_UPDATE",
+        r#"{"guild_id": "10", "message_notifications": 0,
+            "channel_overrides": [{"channel_id": "11", "muted": true, "message_notifications": 3}]}"#,
+    ));
+    assert!(!store.should_notify(&message("11", "hi", true)));
+
+    // DMs notify unless the user is on Do Not Disturb.
+    let mut dm = message("20", "yo", false);
+    dm.guild_id = None;
+    assert!(store.should_notify(&dm));
+    store.settings.status = Some("dnd".into());
+    assert!(!store.should_notify(&dm));
+}

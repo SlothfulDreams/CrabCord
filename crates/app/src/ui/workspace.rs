@@ -56,6 +56,31 @@ impl Workspace {
             _subscriptions: subscriptions,
         };
         this.show_friends(window, cx);
+
+        // Clicking a notification focuses the window and opens its channel.
+        let workspace = cx.weak_entity();
+        let window_handle = window.window_handle();
+        cx.on_system_notification_response(move |response, cx| {
+            let Some(channel) = response
+                .tag
+                .strip_prefix("channel-")
+                .and_then(|id| id.parse().ok())
+                .map(Snowflake)
+            else {
+                return;
+            };
+            let workspace = workspace.clone();
+            window_handle
+                .update(cx, |_, window, cx| {
+                    window.activate_window();
+                    workspace
+                        .update(cx, |this, cx| {
+                            this.open_channel_anywhere(channel, window, cx)
+                        })
+                        .ok();
+                })
+                .ok();
+        });
         this
     }
 
@@ -82,6 +107,25 @@ impl Workspace {
                     self.chat = None;
                 }
                 cx.notify();
+            }
+            SessionEvent::Notify {
+                channel,
+                title,
+                body,
+            } => {
+                let viewing = window.is_window_active()
+                    && self
+                        .chat
+                        .as_ref()
+                        .is_some_and(|chat| chat.read(cx).channel() == *channel);
+                if !viewing {
+                    cx.show_system_notification(SystemNotification {
+                        tag: format!("channel-{channel}").into(),
+                        title: title.clone(),
+                        body: body.clone(),
+                        actions: Vec::new(),
+                    });
+                }
             }
             SessionEvent::Error(message) => {
                 use gpui_kit::component::WindowExt as _;
@@ -241,7 +285,7 @@ impl Workspace {
 }
 
 impl Render for Workspace {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = palette();
         let session = self.session.read(cx);
         let store = &session.store;
@@ -342,6 +386,24 @@ impl Render for Workspace {
                 }
                 _ => None,
             });
+
+        let mentions: u32 = store
+            .guilds
+            .keys()
+            .map(|g| store.guild_mentions(*g))
+            .chain(
+                store
+                    .private_channels
+                    .iter()
+                    .map(|c| store.mention_count(*c)),
+            )
+            .sum();
+        let title = if mentions > 0 {
+            format!("({mentions}) CrabCord")
+        } else {
+            "CrabCord".to_owned()
+        };
+        window.set_window_title(&title);
 
         let reconnecting = session.connection == ConnectionState::Reconnecting;
         let friends = self

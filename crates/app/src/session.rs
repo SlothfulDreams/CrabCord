@@ -26,6 +26,12 @@ pub enum SessionEvent {
     LoggedOut,
     /// A REST request failed in a way the user should know about.
     Error(SharedString),
+    /// A message that should raise a desktop notification.
+    Notify {
+        channel: Snowflake,
+        title: SharedString,
+        body: SharedString,
+    },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -122,12 +128,65 @@ impl Session {
                 if let Event::Unknown { name, .. } = &event {
                     tracing::trace!("unhandled event {name}");
                 }
+                if let Event::MessageCreate(message) = &event
+                    && self.store.should_notify(message)
+                {
+                    let notification = self.describe_notification(message);
+                    cx.emit(notification);
+                }
                 let change = self.store.apply(event);
                 if change != Change::None {
                     cx.emit(SessionEvent::Changed(change));
                     cx.notify();
                 }
             }
+        }
+    }
+
+    fn describe_notification(&self, message: &Message) -> SessionEvent {
+        let store = &self.store;
+        let channel = store.channels.get(&message.channel_id);
+        let guild = channel.and_then(|c| c.guild_id);
+        let author = store.display_name(guild, message.author.id);
+        let title = match (channel, guild.and_then(|g| store.guilds.get(&g))) {
+            (Some(channel), Some(guild)) => format!(
+                "{author} (#{}, {})",
+                channel.name.clone().unwrap_or_default(),
+                guild.properties.name
+            ),
+            (Some(channel), None) if channel.kind == crabcord_api::models::ChannelType::GroupDm => {
+                format!("{author} ({})", store.private_channel_name(channel))
+            }
+            _ => author,
+        };
+        let mut body = crabcord_markdown::parse(&message.content)
+            .iter()
+            .map(|block| match block {
+                crabcord_markdown::Block::Paragraph(inlines)
+                | crabcord_markdown::Block::Heading {
+                    content: inlines, ..
+                }
+                | crabcord_markdown::Block::Subtext(inlines) => {
+                    crabcord_markdown::Inline::plain_text(inlines)
+                }
+                crabcord_markdown::Block::CodeBlock { code, .. } => code.clone(),
+                _ => String::new(),
+            })
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
+        if body.is_empty() {
+            body = match message.attachments.len() {
+                0 if !message.sticker_items.is_empty() => "Sent a sticker".to_owned(),
+                0 => "Sent a message".to_owned(),
+                1 => "Sent an attachment".to_owned(),
+                n => format!("Sent {n} attachments"),
+            };
+        }
+        SessionEvent::Notify {
+            channel: message.channel_id,
+            title: title.into(),
+            body: body.into(),
         }
     }
 
