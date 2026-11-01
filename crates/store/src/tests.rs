@@ -270,3 +270,41 @@ fn fetched_messages_name_their_authors() {
     assert_eq!(store.display_name(None, Snowflake(5)), "replied");
     assert_eq!(store.display_name(None, Snowflake(6)), "Unknown User");
 }
+
+#[test]
+fn member_list_group_sizes_come_from_groups() {
+    let mut store = ready_store();
+    store.apply(event(
+        "GUILD_MEMBER_LIST_UPDATE",
+        r#"{"guild_id": "10", "id": "everyone", "member_count": 2, "online_count": 1,
+            "groups": [{"id": "16", "count": 1}, {"id": "offline", "count": 1}],
+            "ops": [{"op": "SYNC", "range": [0, 99], "items": [
+                {"group": {"id": "16"}},
+                {"member": {"user": {"id": "1", "username": "me"}, "roles": ["16"]}},
+                {"group": {"id": "offline"}},
+                {"member": {"user": {"id": "2", "username": "friend"}, "roles": []}}
+            ]}]}"#,
+    ));
+    let group =
+        |store: &Store, index: usize| store.member_lists[&Snowflake(10)].entries[index].clone();
+    assert_eq!(
+        group(&store, 0),
+        Some(MemberListEntry::Group {
+            id: "16".into(),
+            count: 1
+        })
+    );
+
+    // A later update can resize a group without touching its row.
+    store.apply(event(
+        "GUILD_MEMBER_LIST_UPDATE",
+        r#"{"guild_id": "10", "id": "everyone", "groups": [{"id": "16", "count": 0}, {"id": "offline", "count": 2}], "ops": []}"#,
+    ));
+    assert_eq!(
+        group(&store, 2),
+        Some(MemberListEntry::Group {
+            id: "offline".into(),
+            count: 2
+        })
+    );
+}

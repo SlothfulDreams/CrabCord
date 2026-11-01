@@ -691,6 +691,14 @@ impl Store {
                 }
             }
         }
+        // Group rows only carry an ID; their sizes come in `groups`.
+        for entry in list.entries.iter_mut().flatten() {
+            if let MemberListEntry::Group { id, count } = entry
+                && let Some(group) = update.groups.iter().find(|g| g.id == *id)
+            {
+                *count = group.count;
+            }
+        }
         self.member_lists.insert(guild_id, list);
     }
 
