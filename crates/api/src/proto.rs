@@ -54,6 +54,62 @@ impl UserSettings {
     }
 }
 
+/// Encodes a partial settings update that sets the status and, when given,
+/// the custom status. Returns the base64 body for
+/// `PATCH /users/@me/settings-proto/1`.
+pub fn encode_status_update(status: &str, custom: Option<&CustomStatus>) -> String {
+    let mut status_settings = Vec::new();
+    write_bytes(1, &string_wrapper(status), &mut status_settings);
+    if let Some(custom) = custom {
+        let mut message = Vec::new();
+        if !custom.text.is_empty() {
+            write_bytes(1, custom.text.as_bytes(), &mut message);
+        }
+        if let Some(id) = custom.emoji_id {
+            write_fixed64(2, id.0, &mut message);
+        }
+        if let Some(name) = &custom.emoji_name {
+            write_bytes(3, name.as_bytes(), &mut message);
+        }
+        if custom.expires_at_ms != 0 {
+            write_fixed64(4, custom.expires_at_ms, &mut message);
+        }
+        write_bytes(2, &message, &mut status_settings);
+    }
+    let mut settings = Vec::new();
+    write_bytes(11, &status_settings, &mut settings);
+    base64::engine::general_purpose::STANDARD.encode(settings)
+}
+
+fn string_wrapper(value: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    write_bytes(1, value.as_bytes(), &mut out);
+    out
+}
+
+fn write_varint(mut value: u64, out: &mut Vec<u8>) {
+    loop {
+        let byte = (value & 0x7f) as u8;
+        value >>= 7;
+        if value == 0 {
+            out.push(byte);
+            return;
+        }
+        out.push(byte | 0x80);
+    }
+}
+
+fn write_bytes(number: u32, payload: &[u8], out: &mut Vec<u8>) {
+    write_varint(u64::from(number) << 3 | 2, out);
+    write_varint(payload.len() as u64, out);
+    out.extend_from_slice(payload);
+}
+
+fn write_fixed64(number: u32, value: u64, out: &mut Vec<u8>) {
+    write_varint(u64::from(number) << 3 | 1, out);
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
 fn decode_status(bytes: &[u8], settings: &mut UserSettings) -> Option<()> {
     for field in Reader(bytes) {
         let field = field?;
@@ -295,6 +351,20 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn status_update_roundtrips() {
+        let custom = CustomStatus {
+            text: "coding".into(),
+            emoji_id: None,
+            emoji_name: Some("🦀".into()),
+            expires_at_ms: 0,
+        };
+        let encoded = encode_status_update("idle", Some(&custom));
+        let decoded = UserSettings::from_base64(&encoded).unwrap();
+        assert_eq!(decoded.status.as_deref(), Some("idle"));
+        assert_eq!(decoded.custom_status, Some(custom));
     }
 
     #[test]

@@ -2,7 +2,7 @@
 //! at the bottom.
 
 use crabcord_api::Snowflake;
-use crabcord_api::models::{Channel, ChannelType, Status};
+use crabcord_api::models::{Channel, ChannelType};
 use crabcord_store::Store;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
@@ -377,60 +377,4 @@ pub fn render_dm_sidebar(
             )
             .children(rows),
     )
-}
-
-pub fn render_user_panel(
-    store: &Store,
-    on_logout: impl Fn(&mut Window, &mut App) + 'static,
-) -> Div {
-    let palette = palette();
-    let Some(me) = store.me.as_ref() else {
-        return div();
-    };
-    let user = &me.user;
-    let status = match store.status(user.id) {
-        Status::Offline => Status::Online,
-        status => status,
-    };
-    div()
-        .flex_none()
-        .h(px(56.))
-        .px_2()
-        .flex()
-        .items_center()
-        .gap_2()
-        .bg(palette.rail.opacity(0.6))
-        .child(avatar(user.avatar_url(64), px(32.), Some(status)))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .truncate()
-                        .child(user.display_name().to_owned()),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(palette.text_faint)
-                        .truncate()
-                        .child(user.tag()),
-                ),
-        )
-        .child(
-            div()
-                .id("logout")
-                .p_1p5()
-                .rounded_md()
-                .cursor_pointer()
-                .text_color(palette.text_muted)
-                .hover(|s| s.bg(palette.hover).text_color(palette.text))
-                .child(Icon::new(IconName::LogOut).size_4())
-                .on_click(move |_, window, cx| on_logout(window, cx)),
-        )
 }

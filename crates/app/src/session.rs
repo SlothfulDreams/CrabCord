@@ -3,7 +3,7 @@
 
 use std::future::Future;
 
-use crabcord_api::models::{Message, PartialEmoji};
+use crabcord_api::models::{Activity, ActivityType, Message, PartialEmoji, Status};
 use crabcord_api::{Anchor, Client, CreateMessage, MessagesQuery, Snowflake};
 use crabcord_gateway::{Command, Event, Gateway, GatewayEvent, GuildSubscription};
 use crabcord_store::{Change, PendingMessage, Store};
@@ -432,6 +432,63 @@ impl Session {
         }
         self.gateway
             .send(Command::SubscribeGuilds([(guild, subscription)].into()));
+    }
+
+    /// Sets the online status and custom status for every session.
+    pub fn set_status(
+        &mut self,
+        status: Status,
+        custom: Option<crabcord_api::proto::CustomStatus>,
+        cx: &mut Context<Self>,
+    ) {
+        let status_name = match status {
+            Status::Online => "online",
+            Status::Idle => "idle",
+            Status::Dnd => "dnd",
+            Status::Invisible => "invisible",
+            _ => "online",
+        };
+        let custom = custom.or_else(|| self.store.settings.custom_status.clone());
+        self.store.settings.status = Some(status_name.to_owned());
+        self.store.settings.custom_status = custom.clone();
+
+        let activities: Vec<Activity> = custom
+            .as_ref()
+            .filter(|c| !c.text.is_empty() || c.emoji_name.is_some())
+            .map(|c| Activity {
+                name: "Custom Status".to_owned(),
+                kind: ActivityType::Custom,
+                state: (!c.text.is_empty()).then(|| c.text.clone()),
+                emoji: c.emoji_name.clone().map(|name| PartialEmoji {
+                    id: c.emoji_id,
+                    name: Some(name),
+                    animated: false,
+                }),
+                ..Default::default()
+            })
+            .into_iter()
+            .collect();
+        self.gateway.send(Command::UpdatePresence {
+            status,
+            activities: activities.clone(),
+            afk: false,
+        });
+        let me = self.store.my_id();
+        self.store.presences.insert(
+            me,
+            crabcord_api::models::Presence {
+                user_id: Some(me),
+                status,
+                activities,
+                ..Default::default()
+            },
+        );
+        cx.emit(SessionEvent::Changed(Change::Presences));
+        cx.notify();
+
+        let body = crabcord_api::proto::encode_status_update(status_name, custom.as_ref());
+        let client = self.client.clone();
+        self.fire(cx, async move { client.patch_settings_proto(body).await });
     }
 
     pub fn relationship_action(&mut self, action: RelationshipAction, cx: &mut Context<Self>) {

@@ -204,6 +204,17 @@ impl Client {
         .await
     }
 
+    /// Updates the preloaded settings proto with a partial, base64 message.
+    pub async fn patch_settings_proto(&self, settings: String) -> Result<()> {
+        self.request_raw(
+            Method::PATCH,
+            "/users/@me/settings-proto/1",
+            Body::Json(serde_json::json!({ "settings": settings })),
+        )
+        .await
+        .map(drop)
+    }
+
     /// Sends a friend request by username.
     pub async fn send_friend_request(&self, username: &str) -> Result<()> {
         self.request_raw(

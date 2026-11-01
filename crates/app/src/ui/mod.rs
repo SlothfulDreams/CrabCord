@@ -11,6 +11,7 @@ mod members;
 mod profile;
 mod sidebar;
 mod uploads;
+mod user_panel;
 mod workspace;
 
 use crabcord_api::Client;

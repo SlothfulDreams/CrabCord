@@ -13,7 +13,8 @@ use super::friends::{FriendsEvent, FriendsView};
 use super::guild_rail::{Rail, render_rail};
 use super::members::{OnUser, render_group_members, render_guild_members};
 use super::profile::open_profile;
-use super::sidebar::{SelectChannel, render_dm_sidebar, render_guild_sidebar, render_user_panel};
+use super::sidebar::{SelectChannel, render_dm_sidebar, render_guild_sidebar};
+use super::user_panel::render_user_panel;
 use crate::session::{ConnectionState, Session, SessionEvent};
 use crate::theme::palette;
 use crabcord_api::models::ChannelType;
@@ -360,10 +361,7 @@ impl Render for Workspace {
                 }
             }),
         };
-        let user_panel = render_user_panel(store, {
-            let session = self.session.clone();
-            move |_, cx| session.update(cx, |session, cx| session.logout(cx))
-        });
+        let user_panel = render_user_panel(&self.session, cx);
 
         let on_user: OnUser = Rc::new({
             let this = this.clone();
