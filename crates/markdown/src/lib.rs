@@ -149,13 +149,10 @@ fn parse_lines(lines: &[&str], quote_depth: usize) -> Vec<Block> {
                 blocks.push(Block::Quote(parse_lines(&quoted, quote_depth + 1)));
                 break;
             }
-            if quote_line(line).is_some() {
+            let quoted: Vec<&str> = lines[index..].iter().map_while(|l| quote_line(l)).collect();
+            if !quoted.is_empty() {
                 flush(&mut paragraph, &mut blocks);
-                let mut quoted = Vec::new();
-                while let Some(rest) = lines.get(index).and_then(|l| quote_line(l)) {
-                    quoted.push(rest);
-                    index += 1;
-                }
+                index += quoted.len();
                 blocks.push(Block::Quote(parse_lines(&quoted, quote_depth + 1)));
                 continue;
             }
@@ -178,34 +175,10 @@ fn parse_lines(lines: &[&str], quote_depth: usize) -> Vec<Block> {
             continue;
         }
 
-        if let Some(item) = list_item(line) {
+        if let Some((list, consumed)) = parse_list(&lines[index..], quote_depth) {
             flush(&mut paragraph, &mut blocks);
-            let ordered = item.number.is_some();
-            let start = item.number.unwrap_or(1);
-            let mut items = Vec::new();
-            while let Some(item) = lines.get(index).and_then(|l| list_item(l)) {
-                if item.number.is_some() != ordered {
-                    break;
-                }
-                // Continuation lines indented under the item belong to it.
-                let mut body = vec![item.text];
-                index += 1;
-                while let Some(next) = lines.get(index) {
-                    let indent = next.len() - next.trim_start().len();
-                    if indent >= 2 && !next.trim().is_empty() {
-                        body.push(&next[indent.min(item.indent + 2)..]);
-                        index += 1;
-                    } else {
-                        break;
-                    }
-                }
-                items.push(parse_lines(&body, quote_depth));
-            }
-            blocks.push(Block::List {
-                ordered,
-                start,
-                items,
-            });
+            blocks.push(list);
+            index += consumed;
             continue;
         }
 
@@ -268,6 +241,41 @@ fn list_item(line: &str) -> Option<ListItem<'_>> {
         });
     }
     None
+}
+
+/// Parses the list that starts on `lines[0]`, if there is one, returning it
+/// and the number of lines consumed.
+fn parse_list(lines: &[&str], quote_depth: usize) -> Option<(Block, usize)> {
+    let first = list_item(lines.first()?)?;
+    let ordered = first.number.is_some();
+    let start = first.number.unwrap_or(1);
+    let mut items = Vec::new();
+    let mut index = 0;
+    while let Some(item) = lines.get(index).and_then(|l| list_item(l)) {
+        if item.number.is_some() != ordered {
+            break;
+        }
+        // Continuation lines indented under the item belong to it.
+        let mut body = vec![item.text];
+        index += 1;
+        while let Some(next) = lines.get(index) {
+            let indent = next.len() - next.trim_start().len();
+            if indent < 2 || next.trim().is_empty() {
+                break;
+            }
+            body.push(&next[indent.min(item.indent + 2)..]);
+            index += 1;
+        }
+        items.push(parse_lines(&body, quote_depth));
+    }
+    Some((
+        Block::List {
+            ordered,
+            start,
+            items,
+        },
+        index,
+    ))
 }
 
 /// `first` is what follows the opening fence on its line.
