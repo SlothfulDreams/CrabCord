@@ -116,22 +116,7 @@ fn decode_status(bytes: &[u8], settings: &mut UserSettings) -> Option<()> {
         match (field.number, field.value) {
             (1, Value::Bytes(wrapper)) => settings.status = wrapped_string(wrapper),
             (2, Value::Bytes(custom)) => {
-                let mut status = CustomStatus::default();
-                for field in Reader(custom) {
-                    let field = field?;
-                    match (field.number, field.value) {
-                        (1, Value::Bytes(text)) => {
-                            status.text = String::from_utf8_lossy(text).into_owned()
-                        }
-                        (2, Value::Fixed64(id)) if id != 0 => status.emoji_id = Some(Snowflake(id)),
-                        (3, Value::Bytes(name)) if !name.is_empty() => {
-                            status.emoji_name = Some(String::from_utf8_lossy(name).into_owned())
-                        }
-                        (4, Value::Fixed64(expires)) => status.expires_at_ms = expires,
-                        _ => {}
-                    }
-                }
-                settings.custom_status = Some(status);
+                settings.custom_status = Some(decode_custom_status(custom)?)
             }
             _ => {}
         }
@@ -139,37 +124,55 @@ fn decode_status(bytes: &[u8], settings: &mut UserSettings) -> Option<()> {
     Some(())
 }
 
+fn decode_custom_status(bytes: &[u8]) -> Option<CustomStatus> {
+    let mut status = CustomStatus::default();
+    for field in Reader(bytes) {
+        let field = field?;
+        match (field.number, field.value) {
+            (1, Value::Bytes(text)) => status.text = String::from_utf8_lossy(text).into_owned(),
+            (2, Value::Fixed64(id)) if id != 0 => status.emoji_id = Some(Snowflake(id)),
+            (3, Value::Bytes(name)) if !name.is_empty() => {
+                status.emoji_name = Some(String::from_utf8_lossy(name).into_owned())
+            }
+            (4, Value::Fixed64(expires)) => status.expires_at_ms = expires,
+            _ => {}
+        }
+    }
+    Some(status)
+}
+
 fn decode_folders(bytes: &[u8]) -> Option<Vec<GuildFolder>> {
     let mut folders = Vec::new();
     for field in Reader(bytes) {
         let field = field?;
-        let (1, Value::Bytes(folder_bytes)) = (field.number, field.value) else {
-            continue;
-        };
-        let mut folder = GuildFolder::default();
-        for field in Reader(folder_bytes) {
-            let field = field?;
-            match (field.number, field.value) {
-                // Packed repeated fixed64.
-                (1, Value::Bytes(packed)) => folder.guild_ids.extend(
-                    packed
-                        .as_chunks::<8>()
-                        .0
-                        .iter()
-                        .map(|chunk| Snowflake(u64::from_le_bytes(*chunk))),
-                ),
-                (1, Value::Fixed64(id)) => folder.guild_ids.push(Snowflake(id)),
-                (2, Value::Bytes(wrapper)) => folder.id = wrapped_varint(wrapper).map(|v| v as i64),
-                (3, Value::Bytes(wrapper)) => folder.name = wrapped_string(wrapper),
-                (4, Value::Bytes(wrapper)) => {
-                    folder.color = wrapped_varint(wrapper).map(|v| v as u32)
-                }
-                _ => {}
-            }
+        if let (1, Value::Bytes(folder)) = (field.number, field.value) {
+            folders.push(decode_folder(folder)?);
         }
-        folders.push(folder);
     }
     Some(folders)
+}
+
+fn decode_folder(bytes: &[u8]) -> Option<GuildFolder> {
+    let mut folder = GuildFolder::default();
+    for field in Reader(bytes) {
+        let field = field?;
+        match (field.number, field.value) {
+            // Packed repeated fixed64.
+            (1, Value::Bytes(packed)) => folder.guild_ids.extend(
+                packed
+                    .as_chunks::<8>()
+                    .0
+                    .iter()
+                    .map(|chunk| Snowflake(u64::from_le_bytes(*chunk))),
+            ),
+            (1, Value::Fixed64(id)) => folder.guild_ids.push(Snowflake(id)),
+            (2, Value::Bytes(wrapper)) => folder.id = wrapped_varint(wrapper).map(|v| v as i64),
+            (3, Value::Bytes(wrapper)) => folder.name = wrapped_string(wrapper),
+            (4, Value::Bytes(wrapper)) => folder.color = wrapped_varint(wrapper).map(|v| v as u32),
+            _ => {}
+        }
+    }
+    Some(folder)
 }
 
 /// `google.protobuf.StringValue` and friends keep the value in field 1.
