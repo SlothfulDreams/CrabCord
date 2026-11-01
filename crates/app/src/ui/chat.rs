@@ -1461,18 +1461,14 @@ fn format_size(bytes: u64) -> String {
     }
 }
 
-impl Render for ChatView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl ChatView {
+    fn render_header(&self, cx: &Context<Self>) -> Div {
         let palette = palette();
         let store = self.store(cx);
         let channel = store.channels.get(&self.channel);
         let show_members_button = channel.is_some_and(|c| {
             c.guild_id.is_some() || c.kind == crabcord_api::models::ChannelType::GroupDm
         });
-        let can_send = store
-            .permissions_in(self.channel)
-            .contains(Permissions::SEND_MESSAGES);
-
         let (icon, title, topic) = match channel {
             Some(c) if c.kind.is_private() => (None, store.private_channel_name(c), None),
             Some(c) => (
@@ -1482,7 +1478,7 @@ impl Render for ChatView {
             ),
             None => (None, String::new(), None),
         };
-        let header = div()
+        div()
             .flex_none()
             .h(px(48.))
             .px_4()
@@ -1527,102 +1523,19 @@ impl Render for ChatView {
                     header_button("toggle-members", IconName::Users)
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ToggleMembers))),
                 )
-            });
+            })
+    }
 
-        let typing = store.typing_users(self.channel);
-        let guild = channel.and_then(|c| c.guild_id);
-        let typing_text = match typing.as_slice() {
-            [] => None,
-            [a] => Some(format!("{} is typing…", store.display_name(guild, *a))),
-            [a, b] => Some(format!(
-                "{} and {} are typing…",
-                store.display_name(guild, *a),
-                store.display_name(guild, *b)
-            )),
-            [a, b, c] => Some(format!(
-                "{}, {} and {} are typing…",
-                store.display_name(guild, *a),
-                store.display_name(guild, *b),
-                store.display_name(guild, *c)
-            )),
-            _ => Some("Several people are typing…".to_owned()),
-        };
-
-        let compose_bar = self.render_compose_bar(cx);
-        let composer = if can_send {
-            div()
-                .flex()
-                .flex_col()
-                .when_some(self.completion.as_ref(), |s, completion| {
-                    let this = cx.weak_entity();
-                    s.child(render_suggestions(completion, move |index, window, cx| {
-                        this.update(cx, |this, cx| {
-                            this.accept_completion(Some(index), window, cx)
-                        })
-                        .ok();
-                    }))
-                })
-                .children(compose_bar)
-                .when(!self.uploads.is_empty(), |s| {
-                    s.child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .p_2()
-                            .rounded_t_lg()
-                            .bg(palette.input)
-                            .children(self.uploads.iter().enumerate().map(|(index, upload)| {
-                                upload_chip(
-                                    index,
-                                    upload,
-                                    cx.listener(move |this, _, _, cx| {
-                                        if index < this.uploads.len() {
-                                            this.uploads.remove(index);
-                                        }
-                                        cx.notify();
-                                    }),
-                                    cx.listener(move |this, _, _, cx| {
-                                        if let Some(upload) = this.uploads.get_mut(index) {
-                                            upload.spoiler = !upload.spoiler;
-                                        }
-                                        cx.notify();
-                                    }),
-                                )
-                            })),
-                    )
-                })
-                .child(
-                    div()
-                        .rounded_lg()
-                        .bg(palette.input)
-                        .px_2()
-                        .flex()
-                        .items_start()
-                        .gap_1()
-                        .child(
-                            composer_button("attach", IconName::CirclePlus)
-                                .on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))),
-                        )
-                        .capture_key_down(cx.listener(Self::on_composer_key))
-                        .child(div().flex_1().min_w_0().child(
-                            Textarea::new(&self.composer).appearance(false).on_paste({
-                                let this = cx.weak_entity();
-                                move |item, _, cx| {
-                                    this.update(cx, |this, cx| this.paste(item, cx))
-                                        .unwrap_or(false)
-                                }
-                            }),
-                        ))
-                        .child(
-                            composer_button("emoji-button", IconName::FaceSlightlySmilingPlus)
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.open_picker(PickerTarget::Composer, window, cx)
-                                })),
-                        ),
-                )
-                .into_any_element()
-        } else {
-            div()
+    /// The suggestion list, reply/edit bar, queued uploads and text area, or
+    /// a notice when the user can't post here.
+    fn render_composer(&self, cx: &Context<Self>) -> AnyElement {
+        let palette = palette();
+        let can_send = self
+            .store(cx)
+            .permissions_in(self.channel)
+            .contains(Permissions::SEND_MESSAGES);
+        if !can_send {
+            return div()
                 .h(px(44.))
                 .rounded_lg()
                 .bg(palette.input)
@@ -1631,8 +1544,106 @@ impl Render for ChatView {
                 .items_center()
                 .text_color(palette.text_faint)
                 .child("You do not have permission to send messages in this channel.")
-                .into_any_element()
-        };
+                .into_any_element();
+        }
+
+        let upload_chips = self.uploads.iter().enumerate().map(|(index, upload)| {
+            upload_chip(
+                index,
+                upload,
+                cx.listener(move |this, _, _, cx| {
+                    if index < this.uploads.len() {
+                        this.uploads.remove(index);
+                    }
+                    cx.notify();
+                }),
+                cx.listener(move |this, _, _, cx| {
+                    if let Some(upload) = this.uploads.get_mut(index) {
+                        upload.spoiler = !upload.spoiler;
+                    }
+                    cx.notify();
+                }),
+            )
+        });
+        let textarea = Textarea::new(&self.composer).appearance(false).on_paste({
+            let this = cx.weak_entity();
+            move |item, _, cx| {
+                this.update(cx, |this, cx| this.paste(item, cx))
+                    .unwrap_or(false)
+            }
+        });
+
+        div()
+            .flex()
+            .flex_col()
+            .when_some(self.completion.as_ref(), |s, completion| {
+                let this = cx.weak_entity();
+                s.child(render_suggestions(completion, move |index, window, cx| {
+                    this.update(cx, |this, cx| {
+                        this.accept_completion(Some(index), window, cx)
+                    })
+                    .ok();
+                }))
+            })
+            .children(self.render_compose_bar(cx))
+            .when(!self.uploads.is_empty(), |s| {
+                s.child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .p_2()
+                        .rounded_t_lg()
+                        .bg(palette.input)
+                        .children(upload_chips),
+                )
+            })
+            .child(
+                div()
+                    .rounded_lg()
+                    .bg(palette.input)
+                    .px_2()
+                    .flex()
+                    .items_start()
+                    .gap_1()
+                    .child(
+                        composer_button("attach", IconName::CirclePlus)
+                            .on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))),
+                    )
+                    .capture_key_down(cx.listener(Self::on_composer_key))
+                    .child(div().flex_1().min_w_0().child(textarea))
+                    .child(
+                        composer_button("emoji-button", IconName::FaceSlightlySmilingPlus)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_picker(PickerTarget::Composer, window, cx)
+                            })),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
+fn typing_text(store: &Store, guild: Option<Snowflake>, typing: &[Snowflake]) -> Option<String> {
+    let name = |user: &Snowflake| store.display_name(guild, *user);
+    match typing {
+        [] => None,
+        [a] => Some(format!("{} is typing…", name(a))),
+        [a, b] => Some(format!("{} and {} are typing…", name(a), name(b))),
+        [a, b, c] => Some(format!(
+            "{}, {} and {} are typing…",
+            name(a),
+            name(b),
+            name(c)
+        )),
+        _ => Some("Several people are typing…".to_owned()),
+    }
+}
+
+impl Render for ChatView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = palette();
+        let store = self.store(cx);
+        let guild = store.channels.get(&self.channel).and_then(|c| c.guild_id);
+        let typing_text = typing_text(store, guild, &store.typing_users(self.channel));
 
         div()
             .size_full()
@@ -1655,7 +1666,7 @@ impl Render for ChatView {
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.add_paths(paths.paths().to_vec(), cx);
             }))
-            .child(header)
+            .child(self.render_header(cx))
             .children(super::call::render_call_stage(
                 &self.session,
                 self.channel,
@@ -1667,15 +1678,19 @@ impl Render for ChatView {
                     .pb_2(),
             )
             .child(
-                div().flex_none().px_4().child(composer).child(
-                    div()
-                        .h(px(24.))
-                        .text_xs()
-                        .text_color(palette.text_muted)
-                        .flex()
-                        .items_center()
-                        .children(typing_text),
-                ),
+                div()
+                    .flex_none()
+                    .px_4()
+                    .child(self.render_composer(cx))
+                    .child(
+                        div()
+                            .h(px(24.))
+                            .text_xs()
+                            .text_color(palette.text_muted)
+                            .flex()
+                            .items_center()
+                            .children(typing_text),
+                    ),
             )
     }
 }
