@@ -9,6 +9,8 @@ mod guild_rail;
 mod login;
 mod markdown;
 mod members;
+mod menus;
+mod moderation;
 mod panel;
 mod profile;
 mod settings_view;

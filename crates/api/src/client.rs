@@ -494,6 +494,102 @@ impl Client {
         .await
     }
 
+    /// Marks many channels read at once (e.g. a whole server).
+    pub async fn ack_bulk(&self, acks: &[(Snowflake, Snowflake)]) -> Result<()> {
+        let read_states: Vec<_> = acks
+            .iter()
+            .map(|(channel, message)| {
+                serde_json::json!({ "channel_id": channel, "message_id": message, "read_state_type": 0 })
+            })
+            .collect();
+        self.request_raw(
+            Method::POST,
+            "/read-states/ack-bulk",
+            Body::Json(serde_json::json!({ "read_states": read_states })),
+        )
+        .await
+        .map(drop)
+    }
+
+    /// Moves the read marker back so `message` and later are unread.
+    pub async fn mark_unread(
+        &self,
+        channel: Snowflake,
+        before: Snowflake,
+        mention_count: u32,
+    ) -> Result<()> {
+        self.request_raw(
+            Method::POST,
+            &format!("/channels/{channel}/messages/{before}/ack"),
+            Body::Json(serde_json::json!({ "manual": true, "mention_count": mention_count })),
+        )
+        .await
+        .map(drop)
+    }
+
+    /// Patches the user's notification settings for a guild (`None` for DMs).
+    pub async fn update_guild_settings(
+        &self,
+        guild: Option<Snowflake>,
+        patch: serde_json::Value,
+    ) -> Result<()> {
+        let target = guild.map_or_else(|| "%40me".to_owned(), |g| g.to_string());
+        self.request_raw(
+            Method::PATCH,
+            &format!("/users/@me/guilds/{target}/settings"),
+            Body::Json(patch),
+        )
+        .await
+        .map(drop)
+    }
+
+    pub async fn kick_member(&self, guild: Snowflake, user: Snowflake) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/guilds/{guild}/members/{user}"))
+            .await
+    }
+
+    /// Bans a user, deleting up to `delete_message_seconds` of their history.
+    pub async fn ban_member(
+        &self,
+        guild: Snowflake,
+        user: Snowflake,
+        delete_message_seconds: u32,
+    ) -> Result<()> {
+        self.request_raw(
+            Method::PUT,
+            &format!("/guilds/{guild}/bans/{user}"),
+            Body::Json(serde_json::json!({ "delete_message_seconds": delete_message_seconds })),
+        )
+        .await
+        .map(drop)
+    }
+
+    /// Times a member out until `until`, or removes the timeout with `None`.
+    pub async fn timeout_member(
+        &self,
+        guild: Snowflake,
+        user: Snowflake,
+        until: Option<chrono::DateTime<chrono::Utc>>,
+    ) -> Result<()> {
+        self.request_raw(
+            Method::PATCH,
+            &format!("/guilds/{guild}/members/{user}"),
+            Body::Json(serde_json::json!({ "communication_disabled_until": until })),
+        )
+        .await
+        .map(drop)
+    }
+
+    pub async fn leave_guild(&self, guild: Snowflake) -> Result<()> {
+        self.request_raw(
+            Method::DELETE,
+            &format!("/users/@me/guilds/{guild}"),
+            Body::Json(serde_json::json!({ "lurking": false })),
+        )
+        .await
+        .map(drop)
+    }
+
     // --- Channels ----------------------------------------------------------
 
     pub async fn channel(&self, channel: Snowflake) -> Result<Channel> {

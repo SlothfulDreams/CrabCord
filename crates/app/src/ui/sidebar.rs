@@ -10,7 +10,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::avatar::avatar;
+use super::menus::MenuFor;
 use crate::theme::palette;
+use gpui_kit::component::menu::ContextMenuExt as _;
 
 pub type SelectChannel = std::rc::Rc<dyn Fn(Snowflake, &mut Window, &mut App)>;
 
@@ -34,6 +36,7 @@ pub fn render_guild_sidebar(
     collapsed: &std::collections::HashSet<Snowflake>,
     on_select: SelectChannel,
     on_toggle_category: SelectChannel,
+    menu: MenuFor,
 ) -> Div {
     let palette = palette();
     let Some(guild) = store.guilds.get(&guild_id) else {
@@ -89,15 +92,15 @@ pub fn render_guild_sidebar(
                     .iter()
                     .filter(|c| Some(c.id) == selected || store.is_unread(c.id))
                 {
-                    rows.push(channel_row(store, channel, selected, &on_select));
+                    rows.push(channel_row(store, channel, selected, &on_select, &menu));
                 }
                 continue;
             }
         }
         for channel in group.channels {
-            rows.push(channel_row(store, channel, selected, &on_select));
+            rows.push(channel_row(store, channel, selected, &on_select, &menu));
             for thread in store.threads_of(channel.id) {
-                rows.push(channel_row(store, thread, selected, &on_select));
+                rows.push(channel_row(store, thread, selected, &on_select, &menu));
             }
             if channel.kind.is_voice() {
                 for state in store.voice_members(channel.id) {
@@ -123,6 +126,7 @@ fn channel_row(
     channel: &Channel,
     selected: Option<Snowflake>,
     on_select: &SelectChannel,
+    menu: &MenuFor,
 ) -> AnyElement {
     let palette = palette();
     let id = channel.id;
@@ -181,6 +185,10 @@ fn channel_row(
         )
         .when(mentions > 0, |s| s.child(mention_badge(mentions)))
         .on_click(move |_, window, cx| on_select(id, window, cx))
+        .context_menu({
+            let menu = menu.clone();
+            move |popup, window, cx| menu(popup, id, window, cx)
+        })
         .into_any_element()
 }
 
@@ -234,6 +242,7 @@ pub fn render_dm_sidebar(
     selected: Option<Snowflake>,
     friends_selected: bool,
     on_select: SelectChannel,
+    menu: MenuFor,
     on_friends: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Div {
     let palette = palette();
@@ -355,6 +364,10 @@ pub fn render_dm_sidebar(
                 )
                 .when(mentions > 0, |s| s.child(mention_badge(mentions)))
                 .on_click(move |_, window, cx| on_select(id, window, cx))
+                .context_menu({
+                    let menu = menu.clone();
+                    move |popup, window, cx| menu(popup, id, window, cx)
+                })
         });
 
     div().size_full().flex().flex_col().child(header).child(

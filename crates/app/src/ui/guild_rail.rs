@@ -11,7 +11,9 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use super::menus::MenuFor;
 use crate::theme::{hex, palette};
+use gpui_kit::component::menu::ContextMenuExt as _;
 
 const ICON_SIZE: f32 = 48.;
 
@@ -73,6 +75,7 @@ pub fn render_rail(
     expanded: &HashSet<i64>,
     on_select: OnSelectGuild,
     on_toggle_folder: OnToggleFolder,
+    menu: MenuFor,
 ) -> impl IntoElement {
     let palette = palette();
     let home = rail_button(
@@ -114,6 +117,10 @@ pub fn render_rail(
             guild_face(item, selected == Some(id)),
             move |window, cx| on_select(Some(id), window, cx),
         )
+        .context_menu({
+            let menu = menu.clone();
+            move |popup, window, cx| menu(popup, id, window, cx)
+        })
         .into_any_element()
     };
 

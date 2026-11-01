@@ -13,6 +13,7 @@ use gpui_kit::base::input::Position;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Icon, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -25,6 +26,7 @@ use super::markdown::{LinkTarget, MarkdownContext, OnLink, render_markdown};
 use super::sidebar::channel_icon;
 use super::uploads::{FREE_UPLOAD_LIMIT, Upload, open_image_viewer, upload_chip};
 use crate::session::{Session, SessionEvent};
+use crate::settings::AppSettings;
 use crate::theme::palette;
 
 /// Consecutive messages from one author within this window are grouped.
@@ -341,7 +343,11 @@ impl ChatView {
                 let Some(message) = store.messages(channel).and_then(|c| c.find(id)) else {
                     return div().into_any_element();
                 };
-                self.render_message(store, message, grouped, false, false, cx)
+                let menu = self.message_menu(store, message, cx);
+                div()
+                    .id(ElementId::Name(format!("message-{id}").into()))
+                    .child(self.render_message(store, message, grouped, false, false, cx))
+                    .context_menu(menu)
                     .into_any_element()
             }
             Row::Pending { nonce } => {
@@ -1034,6 +1040,94 @@ impl ChatView {
             }
         }
         handled
+    }
+
+    /// Builds the right-click menu for a message.
+    fn message_menu(
+        &self,
+        store: &Store,
+        message: &Message,
+        cx: &Context<Self>,
+    ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+        let this = cx.weak_entity();
+        let channel = self.channel;
+        let id = message.id;
+        let content = message.content.clone();
+        let guild = store.channels.get(&channel).and_then(|c| c.guild_id);
+        let link = format!(
+            "https://discord.com/channels/{}/{channel}/{id}",
+            guild.map_or_else(|| "@me".to_owned(), |g| g.to_string())
+        );
+        let own = message.author.id == store.my_id();
+        let permissions = store.permissions_in(channel);
+        let can_delete = own || permissions.contains(Permissions::MANAGE_MESSAGES);
+        let can_pin = permissions.contains(Permissions::PIN_MESSAGES)
+            || permissions.contains(Permissions::MANAGE_MESSAGES)
+            || guild.is_none();
+        let pinned = message.pinned;
+        let editable = own && message.kind.is_regular();
+        let developer = AppSettings::get(cx).developer_mode;
+
+        move |menu, _, _| {
+            let action = |label: &'static str, f: fn(&mut ChatView, &mut Window, &mut Context<ChatView>, Snowflake)| {
+                let this = this.clone();
+                PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                    this.update(cx, |view, cx| f(view, window, cx, id)).ok();
+                })
+            };
+            let copy = |label: &'static str, text: String| {
+                PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
+                })
+            };
+            let mut menu = menu
+                .item(action("Add Reaction", |view, window, cx, id| {
+                    view.open_picker(PickerTarget::React(id), window, cx)
+                }))
+                .item(action("Reply", |view, window, cx, id| {
+                    view.start_reply(id, window, cx)
+                }));
+            if editable {
+                menu = menu.item(action("Edit Message", |view, window, cx, id| {
+                    view.start_edit(id, window, cx)
+                }));
+            }
+            if can_pin {
+                let label = if pinned {
+                    "Unpin Message"
+                } else {
+                    "Pin Message"
+                };
+                let this = this.clone();
+                menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                    this.update(cx, |view, cx| {
+                        view.session
+                            .update(cx, |s, cx| s.set_pinned(channel, id, !pinned, cx))
+                    })
+                    .ok();
+                }));
+            }
+            menu = menu
+                .item(action("Mark Unread", |view, _, cx, id| {
+                    let channel = view.channel;
+                    view.session
+                        .update(cx, |s, cx| s.mark_unread(channel, id, cx))
+                }))
+                .separator()
+                .item(copy("Copy Text", content.clone()))
+                .item(copy("Copy Message Link", link.clone()));
+            if developer {
+                menu = menu.item(copy("Copy Message ID", id.to_string()));
+            }
+            if can_delete {
+                menu = menu
+                    .separator()
+                    .item(action("Delete Message", |view, window, cx, id| {
+                        view.confirm_delete(id, window, cx)
+                    }));
+            }
+            menu
+        }
     }
 
     fn link_handler(&self, message: Snowflake, cx: &Context<Self>) -> OnLink {

@@ -35,6 +35,25 @@ pub enum SessionEvent {
 }
 
 #[derive(Debug, Clone, Copy)]
+pub enum ModerationAction {
+    Kick {
+        guild: Snowflake,
+        user: Snowflake,
+    },
+    Ban {
+        guild: Snowflake,
+        user: Snowflake,
+        delete_seconds: u32,
+    },
+    /// `seconds == 0` removes the timeout.
+    Timeout {
+        guild: Snowflake,
+        user: Snowflake,
+        seconds: u32,
+    },
+}
+
+#[derive(Debug, Clone, Copy)]
 pub enum RelationshipAction {
     Accept(Snowflake),
     Remove(Snowflake),
@@ -428,6 +447,124 @@ impl Session {
             cx,
             async move { client.ack_message(channel, message).await },
         );
+    }
+
+    pub fn set_pinned(
+        &mut self,
+        channel: Snowflake,
+        message: Snowflake,
+        pinned: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        if pinned {
+            self.fire(
+                cx,
+                async move { client.pin_message(channel, message).await },
+            );
+        } else {
+            self.fire(
+                cx,
+                async move { client.unpin_message(channel, message).await },
+            );
+        }
+    }
+
+    /// Marks everything from `message` onward as unread.
+    pub fn mark_unread(&mut self, channel: Snowflake, message: Snowflake, cx: &mut Context<Self>) {
+        let before = Snowflake(message.0.saturating_sub(1));
+        let state = self.store.read_states.entry(channel).or_default();
+        state.id = channel;
+        state.last_message_id = Some(before);
+        cx.emit(SessionEvent::Changed(Change::ReadState(channel)));
+        cx.notify();
+        let client = self.client.clone();
+        self.fire(
+            cx,
+            async move { client.mark_unread(channel, before, 0).await },
+        );
+    }
+
+    pub fn mark_guild_read(&mut self, guild: Snowflake, cx: &mut Context<Self>) {
+        let channels: Vec<Snowflake> = self
+            .store
+            .guilds
+            .get(&guild)
+            .map(|g| g.channels.iter().chain(&g.threads).copied().collect())
+            .unwrap_or_default();
+        let pending: Vec<Snowflake> = channels
+            .into_iter()
+            .filter(|c| self.store.is_unread(*c) || self.store.mention_count(*c) > 0)
+            .collect();
+        let acks: Vec<(Snowflake, Snowflake)> = pending
+            .into_iter()
+            .filter_map(|c| self.store.mark_read(c).map(|m| (c, m)))
+            .collect();
+        if acks.is_empty() {
+            return;
+        }
+        cx.emit(SessionEvent::Changed(Change::Guild(guild)));
+        cx.notify();
+        let client = self.client.clone();
+        // The bulk endpoint takes at most 100 entries per request.
+        for chunk in acks.chunks(100).map(<[_]>::to_vec) {
+            let client = client.clone();
+            self.fire(cx, async move { client.ack_bulk(&chunk).await });
+        }
+    }
+
+    pub fn set_guild_muted(&mut self, guild: Snowflake, muted: bool, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        self.fire(cx, async move {
+            client
+                .update_guild_settings(Some(guild), serde_json::json!({ "muted": muted }))
+                .await
+        });
+    }
+
+    pub fn set_channel_muted(&mut self, channel: Snowflake, muted: bool, cx: &mut Context<Self>) {
+        let guild = self.store.channels.get(&channel).and_then(|c| c.guild_id);
+        let client = self.client.clone();
+        self.fire(cx, async move {
+            client
+                .update_guild_settings(
+                    guild,
+                    serde_json::json!({ "channel_overrides": { channel.to_string(): { "muted": muted } } }),
+                )
+                .await
+        });
+    }
+
+    pub fn moderate(&mut self, action: ModerationAction, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        match action {
+            ModerationAction::Kick { guild, user } => {
+                self.fire(cx, async move { client.kick_member(guild, user).await })
+            }
+            ModerationAction::Ban {
+                guild,
+                user,
+                delete_seconds,
+            } => self.fire(cx, async move {
+                client.ban_member(guild, user, delete_seconds).await
+            }),
+            ModerationAction::Timeout {
+                guild,
+                user,
+                seconds,
+            } => {
+                let until = (seconds > 0)
+                    .then(|| chrono::Utc::now() + chrono::Duration::seconds(seconds as i64));
+                self.fire(cx, async move {
+                    client.timeout_member(guild, user, until).await
+                })
+            }
+        }
+    }
+
+    pub fn leave_guild(&mut self, guild: Snowflake, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        self.fire(cx, async move { client.leave_guild(guild).await });
     }
 
     /// Tells the gateway which guild the user is looking at, so it sends

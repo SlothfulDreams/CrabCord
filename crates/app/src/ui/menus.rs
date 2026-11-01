@@ -1,0 +1,185 @@
+//! Right-click menus for channels, servers and users.
+
+use std::rc::Rc;
+
+use crabcord_api::{Permissions, Snowflake};
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::button::ButtonVariant;
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::*;
+
+use super::members::OnUser;
+use crate::session::Session;
+use crate::settings::AppSettings;
+
+/// Fills a context menu for the item with the given ID.
+pub type MenuFor = Rc<dyn Fn(PopupMenu, Snowflake, &mut Window, &mut App) -> PopupMenu>;
+
+fn copy_item(label: &'static str, text: String) -> PopupMenuItem {
+    PopupMenuItem::new(label)
+        .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(text.clone())))
+}
+
+pub fn channel_menu(session: Entity<Session>) -> MenuFor {
+    Rc::new(move |menu, channel_id, _, cx| {
+        let store = &session.read(cx).store;
+        let Some(channel) = store.channels.get(&channel_id) else {
+            return menu;
+        };
+        let muted = store.is_channel_muted(channel);
+        let guild = channel.guild_id;
+        let link = format!(
+            "https://discord.com/channels/{}/{channel_id}",
+            guild.map_or_else(|| "@me".to_owned(), |g| g.to_string())
+        );
+        let developer = AppSettings::get(cx).developer_mode;
+
+        let read_session = session.clone();
+        let mute_session = session.clone();
+        let mut menu = menu
+            .item(
+                PopupMenuItem::new("Mark As Read").on_click(move |_, _, cx| {
+                    read_session.update(cx, |s, cx| s.ack(channel_id, cx));
+                }),
+            )
+            .separator()
+            .item(
+                PopupMenuItem::new(if muted {
+                    "Unmute Channel"
+                } else {
+                    "Mute Channel"
+                })
+                .on_click(move |_, _, cx| {
+                    mute_session.update(cx, |s, cx| s.set_channel_muted(channel_id, !muted, cx));
+                }),
+            )
+            .separator()
+            .item(copy_item("Copy Link", link));
+        if developer {
+            menu = menu.item(copy_item("Copy Channel ID", channel_id.to_string()));
+        }
+        menu
+    })
+}
+
+pub fn guild_menu(session: Entity<Session>) -> MenuFor {
+    Rc::new(move |menu, guild_id, _, cx| {
+        let store = &session.read(cx).store;
+        let Some(guild) = store.guilds.get(&guild_id) else {
+            return menu;
+        };
+        let muted = store.is_guild_muted(guild_id);
+        let owner = guild.properties.owner_id == store.my_id();
+        let name = guild.properties.name.clone();
+        let developer = AppSettings::get(cx).developer_mode;
+
+        let read_session = session.clone();
+        let mute_session = session.clone();
+        let leave_session = session.clone();
+        let mut menu = menu
+            .item(
+                PopupMenuItem::new("Mark As Read").on_click(move |_, _, cx| {
+                    read_session.update(cx, |s, cx| s.mark_guild_read(guild_id, cx));
+                }),
+            )
+            .separator()
+            .item(
+                PopupMenuItem::new(if muted {
+                    "Unmute Server"
+                } else {
+                    "Mute Server"
+                })
+                .on_click(move |_, _, cx| {
+                    mute_session.update(cx, |s, cx| s.set_guild_muted(guild_id, !muted, cx));
+                }),
+            );
+        if developer {
+            menu = menu
+                .separator()
+                .item(copy_item("Copy Server ID", guild_id.to_string()));
+        }
+        if !owner {
+            menu = menu.separator().item(PopupMenuItem::new("Leave Server").on_click(move |_, window, cx| {
+                let session = leave_session.clone();
+                let name = name.clone();
+                window.open_alert_dialog(cx, move |dialog, _, _| {
+                    let session = session.clone();
+                    dialog
+                        .title(format!("Leave '{name}'"))
+                        .description("You won't be able to rejoin this server unless you are re-invited.")
+                        .ok_text("Leave Server")
+                        .ok_variant(ButtonVariant::Danger)
+                        .show_cancel(true)
+                        .on_ok(move |_, _, cx| {
+                            session.update(cx, |s, cx| s.leave_guild(guild_id, cx));
+                            true
+                        })
+                });
+            }));
+        }
+        menu
+    })
+}
+
+/// Actions on a user, with moderation entries when the current user has the
+/// permissions for them in `guild`.
+pub fn user_menu(
+    session: Entity<Session>,
+    guild: Option<Snowflake>,
+    on_profile: OnUser,
+) -> MenuFor {
+    Rc::new(move |menu, user_id, _, cx| {
+        let store = &session.read(cx).store;
+        let me = store.my_id();
+        let username = store
+            .user(user_id)
+            .map(|u| u.username.clone())
+            .unwrap_or_default();
+        let developer = AppSettings::get(cx).developer_mode;
+        let guild_permissions = guild
+            .and_then(|g| {
+                let guild = store.guilds.get(&g)?;
+                Some(guild.channels.iter().fold(Permissions::empty(), |acc, c| {
+                    acc | store.permissions_in(*c)
+                }))
+            })
+            .unwrap_or_default();
+
+        let on_profile = on_profile.clone();
+        let mut menu = menu.item(
+            PopupMenuItem::new("Profile")
+                .on_click(move |_, window, cx| on_profile(user_id, window, cx)),
+        );
+        menu = menu.separator().item(copy_item("Copy Username", username));
+        if developer {
+            menu = menu.item(copy_item("Copy User ID", user_id.to_string()));
+        }
+        if let Some(guild) = guild.filter(|_| user_id != me) {
+            let mut moderation = Vec::new();
+            if guild_permissions.contains(Permissions::MODERATE_MEMBERS) {
+                moderation.push(super::moderation::timeout_item(
+                    session.clone(),
+                    guild,
+                    user_id,
+                ));
+            }
+            if guild_permissions.contains(Permissions::KICK_MEMBERS) {
+                moderation.push(super::moderation::kick_item(
+                    session.clone(),
+                    guild,
+                    user_id,
+                ));
+            }
+            if guild_permissions.contains(Permissions::BAN_MEMBERS) {
+                moderation.push(super::moderation::ban_item(session.clone(), guild, user_id));
+            }
+            if !moderation.is_empty() {
+                menu = menu.separator();
+                for item in moderation {
+                    menu = menu.item(item);
+                }
+            }
+        }
+        menu
+    })
+}

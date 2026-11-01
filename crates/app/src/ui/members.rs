@@ -9,7 +9,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::avatar::avatar;
+use super::menus::MenuFor;
 use crate::theme::{hex, palette};
+use gpui_kit::component::menu::ContextMenuExt as _;
 
 pub type OnUser = Rc<dyn Fn(Snowflake, &mut Window, &mut App)>;
 
@@ -58,6 +60,7 @@ fn member_row(
     guild: Option<Snowflake>,
     user: Snowflake,
     on_user: &OnUser,
+    menu: &MenuFor,
 ) -> AnyElement {
     let palette = palette();
     let status = store.status(user);
@@ -128,6 +131,10 @@ fn member_row(
                 }),
         )
         .on_click(move |_, window, cx| on_user(user, window, cx))
+        .context_menu({
+            let menu = menu.clone();
+            move |popup, window, cx| menu(popup, user, window, cx)
+        })
         .into_any_element()
 }
 
@@ -144,7 +151,12 @@ fn header(label: String) -> AnyElement {
         .into_any_element()
 }
 
-pub fn render_guild_members(store: &Store, guild: Snowflake, on_user: OnUser) -> AnyElement {
+pub fn render_guild_members(
+    store: &Store,
+    guild: Snowflake,
+    on_user: OnUser,
+    menu: MenuFor,
+) -> AnyElement {
     let rows: Vec<AnyElement> = match store.member_lists.get(&guild) {
         Some(list) => list
             .entries
@@ -154,7 +166,7 @@ pub fn render_guild_members(store: &Store, guild: Snowflake, on_user: OnUser) ->
                     Some(header(group_label(store, guild, id, *count)))
                 }
                 MemberListEntry::Member(user) => {
-                    Some(member_row(store, Some(guild), *user, &on_user))
+                    Some(member_row(store, Some(guild), *user, &on_user, &menu))
                 }
             })
             .collect(),
@@ -163,7 +175,12 @@ pub fn render_guild_members(store: &Store, guild: Snowflake, on_user: OnUser) ->
     container("guild-members", rows)
 }
 
-pub fn render_group_members(store: &Store, channel: Snowflake, on_user: OnUser) -> AnyElement {
+pub fn render_group_members(
+    store: &Store,
+    channel: Snowflake,
+    on_user: OnUser,
+    menu: MenuFor,
+) -> AnyElement {
     let Some(channel) = store.channels.get(&channel) else {
         return div().into_any_element();
     };
@@ -174,7 +191,7 @@ pub fn render_group_members(store: &Store, channel: Snowflake, on_user: OnUser) 
     rows.extend(
         users
             .into_iter()
-            .map(|u| member_row(store, None, u, &on_user)),
+            .map(|u| member_row(store, None, u, &on_user, &menu)),
     );
     container("group-members", rows)
 }

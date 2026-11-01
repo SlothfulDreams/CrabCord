@@ -13,6 +13,7 @@ use super::forum::{ForumEvent, ForumView};
 use super::friends::{FriendsEvent, FriendsView};
 use super::guild_rail::{Rail, render_rail};
 use super::members::{OnUser, render_group_members, render_guild_members};
+use super::menus::{channel_menu, guild_menu, user_menu};
 use super::panel::{MessagePanel, PanelEvent, PanelKind, parse_search};
 use super::profile::open_profile;
 use super::settings_view::{SettingsEvent, SettingsView};
@@ -525,6 +526,7 @@ impl Render for Workspace {
                     .ok();
                 }
             }),
+            guild_menu(self.session.clone()),
         );
 
         let selected_channel = self.current_channel(cx);
@@ -551,15 +553,23 @@ impl Render for Workspace {
                     &self.collapsed_categories,
                     on_select,
                     on_toggle,
+                    channel_menu(self.session.clone()),
                 )
             }
-            None => render_dm_sidebar(store, selected_channel, self.showing_friends, on_select, {
-                let this = this.clone();
-                move |window, cx| {
-                    this.update(cx, |this, cx| this.show_friends(window, cx))
-                        .ok();
-                }
-            }),
+            None => render_dm_sidebar(
+                store,
+                selected_channel,
+                self.showing_friends,
+                on_select,
+                channel_menu(self.session.clone()),
+                {
+                    let this = this.clone();
+                    move |window, cx| {
+                        this.update(cx, |this, cx| this.show_friends(window, cx))
+                            .ok();
+                    }
+                },
+            ),
         };
         let user_panel = render_user_panel(&self.session, cx);
 
@@ -577,12 +587,18 @@ impl Render for Workspace {
             .filter(|_| self.show_members && side_panel.is_none())
             .and_then(|channel| store.channels.get(&channel))
             .and_then(|channel| match channel.guild_id {
-                Some(guild) if !channel.kind.is_voice() => {
-                    Some(render_guild_members(store, guild, on_user.clone()))
-                }
-                None if channel.kind == ChannelType::GroupDm => {
-                    Some(render_group_members(store, channel.id, on_user.clone()))
-                }
+                Some(guild) if !channel.kind.is_voice() => Some(render_guild_members(
+                    store,
+                    guild,
+                    on_user.clone(),
+                    user_menu(self.session.clone(), Some(guild), on_user.clone()),
+                )),
+                None if channel.kind == ChannelType::GroupDm => Some(render_group_members(
+                    store,
+                    channel.id,
+                    on_user.clone(),
+                    user_menu(self.session.clone(), None, on_user.clone()),
+                )),
                 _ => None,
             });
 
