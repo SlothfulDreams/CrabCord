@@ -589,6 +589,7 @@ impl ChatView {
                     })
                     .into_any_element()
             }))
+            .children(message.sticker_items.iter().map(render_sticker))
             .when(message.flags & Message::FLAG_SUPPRESS_EMBEDS == 0, |s| {
                 s.children(
                     message
@@ -1302,6 +1303,26 @@ fn render_attachment(attachment: &Attachment) -> AnyElement {
                 .text_color(palette.text_faint)
                 .child(format_size(attachment.size)),
         )
+        .into_any_element()
+}
+
+/// Stickers render as images; Lottie stickers (vector animations) show
+/// their name instead.
+fn render_sticker(sticker: &crabcord_api::models::StickerItem) -> AnyElement {
+    let palette = palette();
+    if sticker.format_type == crabcord_api::models::StickerItem::FORMAT_LOTTIE {
+        return div()
+            .p_2()
+            .rounded_md()
+            .bg(palette.sidebar)
+            .text_sm()
+            .text_color(palette.text_muted)
+            .child(format!("Sticker: {}", sticker.name))
+            .into_any_element();
+    }
+    img(sticker.url(320))
+        .size(px(160.))
+        .object_fit(ObjectFit::Contain)
         .into_any_element()
 }
 
