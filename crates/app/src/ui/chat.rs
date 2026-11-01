@@ -458,8 +458,10 @@ fn composer_button(id: &'static str, icon: IconName) -> Stateful<Div> {
 
 fn day_divider(date: chrono::NaiveDate) -> impl IntoElement {
     let palette = palette();
+    // List rows shrink to their content, so the rules need a full-width row.
     div()
-        .mx_4()
+        .w_full()
+        .px_4()
         .my_2()
         .flex()
         .items_center()
@@ -521,7 +523,7 @@ pub fn format_timestamp(timestamp: DateTime<Utc>) -> String {
     } else if today.pred_opt() == Some(date) {
         format!("Yesterday at {}", local.format("%-I:%M %p"))
     } else {
-        local.format("%m/%d/%Y %-I:%M %p").to_string()
+        local.format("%-m/%-d/%y, %-I:%M %p").to_string()
     }
 }
 
