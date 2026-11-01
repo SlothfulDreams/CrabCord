@@ -3,6 +3,7 @@ mod avatar;
 mod chat;
 mod embeds;
 mod emoji_picker;
+mod forum;
 mod friends;
 mod guild_rail;
 mod login;

@@ -9,6 +9,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::chat::{ChatEvent, ChatView};
+use super::forum::{ForumEvent, ForumView};
 use super::friends::{FriendsEvent, FriendsView};
 use super::guild_rail::{Rail, render_rail};
 use super::members::{OnUser, render_group_members, render_guild_members};
@@ -36,6 +37,7 @@ pub struct Workspace {
     panel: Option<Entity<MessagePanel>>,
     _panel_subscription: Option<Subscription>,
     chat: Option<Entity<ChatView>>,
+    forum: Option<Entity<ForumView>>,
     _chat_subscription: Option<Subscription>,
     _subscriptions: Vec<Subscription>,
 }
@@ -59,6 +61,7 @@ impl Workspace {
             panel: None,
             _panel_subscription: None,
             chat: None,
+            forum: None,
             _chat_subscription: None,
             _subscriptions: subscriptions,
         };
@@ -181,6 +184,13 @@ impl Workspace {
         }
     }
 
+    fn current_channel(&self, cx: &App) -> Option<Snowflake> {
+        self.chat
+            .as_ref()
+            .map(|chat| chat.read(cx).channel())
+            .or_else(|| self.forum.as_ref().map(|forum| forum.read(cx).channel()))
+    }
+
     fn open_panel(&mut self, kind: PanelKind, window: &mut Window, cx: &mut Context<Self>) {
         if self
             .panel
@@ -254,20 +264,22 @@ impl Workspace {
 
     fn open_channel(&mut self, channel: Snowflake, window: &mut Window, cx: &mut Context<Self>) {
         self.showing_friends = false;
-        if self
-            .chat
-            .as_ref()
-            .is_some_and(|chat| chat.read(cx).channel() == channel)
-        {
+        if self.current_channel(cx) == Some(channel) {
             return;
         }
-        let guild = self
+        let (guild, is_forum) = self
             .session
             .read(cx)
             .store
             .channels
             .get(&channel)
-            .and_then(|c| c.guild_id);
+            .map(|c| {
+                (
+                    c.guild_id,
+                    matches!(c.kind, ChannelType::GuildForum | ChannelType::GuildMedia),
+                )
+            })
+            .unwrap_or_default();
         self.last_channel.insert(guild, channel);
         if let Some(guild) = guild {
             self.session.update(cx, |session, _| {
@@ -275,6 +287,21 @@ impl Workspace {
             });
         }
         let session = self.session.clone();
+        if is_forum {
+            let forum = cx.new(|cx| ForumView::new(session, channel, window, cx));
+            self._chat_subscription = Some(cx.subscribe_in(
+                &forum,
+                window,
+                |this, _, event: &ForumEvent, window, cx| match event {
+                    ForumEvent::OpenThread(thread) => this.open_channel(*thread, window, cx),
+                },
+            ));
+            self.forum = Some(forum);
+            self.chat = None;
+            cx.notify();
+            return;
+        }
+        self.forum = None;
         let chat = cx.new(|cx| ChatView::new(session, channel, window, cx));
         self._chat_subscription = Some(cx.subscribe_in(
             &chat,
@@ -378,7 +405,7 @@ impl Render for Workspace {
             }),
         );
 
-        let selected_channel = self.chat.as_ref().map(|chat| chat.read(cx).channel());
+        let selected_channel = self.current_channel(cx);
         let on_select: SelectChannel = Rc::new({
             let this = this.clone();
             move |channel, window, cx| {
@@ -463,6 +490,11 @@ impl Render for Workspace {
         let main = match (&self.chat, friends) {
             (_, Some(friends)) => friends.into_any_element(),
             (Some(chat), None) => chat.clone().into_any_element(),
+            (None, None) if self.forum.is_some() => self
+                .forum
+                .clone()
+                .map(|f| f.into_any_element())
+                .unwrap_or_else(|| div().into_any_element()),
             (None, None) => div()
                 .size_full()
                 .bg(palette.chat)

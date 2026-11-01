@@ -432,6 +432,47 @@ impl Client {
         self.get(&path).await
     }
 
+    /// Lists a forum's posts (or a channel's threads), newest activity first.
+    pub async fn search_threads(
+        &self,
+        channel: Snowflake,
+        archived: bool,
+        offset: u32,
+    ) -> Result<ThreadSearch> {
+        self.get(&format!(
+            "/channels/{channel}/threads/search?archived={archived}&sort_by=last_message_time&sort_order=desc&limit=25&offset={offset}"
+        ))
+        .await
+    }
+
+    /// Creates a forum post with its first message.
+    pub async fn create_forum_post(
+        &self,
+        forum: Snowflake,
+        name: &str,
+        content: &str,
+        tags: &[Snowflake],
+    ) -> Result<Channel> {
+        self.send_json(
+            Method::POST,
+            &format!("/channels/{forum}/threads"),
+            serde_json::json!({
+                "name": name,
+                "applied_tags": tags,
+                "message": { "content": content },
+            }),
+        )
+        .await
+    }
+
+    pub async fn join_thread(&self, thread: Snowflake) -> Result<()> {
+        self.send_empty(
+            Method::PUT,
+            &format!("/channels/{thread}/thread-members/@me"),
+        )
+        .await
+    }
+
     // --- Channels ----------------------------------------------------------
 
     pub async fn channel(&self, channel: Snowflake) -> Result<Channel> {
@@ -486,6 +527,15 @@ fn encode_path(segment: &str) -> String {
 struct RateLimitBody {
     retry_after: f64,
     global: bool,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct ThreadSearch {
+    pub threads: Vec<Channel>,
+    pub has_more: bool,
+    pub total_results: u32,
+    pub first_messages: Vec<Message>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
