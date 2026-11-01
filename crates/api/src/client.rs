@@ -1,0 +1,496 @@
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
+
+use reqwest::header::{self, HeaderMap, HeaderValue};
+use reqwest::{Method, StatusCode};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+
+use crate::Snowflake;
+use crate::error::{ApiErrorBody, Error, Result};
+use crate::models::*;
+use crate::properties::{self, ClientProperties};
+use crate::ratelimit::{RateLimiter, route_key};
+
+pub const API_BASE: &str = "https://discord.com/api/v9";
+
+const MAX_ATTEMPTS: u32 = 3;
+
+/// A cheaply cloneable handle to the REST API for one account.
+#[derive(Clone)]
+pub struct Client {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    http: reqwest::Client,
+    token: RwLock<String>,
+    properties: ClientProperties,
+    super_properties: String,
+    limiter: RateLimiter,
+}
+
+enum Body {
+    None,
+    Json(serde_json::Value),
+    Multipart(Box<dyn Fn() -> reqwest::multipart::Form + Send + Sync>),
+}
+
+impl Client {
+    pub fn new(token: String, properties: ClientProperties) -> Self {
+        let http = reqwest::Client::builder()
+            .user_agent(&properties.browser_user_agent)
+            .default_headers(default_headers(&properties))
+            .build()
+            .expect("reqwest client builds");
+        Self {
+            inner: Arc::new(Inner {
+                http,
+                token: RwLock::new(token),
+                super_properties: properties.encode(),
+                properties,
+                limiter: RateLimiter::default(),
+            }),
+        }
+    }
+
+    /// Fetches the current build number before creating the client.
+    pub async fn connect(token: String) -> Self {
+        let build = properties::fetch_build_number(&reqwest::Client::new())
+            .await
+            .unwrap_or_else(|| {
+                tracing::warn!("could not fetch build number, using fallback");
+                properties::FALLBACK_BUILD_NUMBER
+            });
+        Self::new(token, ClientProperties::new(build))
+    }
+
+    pub fn properties(&self) -> &ClientProperties {
+        &self.inner.properties
+    }
+
+    pub fn token(&self) -> String {
+        self.inner.token.read().unwrap().clone()
+    }
+
+    /// The gateway can hand out a refreshed token in READY.
+    pub fn set_token(&self, token: String) {
+        *self.inner.token.write().unwrap() = token;
+    }
+
+    async fn request<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: Body,
+    ) -> Result<T> {
+        let bytes = self.request_raw(method, path, body).await?;
+        let bytes = if bytes.is_empty() {
+            &b"null"[..]
+        } else {
+            &bytes
+        };
+        Ok(serde_json::from_slice(bytes)?)
+    }
+
+    async fn request_raw(&self, method: Method, path: &str, body: Body) -> Result<Vec<u8>> {
+        let route = route_key(&method, path);
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
+            self.inner.limiter.acquire(&route).await;
+
+            let mut builder = self
+                .inner
+                .http
+                .request(method.clone(), format!("{API_BASE}{path}"))
+                .header(header::AUTHORIZATION, self.token())
+                .header("X-Super-Properties", &self.inner.super_properties);
+            builder = match &body {
+                Body::None => builder,
+                Body::Json(json) => builder.json(json),
+                Body::Multipart(form) => builder.multipart(form()),
+            };
+
+            let response = match builder.send().await {
+                Ok(response) => response,
+                Err(err) if attempt < MAX_ATTEMPTS && (err.is_connect() || err.is_timeout()) => {
+                    tokio::time::sleep(backoff(attempt)).await;
+                    continue;
+                }
+                Err(err) => return Err(err.into()),
+            };
+            self.inner.limiter.update(&route, response.headers());
+            let status = response.status();
+            if status == StatusCode::UNAUTHORIZED {
+                return Err(Error::Unauthorized);
+            }
+            let bytes = response.bytes().await?;
+
+            if status == StatusCode::TOO_MANY_REQUESTS {
+                let limit: RateLimitBody = serde_json::from_slice(&bytes).unwrap_or_default();
+                let retry_after = Duration::from_secs_f64(limit.retry_after.max(0.1));
+                tracing::warn!(%route, ?retry_after, global = limit.global, "rate limited");
+                if limit.global {
+                    self.inner.limiter.set_global(retry_after);
+                }
+                if attempt < MAX_ATTEMPTS {
+                    tokio::time::sleep(retry_after).await;
+                    continue;
+                }
+            }
+            if status.is_server_error() && attempt < MAX_ATTEMPTS {
+                tokio::time::sleep(backoff(attempt)).await;
+                continue;
+            }
+            if !status.is_success() {
+                let body = serde_json::from_slice(&bytes).unwrap_or_else(|_| ApiErrorBody {
+                    message: String::from_utf8_lossy(&bytes).into_owned(),
+                    ..Default::default()
+                });
+                return Err(Error::Api {
+                    status: status.as_u16(),
+                    body,
+                });
+            }
+            return Ok(bytes.to_vec());
+        }
+    }
+
+    async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
+        self.request(Method::GET, path, Body::None).await
+    }
+
+    async fn send_json<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: impl Serialize,
+    ) -> Result<T> {
+        self.request(method, path, Body::Json(serde_json::to_value(body)?))
+            .await
+    }
+
+    async fn send_empty(&self, method: Method, path: &str) -> Result<()> {
+        self.request_raw(method, path, Body::None).await.map(drop)
+    }
+
+    // --- Users -------------------------------------------------------------
+
+    pub async fn current_user(&self) -> Result<CurrentUser> {
+        self.get("/users/@me").await
+    }
+
+    pub async fn user_profile(
+        &self,
+        user: Snowflake,
+        guild: Option<Snowflake>,
+    ) -> Result<UserProfile> {
+        let mut path =
+            format!("/users/{user}/profile?with_mutual_guilds=true&with_mutual_friends=true");
+        if let Some(guild) = guild {
+            path.push_str(&format!("&guild_id={guild}"));
+        }
+        self.get(&path).await
+    }
+
+    /// Opens (or returns the existing) DM with a user.
+    pub async fn create_dm(&self, recipient: Snowflake) -> Result<Channel> {
+        self.send_json(
+            Method::POST,
+            "/users/@me/channels",
+            serde_json::json!({ "recipients": [recipient] }),
+        )
+        .await
+    }
+
+    pub async fn logout(&self) -> Result<()> {
+        self.request_raw(
+            Method::POST,
+            "/auth/logout",
+            Body::Json(serde_json::json!({ "provider": null, "voip_provider": null })),
+        )
+        .await
+        .map(drop)
+    }
+
+    // --- Messages ----------------------------------------------------------
+
+    pub async fn messages(&self, channel: Snowflake, query: MessagesQuery) -> Result<Vec<Message>> {
+        let mut path = format!(
+            "/channels/{channel}/messages?limit={}",
+            query.limit.clamp(1, 100)
+        );
+        match query.anchor {
+            Some(Anchor::Before(id)) => path.push_str(&format!("&before={id}")),
+            Some(Anchor::After(id)) => path.push_str(&format!("&after={id}")),
+            Some(Anchor::Around(id)) => path.push_str(&format!("&around={id}")),
+            None => {}
+        }
+        self.get(&path).await
+    }
+
+    pub async fn create_message(
+        &self,
+        channel: Snowflake,
+        message: CreateMessage,
+    ) -> Result<Message> {
+        let path = format!("/channels/{channel}/messages");
+        if message.files.is_empty() {
+            return self.send_json(Method::POST, &path, &message).await;
+        }
+        let message = Arc::new(message);
+        let form = move || {
+            let mut form = reqwest::multipart::Form::new().text(
+                "payload_json",
+                serde_json::to_string(&*message).expect("message serializes"),
+            );
+            for (index, file) in message.files.iter().enumerate() {
+                let part = reqwest::multipart::Part::bytes(file.data.clone())
+                    .file_name(file.filename.clone());
+                form = form.part(format!("files[{index}]"), part);
+            }
+            form
+        };
+        self.request(Method::POST, &path, Body::Multipart(Box::new(form)))
+            .await
+    }
+
+    pub async fn edit_message(
+        &self,
+        channel: Snowflake,
+        message: Snowflake,
+        content: &str,
+    ) -> Result<Message> {
+        self.send_json(
+            Method::PATCH,
+            &format!("/channels/{channel}/messages/{message}"),
+            serde_json::json!({ "content": content }),
+        )
+        .await
+    }
+
+    pub async fn delete_message(&self, channel: Snowflake, message: Snowflake) -> Result<()> {
+        self.send_empty(
+            Method::DELETE,
+            &format!("/channels/{channel}/messages/{message}"),
+        )
+        .await
+    }
+
+    pub async fn pinned_messages(&self, channel: Snowflake) -> Result<Vec<Message>> {
+        self.get(&format!("/channels/{channel}/pins")).await
+    }
+
+    pub async fn pin_message(&self, channel: Snowflake, message: Snowflake) -> Result<()> {
+        self.send_empty(Method::PUT, &format!("/channels/{channel}/pins/{message}"))
+            .await
+    }
+
+    pub async fn unpin_message(&self, channel: Snowflake, message: Snowflake) -> Result<()> {
+        self.send_empty(
+            Method::DELETE,
+            &format!("/channels/{channel}/pins/{message}"),
+        )
+        .await
+    }
+
+    pub async fn add_reaction(
+        &self,
+        channel: Snowflake,
+        message: Snowflake,
+        emoji: &PartialEmoji,
+    ) -> Result<()> {
+        let path = format!(
+            "/channels/{channel}/messages/{message}/reactions/{}/@me?location=Message&type=0",
+            encode_path(&emoji.reaction_key())
+        );
+        self.send_empty(Method::PUT, &path).await
+    }
+
+    pub async fn remove_reaction(
+        &self,
+        channel: Snowflake,
+        message: Snowflake,
+        emoji: &PartialEmoji,
+    ) -> Result<()> {
+        let path = format!(
+            "/channels/{channel}/messages/{message}/reactions/{}/0/@me?location=Message",
+            encode_path(&emoji.reaction_key())
+        );
+        self.send_empty(Method::DELETE, &path).await
+    }
+
+    pub async fn trigger_typing(&self, channel: Snowflake) -> Result<()> {
+        self.send_empty(Method::POST, &format!("/channels/{channel}/typing"))
+            .await
+    }
+
+    /// Marks a channel as read up to `message`.
+    pub async fn ack_message(&self, channel: Snowflake, message: Snowflake) -> Result<()> {
+        self.request_raw(
+            Method::POST,
+            &format!("/channels/{channel}/messages/{message}/ack"),
+            Body::Json(serde_json::json!({ "token": null })),
+        )
+        .await
+        .map(drop)
+    }
+
+    // --- Channels ----------------------------------------------------------
+
+    pub async fn channel(&self, channel: Snowflake) -> Result<Channel> {
+        self.get(&format!("/channels/{channel}")).await
+    }
+
+    pub async fn guilds(&self) -> Result<Vec<PartialGuild>> {
+        self.get("/users/@me/guilds?with_counts=true").await
+    }
+}
+
+fn default_headers(properties: &ClientProperties) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    let mut insert = |name: &'static str, value: &str| {
+        if let Ok(value) = HeaderValue::from_str(value) {
+            headers.insert(name, value);
+        }
+    };
+    insert("accept-language", &properties.system_locale);
+    insert("origin", "https://discord.com");
+    insert("referer", "https://discord.com/channels/@me");
+    insert("x-discord-locale", &properties.system_locale);
+    insert("x-discord-timezone", &timezone());
+    insert("x-debug-options", "bugReporterEnabled");
+    headers
+}
+
+fn timezone() -> String {
+    iana_time_zone::get_timezone().unwrap_or_else(|_| "UTC".to_owned())
+}
+
+fn backoff(attempt: u32) -> Duration {
+    Duration::from_millis(500 * 2u64.pow(attempt - 1))
+}
+
+/// Percent-encodes a path segment (needed for unicode reaction emoji).
+fn encode_path(segment: &str) -> String {
+    let mut out = String::with_capacity(segment.len() * 3);
+    for byte in segment.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b':' => {
+                out.push(byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RateLimitBody {
+    retry_after: f64,
+    global: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Anchor {
+    Before(Snowflake),
+    After(Snowflake),
+    Around(Snowflake),
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct MessagesQuery {
+    pub limit: u8,
+    pub anchor: Option<Anchor>,
+}
+
+impl Default for MessagesQuery {
+    fn default() -> Self {
+        Self {
+            limit: 50,
+            anchor: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct CreateMessage {
+    pub content: String,
+    pub nonce: Option<String>,
+    pub tts: bool,
+    pub flags: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message_reference: Option<MessageReference>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allowed_mentions: Option<AllowedMentions>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sticker_ids: Vec<Snowflake>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<AttachmentMeta>,
+    #[serde(skip)]
+    pub files: Vec<UploadFile>,
+}
+
+impl CreateMessage {
+    pub fn text(content: impl Into<String>) -> Self {
+        Self {
+            content: content.into(),
+            nonce: Some(Snowflake::nonce().to_string()),
+            ..Default::default()
+        }
+    }
+
+    pub fn attach(mut self, filename: String, data: Vec<u8>, spoiler: bool) -> Self {
+        let filename = if spoiler && !filename.starts_with("SPOILER_") {
+            format!("SPOILER_{filename}")
+        } else {
+            filename
+        };
+        self.attachments.push(AttachmentMeta {
+            id: self.files.len() as u32,
+            filename: filename.clone(),
+        });
+        self.files.push(UploadFile { filename, data });
+        self
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct AllowedMentions {
+    pub parse: Vec<String>,
+    pub replied_user: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AttachmentMeta {
+    pub id: u32,
+    pub filename: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct UploadFile {
+    pub filename: String,
+    pub data: Vec<u8>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encodes_unicode_emoji() {
+        assert_eq!(encode_path("👍"), "%F0%9F%91%8D");
+        assert_eq!(encode_path("blob:123"), "blob:123");
+    }
+
+    #[test]
+    fn create_message_payload() {
+        let msg = CreateMessage::text("hi").attach("a.png".into(), vec![1], true);
+        let json = serde_json::to_value(&msg).unwrap();
+        assert_eq!(json["content"], "hi");
+        assert_eq!(json["attachments"][0]["filename"], "SPOILER_a.png");
+        assert!(json.get("files").is_none());
+    }
+}
