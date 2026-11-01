@@ -18,6 +18,7 @@ use gpui_kit::*;
 use super::avatar::avatar;
 use crate::session::Session;
 use crate::theme::palette;
+use crate::voice::VoiceStatus;
 
 pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
     let palette = palette();
@@ -106,8 +107,51 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
                 )
         });
 
+    let voice = session.read(cx);
+    let muted = voice.voice_settings.muted();
+    let deafened = voice.voice_settings.deafened();
+    let toggle = |id: &'static str,
+                  icon: IconName,
+                  active: bool,
+                  action: fn(&mut Session, &mut Context<Session>)| {
+        let session = session.clone();
+        div()
+            .id(id)
+            .p_1p5()
+            .rounded_md()
+            .cursor_pointer()
+            .text_color(if active {
+                palette.danger
+            } else {
+                palette.text_muted
+            })
+            .hover(|s| s.bg(palette.hover))
+            .child(Icon::new(icon).size_4())
+            .on_click(move |_, _, cx| session.update(cx, action))
+    };
+    let mute_button = toggle(
+        "toggle-mute",
+        if muted {
+            IconName::MicOff
+        } else {
+            IconName::Mic
+        },
+        muted,
+        Session::toggle_mute,
+    );
+    let deafen_button = toggle(
+        "toggle-deafen",
+        if deafened {
+            IconName::HeadphoneOff
+        } else {
+            IconName::Headphones
+        },
+        deafened,
+        Session::toggle_deafen,
+    );
+
     let logout_session = session.clone();
-    div()
+    let strip = div()
         .flex_none()
         .h(px(56.))
         .px_2()
@@ -116,6 +160,8 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
         .justify_between()
         .bg(palette.rail.opacity(0.6))
         .child(status_button)
+        .child(mute_button)
+        .child(deafen_button)
         .child(
             div()
                 .id("open-settings")
@@ -139,8 +185,100 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
                 .hover(|s| s.bg(palette.hover).text_color(palette.text))
                 .child(Icon::new(IconName::LogOut).size_4())
                 .on_click(move |_, _, cx| logout_session.update(cx, |s, cx| s.logout(cx))),
-        )
+        );
+
+    div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .children(render_voice_panel(session, cx))
+        .child(strip)
         .into_any_element()
+}
+
+/// "Voice Connected" box shown while in a call.
+fn render_voice_panel(session: &Entity<Session>, cx: &App) -> Option<impl IntoElement> {
+    let palette = palette();
+    let state = session.read(cx);
+    let call = state.voice.as_ref()?;
+    let store = &state.store;
+    let channel = store.channels.get(&call.channel_id);
+    let location = match (channel, call.guild_id.and_then(|g| store.guilds.get(&g))) {
+        (Some(channel), Some(guild)) => format!(
+            "{} / {}",
+            channel.name.clone().unwrap_or_default(),
+            guild.properties.name
+        ),
+        (Some(channel), None) => store.private_channel_name(channel),
+        _ => String::new(),
+    };
+    let (status, color) = match (&call.error, call.status) {
+        (Some(_), VoiceStatus::Requesting) => ("Reconnecting…", palette.idle),
+        (_, VoiceStatus::Connected) => ("Voice Connected", palette.online),
+        _ => ("Connecting…", palette.idle),
+    };
+    let privacy = call.privacy_code.clone();
+    let leave = session.clone();
+    Some(
+        div()
+            .px_2()
+            .py_2()
+            .border_b_1()
+            .border_color(palette.divider)
+            .bg(palette.rail.opacity(0.6))
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(color)
+                            .child(status)
+                            .when_some(privacy, |s, code| {
+                                s.child(
+                                    div()
+                                        .id("privacy-code")
+                                        .text_color(palette.online)
+                                        .child(Icon::new(IconName::ShieldCheck).size_3())
+                                        .tooltip(move |window, cx| {
+                                            gpui_kit::component::tooltip::Tooltip::new(format!(
+                                                "End-to-end encrypted. Verification code: {code}"
+                                            ))
+                                            .build(window, cx)
+                                        }),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .truncate()
+                            .text_color(palette.text_muted)
+                            .child(location),
+                    ),
+            )
+            .child(
+                div()
+                    .id("leave-voice")
+                    .p_1p5()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .text_color(palette.text_muted)
+                    .hover(|s| s.bg(palette.hover).text_color(palette.danger))
+                    .child(Icon::new(IconName::PhoneOff).size_4())
+                    .on_click(move |_, _, cx| leave.update(cx, |s, cx| s.leave_voice(cx))),
+            ),
+    )
 }
 
 fn open_custom_status_dialog(

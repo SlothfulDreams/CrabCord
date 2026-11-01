@@ -590,6 +590,17 @@ impl Client {
         .map(drop)
     }
 
+    /// Rings the other members of a DM or group DM.
+    pub async fn ring(&self, channel: Snowflake) -> Result<()> {
+        self.request_raw(
+            Method::POST,
+            &format!("/channels/{channel}/call/ring"),
+            Body::Json(serde_json::json!({ "recipients": null })),
+        )
+        .await
+        .map(drop)
+    }
+
     // --- Channels ----------------------------------------------------------
 
     pub async fn channel(&self, channel: Snowflake) -> Result<Channel> {

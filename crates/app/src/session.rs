@@ -7,6 +7,10 @@ use crabcord_api::models::{Activity, ActivityType, Message, PartialEmoji, Status
 use crabcord_api::{Anchor, Client, CreateMessage, MessagesQuery, Snowflake};
 use crabcord_gateway::{Command, Event, Gateway, GatewayEvent, GuildSubscription};
 use crabcord_store::{Change, PendingMessage, Store};
+use crabcord_voice::audio::AudioConfig;
+
+use crate::settings::AppSettings;
+use crate::voice::{VoiceCall, VoiceSettings};
 use gpui_kit::*;
 
 /// Messages per history request.
@@ -67,6 +71,9 @@ pub struct Session {
     pub connection: ConnectionState,
     /// Channels with a history request in flight.
     loading: std::collections::HashSet<Snowflake>,
+    pub voice: Option<VoiceCall>,
+    pub voice_settings: VoiceSettings,
+    _voice_events: Option<Task<()>>,
     /// The activity a game reported over local RPC, by connection.
     game_activity: Option<(u64, serde_json::Value)>,
     _rpc: Option<Task<()>>,
@@ -116,6 +123,9 @@ impl Session {
             gateway,
             connection: ConnectionState::Connecting,
             loading: Default::default(),
+            voice: None,
+            voice_settings: VoiceSettings::new(),
+            _voice_events: None,
             game_activity: None,
             _rpc: None,
             _pump: pump,
@@ -153,6 +163,7 @@ impl Session {
                 if let Event::Unknown { name, .. } = &event {
                     tracing::trace!("unhandled event {name}");
                 }
+                self.observe_voice(&event, cx);
                 if let Event::MessageCreate(message) = &event
                     && self.store.should_notify(message)
                 {
@@ -565,6 +576,144 @@ impl Session {
     pub fn leave_guild(&mut self, guild: Snowflake, cx: &mut Context<Self>) {
         let client = self.client.clone();
         self.fire(cx, async move { client.leave_guild(guild).await });
+    }
+
+    /// Joins a voice channel or DM call, leaving any current one.
+    pub fn join_voice(&mut self, channel: Snowflake, cx: &mut Context<Self>) {
+        let guild = self.store.channels.get(&channel).and_then(|c| c.guild_id);
+        if self.voice.as_ref().is_some_and(|v| v.channel_id == channel) {
+            return;
+        }
+        self.voice = Some(VoiceCall::new(guild, channel));
+        self._voice_events = None;
+        self.send_voice_state(cx);
+    }
+
+    /// Starts a DM call: join it and ring the other side.
+    pub fn start_call(&mut self, channel: Snowflake, cx: &mut Context<Self>) {
+        self.join_voice(channel, cx);
+        let client = self.client.clone();
+        self.fire(cx, async move { client.ring(channel).await });
+    }
+
+    pub fn leave_voice(&mut self, cx: &mut Context<Self>) {
+        let Some(call) = self.voice.take() else {
+            return;
+        };
+        self._voice_events = None;
+        self.gateway.send(Command::UpdateVoiceState {
+            guild_id: call.guild_id,
+            channel_id: None,
+            self_mute: self.voice_settings.muted(),
+            self_deaf: self.voice_settings.deafened(),
+            self_video: false,
+        });
+        cx.emit(SessionEvent::Changed(Change::VoiceStates(call.guild_id)));
+        cx.notify();
+    }
+
+    pub fn toggle_mute(&mut self, cx: &mut Context<Self>) {
+        let control = &self.voice_settings.control;
+        let muted = !control.muted.load(std::sync::atomic::Ordering::Relaxed);
+        control
+            .muted
+            .store(muted, std::sync::atomic::Ordering::Relaxed);
+        // Unmuting while deafened also undeafens, as users expect.
+        if !muted {
+            control
+                .deafened
+                .store(false, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.send_voice_state(cx);
+    }
+
+    pub fn toggle_deafen(&mut self, cx: &mut Context<Self>) {
+        let control = &self.voice_settings.control;
+        let deafened = !control.deafened.load(std::sync::atomic::Ordering::Relaxed);
+        control
+            .deafened
+            .store(deafened, std::sync::atomic::Ordering::Relaxed);
+        self.send_voice_state(cx);
+    }
+
+    fn send_voice_state(&mut self, cx: &mut Context<Self>) {
+        if let Some(call) = &self.voice {
+            self.gateway.send(Command::UpdateVoiceState {
+                guild_id: call.guild_id,
+                channel_id: Some(call.channel_id),
+                self_mute: self.voice_settings.muted(),
+                self_deaf: self.voice_settings.deafened(),
+                self_video: false,
+            });
+        }
+        cx.notify();
+    }
+
+    /// Picks up our own voice state and voice server assignments.
+    fn observe_voice(&mut self, event: &Event, cx: &mut Context<Self>) {
+        let me = self.store.my_id();
+        let Some(call) = &mut self.voice else {
+            return;
+        };
+        match event {
+            Event::VoiceStateUpdate(state) if state.user_id == me => {
+                if state.channel_id != Some(call.channel_id) {
+                    // Moved or disconnected elsewhere (another client, a moderator).
+                    if state.channel_id.is_none() {
+                        self.voice = None;
+                        self._voice_events = None;
+                        cx.notify();
+                    } else if let Some(channel) = state.channel_id {
+                        call.channel_id = channel;
+                        call.set_session_id(state.session_id.clone());
+                    }
+                    return;
+                }
+                call.set_session_id(state.session_id.clone());
+            }
+            Event::VoiceServerUpdate(server) => {
+                let Some(endpoint) = server.endpoint.clone() else {
+                    return;
+                };
+                call.set_server(endpoint, server.token.clone());
+            }
+            _ => return,
+        }
+        let settings = AppSettings::get(cx);
+        let audio = AudioConfig {
+            input_device: settings.input_device.clone(),
+            output_device: settings.output_device.clone(),
+        };
+        let control = self.voice_settings.control.clone();
+        control.set_input_volume(settings.input_volume);
+        control.set_output_volume(settings.output_volume);
+        control.set_vad_threshold(settings.vad_threshold_db);
+        control.push_to_talk.store(
+            settings.input_mode == crate::settings::InputMode::PushToTalk,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        let Some(call) = &mut self.voice else {
+            return;
+        };
+        if let Some(mut events) = call.try_connect(me, audio, control) {
+            self._voice_events = Some(cx.spawn(async move |this, cx| {
+                while let Some(event) = events.recv().await {
+                    let alive = this.update(cx, |this, cx| {
+                        let me = this.store.my_id();
+                        let keep = this
+                            .voice
+                            .as_mut()
+                            .is_some_and(|call| call.apply(event, me));
+                        cx.notify();
+                        keep
+                    });
+                    if !matches!(alive, Ok(true)) {
+                        break;
+                    }
+                }
+            }));
+        }
+        cx.notify();
     }
 
     /// Tells the gateway which guild the user is looking at, so it sends

@@ -29,15 +29,26 @@ pub fn channel_icon(kind: ChannelType) -> IconName {
     }
 }
 
+/// Callbacks for the guild channel list.
+pub struct ChannelListHandlers {
+    pub on_select: SelectChannel,
+    pub on_toggle_category: SelectChannel,
+    pub menu: MenuFor,
+}
+
 pub fn render_guild_sidebar(
     store: &Store,
     guild_id: Snowflake,
     selected: Option<Snowflake>,
     collapsed: &std::collections::HashSet<Snowflake>,
-    on_select: SelectChannel,
-    on_toggle_category: SelectChannel,
-    menu: MenuFor,
+    handlers: ChannelListHandlers,
+    speaking: &std::collections::HashSet<Snowflake>,
 ) -> Div {
+    let ChannelListHandlers {
+        on_select,
+        on_toggle_category,
+        menu,
+    } = handlers;
     let palette = palette();
     let Some(guild) = store.guilds.get(&guild_id) else {
         return div();
@@ -104,7 +115,8 @@ pub fn render_guild_sidebar(
             }
             if channel.kind.is_voice() {
                 for state in store.voice_members(channel.id) {
-                    rows.push(voice_member_row(store, guild_id, state.user_id));
+                    let is_speaking = speaking.contains(&state.user_id);
+                    rows.push(voice_member_row(store, guild_id, state, is_speaking));
                 }
             }
         }
@@ -192,8 +204,16 @@ fn channel_row(
         .into_any_element()
 }
 
-fn voice_member_row(store: &Store, guild: Snowflake, user: Snowflake) -> AnyElement {
+fn voice_member_row(
+    store: &Store,
+    guild: Snowflake,
+    state: &crabcord_api::models::VoiceState,
+    speaking: bool,
+) -> AnyElement {
     let palette = palette();
+    let user = state.user_id;
+    let muted = state.self_mute || state.mute;
+    let deafened = state.self_deaf || state.deaf;
     let url = store
         .user(user)
         .map(|u| u.avatar_url(64))
@@ -206,12 +226,50 @@ fn voice_member_row(store: &Store, guild: Snowflake, user: Snowflake) -> AnyElem
         .gap_2()
         .text_sm()
         .text_color(palette.text_muted)
-        .child(avatar(url, px(20.), None))
         .child(
             div()
+                .rounded_full()
+                .border_2()
+                .border_color(if speaking {
+                    palette.online
+                } else {
+                    gpui_kit::transparent_black()
+                })
+                .child(avatar(url, px(20.), None)),
+        )
+        .child(
+            div()
+                .flex_1()
                 .truncate()
+                .when(speaking, |s| s.text_color(palette.text))
                 .child(store.display_name(Some(guild), user)),
         )
+        .when(muted, |s| {
+            s.child(
+                Icon::new(IconName::MicOff)
+                    .size_3()
+                    .text_color(palette.danger),
+            )
+        })
+        .when(deafened, |s| {
+            s.child(
+                Icon::new(IconName::HeadphoneOff)
+                    .size_3()
+                    .text_color(palette.danger),
+            )
+        })
+        .when(state.self_stream, |s| {
+            s.child(
+                div()
+                    .px_1()
+                    .rounded_sm()
+                    .bg(palette.danger)
+                    .text_xs()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(gpui_kit::white())
+                    .child("LIVE"),
+            )
+        })
         .into_any_element()
 }
 

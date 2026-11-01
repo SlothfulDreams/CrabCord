@@ -1485,6 +1485,7 @@ dependencies = [
  "crabcord-markdown",
  "crabcord-rpc",
  "crabcord-store",
+ "crabcord-voice",
  "dirs 7.0.0",
  "emojis",
  "gpui-kit",

@@ -65,6 +65,7 @@ pub enum ChatEvent {
     Notify(SharedString),
     ShowPins,
     ShowMentions,
+    StartCall,
     Search(String),
 }
 
@@ -1439,6 +1440,12 @@ impl Render for ChatView {
                     )
             })
             .child(div().flex_1())
+            .when(channel.is_some_and(|c| c.kind.is_private()), |s| {
+                s.child(
+                    header_button("call", IconName::Phone)
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::StartCall))),
+                )
+            })
             .child(
                 header_button("pins", IconName::Pin)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ShowPins))),

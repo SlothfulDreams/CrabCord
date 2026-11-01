@@ -17,9 +17,10 @@ use super::menus::{channel_menu, guild_menu, user_menu};
 use super::panel::{MessagePanel, PanelEvent, PanelKind, parse_search};
 use super::profile::open_profile;
 use super::settings_view::{SettingsEvent, SettingsView};
-use super::sidebar::{SelectChannel, render_dm_sidebar, render_guild_sidebar};
+use super::sidebar::{ChannelListHandlers, SelectChannel, render_dm_sidebar, render_guild_sidebar};
 use super::switcher::{QuickSwitcher, SwitcherEvent, Target as SwitcherTarget};
 use super::user_panel::render_user_panel;
+use super::voice_settings::VoiceSettingsView;
 use crate::actions::{
     NextChannel, NextUnreadChannel, OpenSettings, PreviousChannel, ToggleMemberList,
     ToggleQuickSwitcher,
@@ -291,7 +292,9 @@ impl Workspace {
 
     fn open_settings(&mut self, _: &OpenSettings, window: &mut Window, cx: &mut Context<Self>) {
         let session = self.session.clone();
-        let view = cx.new(|cx| SettingsView::new(session, None, window, cx));
+        let control = session.read(cx).voice_settings.control.clone();
+        let voice_panel: AnyView = cx.new(|cx| VoiceSettingsView::new(control, cx)).into();
+        let view = cx.new(|cx| SettingsView::new(session, Some(voice_panel), window, cx));
         let subscription = cx.subscribe_in(
             &view,
             window,
@@ -305,6 +308,20 @@ impl Workspace {
         );
         self.settings = Some((view, subscription));
         cx.notify();
+    }
+
+    /// Holding the backtick key opens the mic in push-to-talk mode. This
+    /// only works while CrabCord has focus; system-wide hotkeys need
+    /// platform portals and are not wired up yet.
+    fn push_to_talk(&mut self, key: &str, pressed: bool, cx: &mut Context<Self>) {
+        if key != "`" || AppSettings::get(cx).input_mode != crate::settings::InputMode::PushToTalk {
+            return;
+        }
+        let control = self.session.read(cx).voice_settings.control.clone();
+        control
+            .ptt_active
+            .store(pressed, std::sync::atomic::Ordering::Relaxed);
+        cx.stop_propagation();
     }
 
     fn current_channel(&self, cx: &App) -> Option<Snowflake> {
@@ -387,6 +404,16 @@ impl Workspace {
 
     fn open_channel(&mut self, channel: Snowflake, window: &mut Window, cx: &mut Context<Self>) {
         self.showing_friends = false;
+        let is_voice = self
+            .session
+            .read(cx)
+            .store
+            .channels
+            .get(&channel)
+            .is_some_and(|c| c.kind.is_voice());
+        if is_voice {
+            self.session.update(cx, |s, cx| s.join_voice(channel, cx));
+        }
         if self.current_channel(cx) == Some(channel) {
             return;
         }
@@ -437,6 +464,9 @@ impl Workspace {
                 ChatEvent::Notify(message) => {
                     use gpui_kit::component::WindowExt as _;
                     window.push_notification(message.clone(), cx);
+                }
+                ChatEvent::StartCall => {
+                    this.session.update(cx, |s, cx| s.start_call(channel, cx));
                 }
                 ChatEvent::ShowPins => this.open_panel(PanelKind::Pins(channel), window, cx),
                 ChatEvent::ShowMentions => this.open_panel(PanelKind::Mentions, window, cx),
@@ -551,9 +581,16 @@ impl Render for Workspace {
                     guild,
                     selected_channel,
                     &self.collapsed_categories,
-                    on_select,
-                    on_toggle,
-                    channel_menu(self.session.clone()),
+                    ChannelListHandlers {
+                        on_select,
+                        on_toggle_category: on_toggle,
+                        menu: channel_menu(self.session.clone()),
+                    },
+                    &session
+                        .voice
+                        .as_ref()
+                        .map(|v| v.speaking.clone())
+                        .unwrap_or_default(),
                 )
             }
             None => render_dm_sidebar(
@@ -665,6 +702,12 @@ impl Render for Workspace {
             .flex_col()
             .track_focus(&self.focus_handle)
             .key_context("Workspace")
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                this.push_to_talk(event.keystroke.key.as_str(), true, cx)
+            }))
+            .on_key_up(cx.listener(|this, event: &KeyUpEvent, _, cx| {
+                this.push_to_talk(event.keystroke.key.as_str(), false, cx)
+            }))
             .on_action(cx.listener(Self::toggle_switcher))
             .on_action(cx.listener(Self::open_settings))
             .on_action(cx.listener(|this, _: &PreviousChannel, window, cx| {
