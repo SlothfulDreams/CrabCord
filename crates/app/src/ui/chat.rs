@@ -251,15 +251,18 @@ impl ChatView {
         self.list.splice(old_range, new_count);
         self.rows = rows;
         if let Some(target) = self.pending_jump
-            && let Some(index) = self
-                .rows
-                .iter()
-                .position(|row| matches!(row, Row::Message { id, .. } if *id == target))
+            && let Some(index) = self.message_row_index(target)
         {
             self.pending_jump = None;
             self.list.scroll_to_reveal_item(index);
         }
         cx.notify();
+    }
+
+    fn message_row_index(&self, message: Snowflake) -> Option<usize> {
+        self.rows
+            .iter()
+            .position(|row| matches!(row, Row::Message { id, .. } if *id == message))
     }
 
     fn watch_typing(&mut self, cx: &mut Context<Self>) {
@@ -296,37 +299,9 @@ impl ChatView {
             InputEvent::PressEnter { shift: false, .. } => {
                 if self.completion.is_some() {
                     self.accept_completion(None, window, cx);
-                    return;
+                } else {
+                    self.submit_composer(window, cx);
                 }
-                let content = composer.read(cx).value().trim().to_owned();
-                if content.is_empty() && (self.uploads.is_empty() || self.editing.is_some()) {
-                    return;
-                }
-                composer.update(cx, |state, cx| state.set_value("", window, cx));
-                self.last_typing = None;
-                let channel = self.channel;
-                if let Some(message) = self.editing.take() {
-                    self.session.update(cx, |session, cx| {
-                        session.edit_message(channel, message, content, cx)
-                    });
-                    cx.notify();
-                    return;
-                }
-                let mut request = CreateMessage::text(content);
-                for upload in self.uploads.drain(..) {
-                    request = request.attach(upload.name, upload.data, upload.spoiler);
-                }
-                if let Some(reply) = self.reply_to.take() {
-                    request.message_reference = Some(MessageReference {
-                        message_id: Some(reply),
-                        channel_id: Some(channel),
-                        fail_if_not_exists: Some(false),
-                        ..Default::default()
-                    });
-                }
-                self.session
-                    .update(cx, |session, cx| session.send_message(channel, request, cx));
-                self.list.scroll_to_end();
             }
             InputEvent::Change => {
                 self.update_completion(cx);
@@ -343,6 +318,40 @@ impl ChatView {
             }
             _ => {}
         }
+    }
+
+    /// Sends the composer text as a new message, or applies it as an edit.
+    fn submit_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let content = self.composer.read(cx).value().trim().to_owned();
+        if content.is_empty() && (self.uploads.is_empty() || self.editing.is_some()) {
+            return;
+        }
+        self.composer
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.last_typing = None;
+        let channel = self.channel;
+        if let Some(message) = self.editing.take() {
+            self.session.update(cx, |session, cx| {
+                session.edit_message(channel, message, content, cx)
+            });
+            cx.notify();
+            return;
+        }
+        let mut request = CreateMessage::text(content);
+        for upload in self.uploads.drain(..) {
+            request = request.attach(upload.name, upload.data, upload.spoiler);
+        }
+        if let Some(reply) = self.reply_to.take() {
+            request.message_reference = Some(MessageReference {
+                message_id: Some(reply),
+                channel_id: Some(channel),
+                fail_if_not_exists: Some(false),
+                ..Default::default()
+            });
+        }
+        self.session
+            .update(cx, |session, cx| session.send_message(channel, request, cx));
+        self.list.scroll_to_end();
     }
 
     fn render_row(&mut self, index: usize, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -526,112 +535,15 @@ impl ChatView {
         cx: &Context<Self>,
     ) -> Div {
         let palette = palette();
-        let channel = self.channel;
         let guild = message
             .guild_id
-            .or_else(|| store.channels.get(&channel).and_then(|c| c.guild_id));
+            .or_else(|| store.channels.get(&self.channel).and_then(|c| c.guild_id));
         let author_id = message.author.id;
         let me = store.my_id();
         let mentioned = author_id != me && (message.mentions_user(me) || message.mention_everyone);
         let highlighted = self.reply_to == Some(message.id) || self.editing == Some(message.id);
-        let markdown = MarkdownContext {
-            store,
-            guild,
-            id: format!("msg-{}", message.id).into(),
-            spoilers_revealed: self.revealed_spoilers.contains(&message.id),
-            on_link: self.link_handler(message.id, cx),
-        };
 
-        let reactions = message.reactions.iter().map(|reaction| {
-            let emoji = reaction.emoji.clone();
-            let message_id = message.id;
-            render_reaction(reaction)
-                .id(ElementId::Name(
-                    format!("reaction-{message_id}-{}", emoji.reaction_key()).into(),
-                ))
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let emoji = emoji.clone();
-                    this.session.update(cx, |session, cx| {
-                        session.toggle_reaction(channel, message_id, emoji, cx)
-                    });
-                }))
-        });
-
-        let body = div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .when(!message.kind.is_regular(), |s| {
-                s.child(
-                    div()
-                        .text_color(palette.text_muted)
-                        .italic()
-                        .child(system_text(store, message)),
-                )
-            })
-            .when(
-                message.kind.is_regular() && !message.content.is_empty(),
-                |s| {
-                    s.child(
-                        div()
-                            .text_color(if failed {
-                                palette.danger
-                            } else if pending {
-                                palette.text_faint
-                            } else {
-                                palette.text
-                            })
-                            .child(render_markdown(&message.content, &markdown, cx))
-                            .when_some(message.edited_timestamp, |s, _| {
-                                s.child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(palette.text_faint)
-                                        .child("(edited)"),
-                                )
-                            }),
-                    )
-                },
-            )
-            .children(message.attachments.iter().map(|attachment| {
-                let element = render_attachment(attachment);
-                if !(attachment.is_image() && !attachment.is_spoiler()) {
-                    return element;
-                }
-                let url = attachment.proxy_url.clone();
-                let original = attachment.url.clone();
-                let (w, h) = (
-                    attachment.width.unwrap_or(800),
-                    attachment.height.unwrap_or(600),
-                );
-                div()
-                    .id(ElementId::Name(
-                        format!("attachment-{}", attachment.id).into(),
-                    ))
-                    .cursor_pointer()
-                    .child(element)
-                    .on_click(move |_, window, cx| {
-                        open_image_viewer(url.clone(), original.clone(), w, h, window, cx)
-                    })
-                    .into_any_element()
-            }))
-            .children(message.sticker_items.iter().map(render_sticker))
-            .when(message.flags & Message::FLAG_SUPPRESS_EMBEDS == 0, |s| {
-                s.children(
-                    message
-                        .embeds
-                        .iter()
-                        .enumerate()
-                        .map(|(index, embed)| render_embed(embed, index, &markdown, cx)),
-                )
-            })
-            .when(!message.reactions.is_empty(), |s| {
-                s.child(div().flex().flex_wrap().gap_1().children(reactions))
-            });
-
+        let body = self.render_message_body(store, message, guild, pending, failed, cx);
         let row = div()
             .relative()
             .w_full()
@@ -656,6 +568,46 @@ impl ChatView {
             return row.child(div().w(px(40.)).flex_none()).child(body);
         }
 
+        let reply = message
+            .referenced_message
+            .as_deref()
+            .map(|reply| self.render_reply_preview(store, guild, reply, cx));
+        let avatar_button = div()
+            .id(ElementId::Name(format!("avatar-{}", message.id).into()))
+            .flex_none()
+            .cursor_pointer()
+            .child(avatar(message.author.avatar_url(80), px(40.), None))
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(ChatEvent::OpenProfile(author_id))));
+        let header = self.render_author_header(store, message, guild, cx);
+
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .when_some(reply, |s, reply| s.child(reply))
+            .child(
+                row.child(avatar_button).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(header)
+                        .child(body),
+                ),
+            )
+    }
+
+    /// The author name, bot badge and timestamp above an ungrouped message.
+    fn render_author_header(
+        &self,
+        store: &Store,
+        message: &Message,
+        guild: Option<Snowflake>,
+        cx: &Context<Self>,
+    ) -> Div {
+        let palette = palette();
+        let author_id = message.author.id;
         let name_color = guild
             .and_then(|g| store.member_color(g, author_id))
             .map(crate::theme::hex)
@@ -664,12 +616,7 @@ impl ChatView {
             Some(_) if message.webhook_id.is_some() => message.author.display_name().to_owned(),
             _ => store.display_name(guild, author_id),
         };
-        let reply = message
-            .referenced_message
-            .as_deref()
-            .map(|reply| self.render_reply_preview(store, guild, reply, cx));
-
-        let header = div()
+        div()
             .flex()
             .items_baseline()
             .gap_2()
@@ -702,34 +649,98 @@ impl ChatView {
                     .text_xs()
                     .text_color(palette.text_faint)
                     .child(format_timestamp(message.timestamp)),
-            );
+            )
+    }
+
+    /// The message text, attachments, stickers, embeds and reactions.
+    fn render_message_body(
+        &self,
+        store: &Store,
+        message: &Message,
+        guild: Option<Snowflake>,
+        pending: bool,
+        failed: bool,
+        cx: &Context<Self>,
+    ) -> Div {
+        let palette = palette();
+        let channel = self.channel;
+        let markdown = MarkdownContext {
+            store,
+            guild,
+            id: format!("msg-{}", message.id).into(),
+            spoilers_revealed: self.revealed_spoilers.contains(&message.id),
+            on_link: self.link_handler(message.id, cx),
+        };
+        let text_color = if failed {
+            palette.danger
+        } else if pending {
+            palette.text_faint
+        } else {
+            palette.text
+        };
+
+        let reactions = message.reactions.iter().map(|reaction| {
+            let emoji = reaction.emoji.clone();
+            let message_id = message.id;
+            render_reaction(reaction)
+                .id(ElementId::Name(
+                    format!("reaction-{message_id}-{}", emoji.reaction_key()).into(),
+                ))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let emoji = emoji.clone();
+                    this.session.update(cx, |session, cx| {
+                        session.toggle_reaction(channel, message_id, emoji, cx)
+                    });
+                }))
+        });
 
         div()
-            .w_full()
+            .flex_1()
+            .min_w_0()
             .flex()
             .flex_col()
-            .when_some(reply, |s, reply| s.child(reply))
-            .child(
-                row.child(
+            .gap_1()
+            .when(!message.kind.is_regular(), |s| {
+                s.child(
                     div()
-                        .id(ElementId::Name(format!("avatar-{}", message.id).into()))
-                        .flex_none()
-                        .cursor_pointer()
-                        .child(avatar(message.author.avatar_url(80), px(40.), None))
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.emit(ChatEvent::OpenProfile(author_id))
-                        })),
+                        .text_color(palette.text_muted)
+                        .italic()
+                        .child(system_text(store, message)),
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(header)
-                        .child(body),
-                ),
+            })
+            .when(
+                message.kind.is_regular() && !message.content.is_empty(),
+                |s| {
+                    s.child(
+                        div()
+                            .text_color(text_color)
+                            .child(render_markdown(&message.content, &markdown, cx))
+                            .when_some(message.edited_timestamp, |s, _| {
+                                s.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(palette.text_faint)
+                                        .child("(edited)"),
+                                )
+                            }),
+                    )
+                },
             )
+            .children(message.attachments.iter().map(render_attachment))
+            .children(message.sticker_items.iter().map(render_sticker))
+            .when(message.flags & Message::FLAG_SUPPRESS_EMBEDS == 0, |s| {
+                s.children(
+                    message
+                        .embeds
+                        .iter()
+                        .enumerate()
+                        .map(|(index, embed)| render_embed(embed, index, &markdown, cx)),
+                )
+            })
+            .when(!message.reactions.is_empty(), |s| {
+                s.child(div().flex().flex_wrap().gap_1().children(reactions))
+            })
     }
 
     /// The action buttons that appear when hovering a message.
@@ -1179,11 +1190,7 @@ impl ChatView {
     }
 
     pub fn jump_to(&mut self, channel: Snowflake, message: Snowflake, cx: &mut Context<Self>) {
-        let index = self
-            .rows
-            .iter()
-            .position(|row| matches!(row, Row::Message { id, .. } if *id == message));
-        match index {
+        match self.message_row_index(message) {
             Some(index) => self.list.scroll_to_reveal_item(index),
             None => {
                 self.pending_jump = Some(message);
@@ -1249,8 +1256,7 @@ impl ChatView {
     fn render_compose_bar(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
         let palette = palette();
         let store = self.store(cx);
-        let label = if let Some(id) = self.editing {
-            let _ = id;
+        let label = if self.editing.is_some() {
             "Editing message".to_owned()
         } else {
             let id = self.reply_to?;
@@ -1287,6 +1293,8 @@ impl ChatView {
     }
 }
 
+/// Images show inline and open the viewer on click; everything else is a
+/// file card.
 fn render_attachment(attachment: &Attachment) -> AnyElement {
     let palette = palette();
     if attachment.is_image() && !attachment.is_spoiler() {
@@ -1296,12 +1304,36 @@ fn render_attachment(attachment: &Attachment) -> AnyElement {
             400,
             300,
         );
-        let url = crabcord_api::cdn::resized(&attachment.proxy_url, width, height);
-        return img(url)
-            .w(px(width as f32))
-            .h(px(height as f32))
-            .rounded_md()
-            .bg(palette.input)
+        let preview = img(crabcord_api::cdn::resized(
+            &attachment.proxy_url,
+            width,
+            height,
+        ))
+        .w(px(width as f32))
+        .h(px(height as f32))
+        .rounded_md()
+        .bg(palette.input);
+
+        let url = attachment.proxy_url.clone();
+        let original = attachment.url.clone();
+        let full_width = attachment.width.unwrap_or(800);
+        let full_height = attachment.height.unwrap_or(600);
+        return div()
+            .id(ElementId::Name(
+                format!("attachment-{}", attachment.id).into(),
+            ))
+            .cursor_pointer()
+            .child(preview)
+            .on_click(move |_, window, cx| {
+                open_image_viewer(
+                    url.clone(),
+                    original.clone(),
+                    full_width,
+                    full_height,
+                    window,
+                    cx,
+                )
+            })
             .into_any_element();
     }
     div()
