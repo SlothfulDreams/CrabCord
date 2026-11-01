@@ -1,5 +1,7 @@
 //! CrabCord's own palette, layered over the gpui-kit theme.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use gpui_kit::*;
 
 #[derive(Clone, Copy)]
@@ -59,6 +61,32 @@ impl Palette {
     };
 }
 
+impl Palette {
+    pub const LIGHT: Palette = Palette {
+        rail: hex(0xe3e5e8),
+        sidebar: hex(0xf2f3f5),
+        chat: hex(0xffffff),
+        input: hex(0xebedef),
+        hover: hex(0xe8e9ec),
+        selected: hex(0xd7d9dd),
+        text: hex(0x1f2125),
+        text_muted: hex(0x4e5058),
+        text_faint: hex(0x80848e),
+        accent: hex(0xd9532f),
+        mention_bg: hex(0xdfe1fb),
+        mention_text: hex(0x3f47b6),
+        danger: hex(0xd83c3e),
+        online: hex(0x23a55a),
+        idle: hex(0xc99417),
+        dnd: hex(0xd83c3e),
+        offline: hex(0x80848e),
+        divider: hex(0xdcdee2),
+        link: hex(0x0b66d6),
+        unread_pill: hex(0x1f2125),
+        highlight_bg: hex(0xfdf3dc),
+    };
+}
+
 /// `0xRRGGBB` to [`Hsla`], usable in consts.
 pub const fn hex(value: u32) -> Hsla {
     let r = ((value >> 16) & 0xff) as f32 / 255.0;
@@ -96,6 +124,16 @@ pub const fn hex(value: u32) -> Hsla {
     }
 }
 
+static LIGHT: AtomicBool = AtomicBool::new(false);
+
+pub fn set_light(light: bool) {
+    LIGHT.store(light, Ordering::Relaxed);
+}
+
 pub fn palette() -> &'static Palette {
-    &Palette::DARK
+    if LIGHT.load(Ordering::Relaxed) {
+        &Palette::LIGHT
+    } else {
+        &Palette::DARK
+    }
 }

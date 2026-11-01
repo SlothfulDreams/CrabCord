@@ -15,6 +15,8 @@ actions!(
         NextUnreadChannel,
         /// Shows or hides the member list.
         ToggleMemberList,
+        /// Opens user settings.
+        OpenSettings,
         /// Quits the application.
         Quit,
     ]
@@ -29,6 +31,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-down", NextChannel, None),
         KeyBinding::new("alt-shift-down", NextUnreadChannel, None),
         KeyBinding::new("secondary-u", ToggleMemberList, None),
+        KeyBinding::new("secondary-,", OpenSettings, None),
         KeyBinding::new("secondary-q", Quit, None),
     ]);
     cx.on_action(|_: &Quit, cx| cx.quit());

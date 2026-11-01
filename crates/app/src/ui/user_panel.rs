@@ -118,6 +118,19 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
         .child(status_button)
         .child(
             div()
+                .id("open-settings")
+                .p_1p5()
+                .rounded_md()
+                .cursor_pointer()
+                .text_color(palette.text_muted)
+                .hover(|s| s.bg(palette.hover).text_color(palette.text))
+                .child(Icon::new(IconName::Settings).size_4())
+                .on_click(|_, window, cx| {
+                    window.dispatch_action(Box::new(crate::actions::OpenSettings), cx)
+                }),
+        )
+        .child(
+            div()
                 .id("logout")
                 .p_1p5()
                 .rounded_md()

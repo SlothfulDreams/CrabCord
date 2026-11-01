@@ -1,0 +1,455 @@
+//! The full-window user settings screen.
+
+use gpui_kit::component::button::Button;
+use gpui_kit::component::switch::Switch;
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+
+use super::avatar::avatar;
+use crate::session::Session;
+use crate::settings::{AppSettings, ThemeChoice};
+use crate::theme::palette;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Section {
+    Account,
+    Appearance,
+    Notifications,
+    Voice,
+    Advanced,
+}
+
+impl Section {
+    const ALL: [Section; 5] = [
+        Section::Account,
+        Section::Appearance,
+        Section::Notifications,
+        Section::Voice,
+        Section::Advanced,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Section::Account => "My Account",
+            Section::Appearance => "Appearance",
+            Section::Notifications => "Notifications",
+            Section::Voice => "Voice & Video",
+            Section::Advanced => "Advanced",
+        }
+    }
+}
+
+pub enum SettingsEvent {
+    Close,
+}
+
+pub struct SettingsView {
+    session: Entity<Session>,
+    section: Section,
+    focus_handle: FocusHandle,
+    voice_panel: Option<AnyView>,
+}
+
+impl EventEmitter<SettingsEvent> for SettingsView {}
+
+impl SettingsView {
+    pub fn new(
+        session: Entity<Session>,
+        voice_panel: Option<AnyView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let focus_handle = cx.focus_handle();
+        window.focus(&focus_handle, cx);
+        Self {
+            session,
+            section: Section::Account,
+            focus_handle,
+            voice_panel,
+        }
+    }
+
+    fn toggle_row(
+        &self,
+        id: &'static str,
+        title: &'static str,
+        description: &'static str,
+        checked: bool,
+        on_change: impl Fn(&mut AppSettings, bool) + 'static,
+    ) -> impl IntoElement {
+        let palette = palette();
+        div()
+            .py_4()
+            .border_b_1()
+            .border_color(palette.divider)
+            .flex()
+            .items_center()
+            .gap_4()
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(div().font_weight(FontWeight::MEDIUM).child(title))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(palette.text_muted)
+                            .child(description),
+                    ),
+            )
+            .child(
+                Switch::new(id)
+                    .checked(checked)
+                    .on_click(move |value, _, cx| {
+                        let value = *value;
+                        AppSettings::update(cx, |settings| on_change(settings, value));
+                    }),
+            )
+    }
+
+    fn render_account(&self, cx: &Context<Self>) -> AnyElement {
+        let palette = palette();
+        let store = &self.session.read(cx).store;
+        let Some(me) = store.me.as_ref() else {
+            return div().into_any_element();
+        };
+        let field = |label: &'static str, value: String| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(palette.text_muted)
+                        .child(label),
+                )
+                .child(div().child(value))
+        };
+        let email = me
+            .email
+            .clone()
+            .map(redact_email)
+            .unwrap_or_else(|| "Not set".to_owned());
+        let phone = me
+            .phone
+            .clone()
+            .map(|p| {
+                format!(
+                    "******{}",
+                    p.chars()
+                        .rev()
+                        .take(4)
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .rev()
+                        .collect::<String>()
+                )
+            })
+            .unwrap_or_else(|| "Not set".to_owned());
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(
+                div()
+                    .p_4()
+                    .rounded_lg()
+                    .bg(palette.rail)
+                    .flex()
+                    .items_center()
+                    .gap_4()
+                    .child(avatar(me.user.avatar_url(160), px(80.), None))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(div().text_xl().font_weight(FontWeight::BOLD).child(me.user.display_name().to_owned()))
+                            .child(div().text_color(palette.text_muted).child(me.user.tag())),
+                    ),
+            )
+            .child(
+                div()
+                    .p_4()
+                    .rounded_lg()
+                    .bg(palette.rail)
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .child(field("DISPLAY NAME", me.user.display_name().to_owned()))
+                    .child(field("USERNAME", me.user.username.clone()))
+                    .child(field("EMAIL", email))
+                    .child(field("PHONE NUMBER", phone))
+                    .child(field(
+                        "TWO-FACTOR AUTHENTICATION",
+                        if me.mfa_enabled { "Enabled".into() } else { "Disabled".into() },
+                    )),
+            )
+            .child(
+                div().text_sm().text_color(palette.text_faint).child(
+                    "Changing your username, email, password or two-factor settings opens Discord in your browser.",
+                ),
+            )
+            .child(
+                div().flex().gap_2().child(
+                    Button::new("open-account-web")
+                        .label("Manage account on discord.com")
+                        .on_click(|_, _, cx| cx.open_url("https://discord.com/settings/account")),
+                ),
+            )
+            .into_any_element()
+    }
+
+    fn render_appearance(&self, cx: &Context<Self>) -> AnyElement {
+        let palette = palette();
+        let theme = AppSettings::get(cx).theme;
+        let option = |id: &'static str, label: &'static str, choice: ThemeChoice, swatch: Hsla| {
+            let selected = theme == choice;
+            div()
+                .id(id)
+                .w(px(160.))
+                .p_3()
+                .rounded_lg()
+                .border_2()
+                .border_color(if selected {
+                    palette.accent
+                } else {
+                    palette.divider
+                })
+                .cursor_pointer()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .h(px(60.))
+                        .rounded_md()
+                        .bg(swatch)
+                        .border_1()
+                        .border_color(palette.divider),
+                )
+                .child(div().font_weight(FontWeight::MEDIUM).child(label))
+                .on_click(move |_, _, cx| AppSettings::update(cx, |s| s.theme = choice))
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(palette.text_muted)
+                    .child("THEME"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_4()
+                    .child(option(
+                        "theme-dark",
+                        "Dark",
+                        ThemeChoice::Dark,
+                        crate::theme::Palette::DARK.chat,
+                    ))
+                    .child(option(
+                        "theme-light",
+                        "Light",
+                        ThemeChoice::Light,
+                        crate::theme::Palette::LIGHT.chat,
+                    )),
+            )
+            .child(self.toggle_row(
+                "member-list-default",
+                "Show member list",
+                "Open the member list by default in servers.",
+                AppSettings::get(cx).show_member_list,
+                |s, v| s.show_member_list = v,
+            ))
+            .into_any_element()
+    }
+
+    fn render_notifications(&self, cx: &Context<Self>) -> AnyElement {
+        div()
+            .child(self.toggle_row(
+                "desktop-notifications",
+                "Enable desktop notifications",
+                "Show a system notification for messages that match your notification settings.",
+                AppSettings::get(cx).desktop_notifications,
+                |s, v| s.desktop_notifications = v,
+            ))
+            .into_any_element()
+    }
+
+    fn render_advanced(&self, cx: &Context<Self>) -> AnyElement {
+        div()
+            .child(self.toggle_row(
+                "developer-mode",
+                "Developer Mode",
+                "Adds “Copy ID” to context menus for servers, channels, users and messages.",
+                AppSettings::get(cx).developer_mode,
+                |s, v| s.developer_mode = v,
+            ))
+            .child(self.toggle_row(
+                "start-minimized",
+                "Start minimized",
+                "Open CrabCord in the background when it is launched.",
+                AppSettings::get(cx).start_minimized,
+                |s, v| s.start_minimized = v,
+            ))
+            .into_any_element()
+    }
+}
+
+fn redact_email(email: String) -> String {
+    match email.split_once('@') {
+        Some((_, domain)) => format!("**********@{domain}"),
+        None => email,
+    }
+}
+
+impl Focusable for SettingsView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for SettingsView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = palette();
+        let nav = Section::ALL.iter().map(|section| {
+            let section = *section;
+            let selected = self.section == section;
+            div()
+                .id(section.label())
+                .px_2()
+                .py_1p5()
+                .rounded_md()
+                .cursor_pointer()
+                .text_color(if selected {
+                    palette.text
+                } else {
+                    palette.text_muted
+                })
+                .when(selected, |s| s.bg(palette.selected))
+                .hover(|s| s.bg(palette.hover).text_color(palette.text))
+                .child(section.label())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.section = section;
+                    cx.notify();
+                }))
+        });
+        let content = match self.section {
+            Section::Account => self.render_account(cx),
+            Section::Appearance => self.render_appearance(cx),
+            Section::Notifications => self.render_notifications(cx),
+            Section::Advanced => self.render_advanced(cx),
+            Section::Voice => match &self.voice_panel {
+                Some(panel) => panel.clone().into_any_element(),
+                None => div()
+                    .text_color(palette.text_muted)
+                    .child("Voice is unavailable on this system.")
+                    .into_any_element(),
+            },
+        };
+
+        div()
+            .size_full()
+            .flex()
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    cx.emit(SettingsEvent::Close);
+                }
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .h_full()
+                    .bg(palette.sidebar)
+                    .flex()
+                    .justify_end()
+                    .child(
+                        div()
+                            .w(px(220.))
+                            .pt_16()
+                            .px_2()
+                            .flex()
+                            .flex_col()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .px_2()
+                                    .pb_1()
+                                    .text_xs()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(palette.text_faint)
+                                    .child("USER SETTINGS"),
+                            )
+                            .children(nav)
+                            .child(div().my_2().h(px(1.)).bg(palette.divider))
+                            .child(
+                                div()
+                                    .id("settings-logout")
+                                    .px_2()
+                                    .py_1p5()
+                                    .rounded_md()
+                                    .cursor_pointer()
+                                    .text_color(palette.danger)
+                                    .hover(|s| s.bg(palette.hover))
+                                    .child("Log Out")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.session.update(cx, |s, cx| s.logout(cx));
+                                    })),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .id("settings-content")
+                    .flex_grow(2.)
+                    .flex_basis(px(0.))
+                    .h_full()
+                    .bg(palette.chat)
+                    .overflow_y_scroll()
+                    .child(
+                        div()
+                            .max_w(px(740.))
+                            .pt_16()
+                            .px_10()
+                            .pb_20()
+                            .flex()
+                            .flex_col()
+                            .gap_4()
+                            .child(
+                                div()
+                                    .text_xl()
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(self.section.label()),
+                            )
+                            .child(content),
+                    ),
+            )
+            .child(
+                div().pt_16().pr_6().bg(palette.chat).child(
+                    div()
+                        .id("close-settings")
+                        .size(px(36.))
+                        .rounded_full()
+                        .border_2()
+                        .border_color(palette.text_faint)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .text_color(palette.text_muted)
+                        .hover(|s| s.text_color(palette.text).border_color(palette.text))
+                        .child("✕")
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Close))),
+                ),
+            )
+    }
+}

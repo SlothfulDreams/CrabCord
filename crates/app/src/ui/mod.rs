@@ -11,6 +11,7 @@ mod markdown;
 mod members;
 mod panel;
 mod profile;
+mod settings_view;
 mod sidebar;
 mod switcher;
 mod uploads;

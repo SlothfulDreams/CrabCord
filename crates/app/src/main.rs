@@ -2,6 +2,7 @@ mod accounts;
 mod actions;
 mod assets;
 mod session;
+mod settings;
 mod theme;
 mod ui;
 
@@ -27,7 +28,19 @@ fn main() {
         .run(|cx| {
             gpui_kit::init(cx);
             actions::bind_keys(cx);
-            gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+            let app_settings = settings::AppSettings::load();
+            let light = app_settings.theme == settings::ThemeChoice::Light;
+            theme::set_light(light);
+            gpui_kit::component::Theme::change(
+                if light {
+                    gpui_kit::component::ThemeMode::Light
+                } else {
+                    gpui_kit::component::ThemeMode::Dark
+                },
+                None,
+                cx,
+            );
+            cx.set_global(app_settings);
             match reqwest_client::ReqwestClient::user_agent(&crabcord_api::properties::user_agent())
             {
                 Ok(client) => cx.set_http_client(Arc::new(client)),

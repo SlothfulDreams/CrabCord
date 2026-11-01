@@ -15,13 +15,16 @@ use super::guild_rail::{Rail, render_rail};
 use super::members::{OnUser, render_group_members, render_guild_members};
 use super::panel::{MessagePanel, PanelEvent, PanelKind, parse_search};
 use super::profile::open_profile;
+use super::settings_view::{SettingsEvent, SettingsView};
 use super::sidebar::{SelectChannel, render_dm_sidebar, render_guild_sidebar};
 use super::switcher::{QuickSwitcher, SwitcherEvent, Target as SwitcherTarget};
 use super::user_panel::render_user_panel;
 use crate::actions::{
-    NextChannel, NextUnreadChannel, PreviousChannel, ToggleMemberList, ToggleQuickSwitcher,
+    NextChannel, NextUnreadChannel, OpenSettings, PreviousChannel, ToggleMemberList,
+    ToggleQuickSwitcher,
 };
 use crate::session::{ConnectionState, Session, SessionEvent};
+use crate::settings::AppSettings;
 use crate::theme::palette;
 use crabcord_api::SearchScope;
 use crabcord_api::models::ChannelType;
@@ -42,6 +45,7 @@ pub struct Workspace {
     _panel_subscription: Option<Subscription>,
     focus_handle: FocusHandle,
     switcher: Option<(Entity<QuickSwitcher>, Subscription)>,
+    settings: Option<(Entity<SettingsView>, Subscription)>,
     chat: Option<Entity<ChatView>>,
     forum: Option<Entity<ForumView>>,
     _chat_subscription: Option<Subscription>,
@@ -60,7 +64,7 @@ impl Workspace {
             last_channel: HashMap::new(),
             collapsed_categories: HashSet::new(),
             expanded_folders: HashSet::new(),
-            show_members: true,
+            show_members: AppSettings::get(cx).show_member_list,
             showing_friends: true,
             friends: None,
             _friends_subscription: None,
@@ -68,6 +72,7 @@ impl Workspace {
             _panel_subscription: None,
             focus_handle: cx.focus_handle(),
             switcher: None,
+            settings: None,
             chat: None,
             forum: None,
             _chat_subscription: None,
@@ -131,11 +136,13 @@ impl Workspace {
                 title,
                 body,
             } => {
-                let viewing = window.is_window_active()
-                    && self
-                        .chat
-                        .as_ref()
-                        .is_some_and(|chat| chat.read(cx).channel() == *channel);
+                let enabled = AppSettings::get(cx).desktop_notifications;
+                let viewing = !enabled
+                    || window.is_window_active()
+                        && self
+                            .chat
+                            .as_ref()
+                            .is_some_and(|chat| chat.read(cx).channel() == *channel);
                 if !viewing {
                     cx.show_system_notification(SystemNotification {
                         tag: format!("channel-{channel}").into(),
@@ -279,6 +286,24 @@ impl Workspace {
         if let Some(channel) = unread {
             self.open_channel(channel, window, cx);
         }
+    }
+
+    fn open_settings(&mut self, _: &OpenSettings, window: &mut Window, cx: &mut Context<Self>) {
+        let session = self.session.clone();
+        let view = cx.new(|cx| SettingsView::new(session, None, window, cx));
+        let subscription = cx.subscribe_in(
+            &view,
+            window,
+            |this, _, event: &SettingsEvent, window, cx| match event {
+                SettingsEvent::Close => {
+                    this.settings = None;
+                    window.focus(&this.focus_handle, cx);
+                    cx.notify();
+                }
+            },
+        );
+        self.settings = Some((view, subscription));
+        cx.notify();
     }
 
     fn current_channel(&self, cx: &App) -> Option<Snowflake> {
@@ -625,6 +650,7 @@ impl Render for Workspace {
             .track_focus(&self.focus_handle)
             .key_context("Workspace")
             .on_action(cx.listener(Self::toggle_switcher))
+            .on_action(cx.listener(Self::open_settings))
             .on_action(cx.listener(|this, _: &PreviousChannel, window, cx| {
                 this.step_channel(-1, window, cx)
             }))
@@ -653,26 +679,31 @@ impl Render for Workspace {
                         .child("Connection lost. Reconnecting…"),
                 )
             })
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .child(rail)
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(240.))
-                            .h_full()
-                            .flex()
-                            .flex_col()
-                            .bg(palette.sidebar)
-                            .child(div().flex_1().min_h_0().child(sidebar))
-                            .child(user_panel),
-                    )
-                    .child(div().flex_1().min_w_0().h_full().child(main))
-                    .children(side_panel)
-                    .children(members),
-            )
+            .when_some(self.settings.as_ref(), |s, (settings, _)| {
+                s.child(div().flex_1().min_h_0().child(settings.clone()))
+            })
+            .when(self.settings.is_none(), |s| {
+                s.child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .child(rail)
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(px(240.))
+                                .h_full()
+                                .flex()
+                                .flex_col()
+                                .bg(palette.sidebar)
+                                .child(div().flex_1().min_h_0().child(sidebar))
+                                .child(user_panel),
+                        )
+                        .child(div().flex_1().min_w_0().h_full().child(main))
+                        .children(side_panel)
+                        .children(members),
+                )
+            })
     }
 }
