@@ -93,14 +93,14 @@ pub struct Session {
     pending_acks: HashMap<Snowflake, Snowflake>,
     /// Guild → subscription last sent with opcode 37.
     subscriptions: HashMap<Snowflake, GuildSubscription>,
-    _ack_flush: Option<Task<()>>,
+    ack_flush: Option<Task<()>>,
     /// The activity a game reported over local RPC, by connection.
     game_activity: Option<(u64, serde_json::Value)>,
     /// Rich Presence image lookups, so repeated updates don't hit the API.
     assets: Arc<Mutex<AssetCache>>,
     last_game_presence: Option<Instant>,
-    _game_presence_flush: Option<Task<()>>,
-    _rpc: Option<Task<()>>,
+    game_presence_flush: Option<Task<()>>,
+    rpc_events: Option<Task<()>>,
     _pump: Task<()>,
 }
 
@@ -164,15 +164,15 @@ impl Session {
             failed_loads: HashMap::new(),
             pending_acks: HashMap::new(),
             subscriptions: HashMap::new(),
-            _ack_flush: None,
+            ack_flush: None,
             voice: None,
             voice_settings: VoiceSettings::new(),
             _voice_events: None,
             game_activity: None,
             assets: Default::default(),
             last_game_presence: None,
-            _game_presence_flush: None,
-            _rpc: None,
+            game_presence_flush: None,
+            rpc_events: None,
             _pump: pump,
         }
     }
@@ -518,13 +518,13 @@ impl Session {
         };
         cx.emit(SessionEvent::Changed(Change::ReadState(channel)));
         self.pending_acks.insert(channel, message);
-        if self._ack_flush.is_some() {
+        if self.ack_flush.is_some() {
             return;
         }
-        self._ack_flush = Some(cx.spawn(async move |this, cx| {
+        self.ack_flush = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(ACK_DELAY).await;
             this.update(cx, |this, cx| {
-                this._ack_flush = None;
+                this.ack_flush = None;
                 for (channel, message) in std::mem::take(&mut this.pending_acks) {
                     this.fire(cx, |client| async move {
                         client.ack_message(channel, message).await
@@ -916,7 +916,7 @@ impl Session {
     /// `GAME_PRESENCE_INTERVAL`. Games may update every second; the latest
     /// state is sent when the interval allows.
     fn push_game_presence(&mut self, cx: &mut Context<Self>) {
-        if self._game_presence_flush.is_some() {
+        if self.game_presence_flush.is_some() {
             return;
         }
         let wait = self
@@ -928,10 +928,10 @@ impl Session {
             self.push_presence(cx);
             return;
         }
-        self._game_presence_flush = Some(cx.spawn(async move |this, cx| {
+        self.game_presence_flush = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
             this.update(cx, |this, cx| {
-                this._game_presence_flush = None;
+                this.game_presence_flush = None;
                 this.last_game_presence = Some(Instant::now());
                 this.push_presence(cx);
             })
@@ -941,7 +941,7 @@ impl Session {
 
     /// Starts the local Rich Presence server once we know who we are.
     fn start_rpc(&mut self, cx: &mut Context<Self>) {
-        if self._rpc.is_some() {
+        if self.rpc_events.is_some() {
             return;
         }
         let Some(me) = self.store.me.as_ref() else {
@@ -956,7 +956,7 @@ impl Session {
             "bot": false,
         });
         let mut events = crabcord_rpc::spawn(runtime().handle(), user);
-        self._rpc = Some(cx.spawn(async move |this, cx| {
+        self.rpc_events = Some(cx.spawn(async move |this, cx| {
             while let Some(event) = events.recv().await {
                 if this
                     .update(cx, |this, cx| this.on_rpc_event(event, cx))
