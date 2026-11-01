@@ -5,4 +5,5 @@ mod connection;
 pub mod dave;
 pub mod discovery;
 pub mod rtp;
+pub mod video;
 pub use connection::{VoiceConnection, VoiceEvent, VoiceInfo};

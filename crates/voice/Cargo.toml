@@ -12,6 +12,7 @@ chacha20poly1305 = "0.11.0"
 cpal = "0.18.2"
 davey = "0.2.0-beta.1"
 futures-util = "0.3.34"
+openh264 = "0.9.9"
 opus = "0.4.0"
 rand = "0.10.3"
 serde = { version = "1.0.229", features = ["derive"] }
