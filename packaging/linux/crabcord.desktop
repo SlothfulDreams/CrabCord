@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=CrabCord
+GenericName=Chat Client
+Comment=A native Discord client
+Exec=crabcord %U
+Icon=crabcord
+Terminal=false
+Categories=Network;InstantMessaging;Chat;
+Keywords=discord;chat;voice;
+StartupWMClass=crabcord
+MimeType=x-scheme-handler/discord;

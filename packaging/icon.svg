@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <rect width="256" height="256" rx="56" fill="#e8603c"/>
+  <!-- speech bubble -->
+  <path d="M64 84a28 28 0 0 1 28-28h72a28 28 0 0 1 28 28v52a28 28 0 0 1-28 28h-38l-30 26v-26h-4a28 28 0 0 1-28-28z" fill="#fff"/>
+  <!-- two claws peeking over the bubble -->
+  <path d="M70 66c-14-6-22-22-16-34 8 4 14 12 16 20 4-10 12-16 22-16-2 14-10 26-22 30z" fill="#fff"/>
+  <path d="M186 66c14-6 22-22 16-34-8 4-14 12-16 20-4-10-12-16-22-16 2 14 10 26 22 30z" fill="#fff"/>
+  <!-- eyes -->
+  <circle cx="108" cy="108" r="10" fill="#e8603c"/>
+  <circle cx="148" cy="108" r="10" fill="#e8603c"/>
+</svg>

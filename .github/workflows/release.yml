@@ -1,0 +1,58 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - run: ./script/install-linux-deps.sh
+      - run: cargo install cargo-deb --locked
+      - run: cargo build --release --locked -p crabcord
+      - run: cargo deb -p crabcord --no-build
+      - name: Archive
+        run: |
+          mkdir -p dist/crabcord
+          cp target/release/crabcord packaging/linux/crabcord.desktop packaging/icon.svg LICENSE dist/crabcord/
+          tar -C dist -czf crabcord-linux-x86_64.tar.gz crabcord
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            crabcord-linux-x86_64.tar.gz
+            target/debian/*.deb
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - run: cargo install cargo-bundle --locked
+      - run: cargo bundle --release -p crabcord
+      - name: Archive
+        run: ditto -c -k --keepParent target/release/bundle/osx/CrabCord.app crabcord-macos.zip
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: crabcord-macos.zip
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - run: cargo build --release --locked -p crabcord
+      - name: Archive
+        shell: pwsh
+        run: Compress-Archive -Path target/release/crabcord.exe, LICENSE -DestinationPath crabcord-windows-x86_64.zip
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: crabcord-windows-x86_64.zip
