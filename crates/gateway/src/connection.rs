@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::time::Duration;
 
 use crabcord_api::ClientProperties;
@@ -18,6 +19,11 @@ use crate::compression::ZstdStream;
 use crate::{Command, Event, GatewayEvent};
 
 pub const GATEWAY_URL: &str = "wss://gateway.discord.gg";
+
+/// Discord closes the connection (4008) after 120 payloads in 60 seconds.
+/// Stay under it with room for heartbeats.
+const SEND_LIMIT: usize = 110;
+const SEND_WINDOW: Duration = Duration::from_secs(60);
 
 /// The capability set the official web client identifies with.
 pub const CAPABILITIES: u64 = 1_734_653;
@@ -72,6 +78,8 @@ pub(crate) struct Runner {
     pub(crate) events: mpsc::UnboundedSender<GatewayEvent>,
     pub(crate) commands: mpsc::UnboundedReceiver<Command>,
     session: Option<Session>,
+    /// Commands waiting for room in the send budget; kept across reconnects.
+    pending: VecDeque<Command>,
 }
 
 impl Runner {
@@ -87,6 +95,7 @@ impl Runner {
             events,
             commands,
             session: None,
+            pending: VecDeque::new(),
         }
     }
 
@@ -200,6 +209,8 @@ impl Runner {
         if send(&mut socket, &hello_payload).await.is_err() {
             return Exit::Reconnect;
         }
+        let mut budget = SendBudget::default();
+        budget.record();
 
         // The first heartbeat is jittered so reconnect storms spread out.
         let jitter = interval.mul_f64(rand::random::<f64>());
@@ -216,7 +227,13 @@ impl Runner {
                         return Exit::Reconnect;
                     }
                     acked = false;
+                    budget.record();
                     if self.send_heartbeat(&mut socket).await.is_err() {
+                        return Exit::Reconnect;
+                    }
+                }
+                _ = tokio::time::sleep_until(budget.next_slot()), if !self.pending.is_empty() => {
+                    if self.flush(&mut socket, &mut budget).await.is_err() {
                         return Exit::Reconnect;
                     }
                 }
@@ -229,7 +246,8 @@ impl Runner {
                         let _ = close(&mut socket, CloseCode::Normal).await;
                         return Exit::Shutdown;
                     }
-                    if send(&mut socket, &command.to_payload()).await.is_err() {
+                    self.enqueue(command);
+                    if self.flush(&mut socket, &mut budget).await.is_err() {
                         return Exit::Reconnect;
                     }
                 }
@@ -242,6 +260,7 @@ impl Runner {
                     match payload.op {
                         op::DISPATCH => self.dispatch(payload),
                         op::HEARTBEAT => {
+                            budget.record();
                             if self.send_heartbeat(&mut socket).await.is_err() {
                                 return Exit::Reconnect;
                             }
@@ -300,6 +319,28 @@ impl Runner {
         self.emit(GatewayEvent::Dispatch(event));
     }
 
+    /// Queues a command. Only the latest presence matters, so a newer one
+    /// replaces any that is still waiting.
+    fn enqueue(&mut self, command: Command) {
+        if matches!(command, Command::UpdatePresence { .. }) {
+            self.pending
+                .retain(|queued| !matches!(queued, Command::UpdatePresence { .. }));
+        }
+        self.pending.push_back(command);
+    }
+
+    /// Sends queued commands while the budget allows.
+    async fn flush(&mut self, socket: &mut Socket, budget: &mut SendBudget) -> Result<(), ()> {
+        while budget.has_room() {
+            let Some(command) = self.pending.pop_front() else {
+                break;
+            };
+            budget.record();
+            send(socket, &command.to_payload()).await?;
+        }
+        Ok(())
+    }
+
     async fn send_heartbeat(&self, socket: &mut Socket) -> Result<(), ()> {
         let seq = self.session.as_ref().and_then(|s| s.sequence);
         send(socket, &json!({ "op": op::HEARTBEAT, "d": seq })).await
@@ -329,6 +370,38 @@ impl Runner {
                 },
             }
         })
+    }
+}
+
+/// Sliding window of recent sends on one connection.
+#[derive(Default)]
+struct SendBudget {
+    sent: VecDeque<Instant>,
+}
+
+impl SendBudget {
+    fn expire(&mut self) {
+        let now = Instant::now();
+        while self.sent.front().is_some_and(|t| now - *t >= SEND_WINDOW) {
+            self.sent.pop_front();
+        }
+    }
+
+    fn has_room(&mut self) -> bool {
+        self.expire();
+        self.sent.len() < SEND_LIMIT
+    }
+
+    fn record(&mut self) {
+        self.sent.push_back(Instant::now());
+    }
+
+    /// When the oldest send leaves the window.
+    fn next_slot(&self) -> Instant {
+        match self.sent.front() {
+            Some(oldest) if self.sent.len() >= SEND_LIMIT => *oldest + SEND_WINDOW,
+            _ => Instant::now(),
+        }
     }
 }
 
@@ -393,4 +466,20 @@ async fn close(socket: &mut Socket, code: CloseCode) -> Result<(), ()> {
         }))
         .await
         .map_err(drop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn send_budget_fills_up() {
+        let mut budget = SendBudget::default();
+        for _ in 0..SEND_LIMIT {
+            assert!(budget.has_room());
+            budget.record();
+        }
+        assert!(!budget.has_room());
+        assert!(budget.next_slot() > Instant::now() + SEND_WINDOW - Duration::from_secs(1));
+    }
 }

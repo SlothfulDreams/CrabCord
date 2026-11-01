@@ -125,13 +125,24 @@ impl Client {
             if status == StatusCode::UNAUTHORIZED {
                 return Err(Error::Unauthorized);
             }
+            let retry_after_header = response
+                .headers()
+                .get(header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok()?.parse::<f64>().ok());
             let bytes = response.bytes().await?;
 
             if status == StatusCode::TOO_MANY_REQUESTS {
-                let limit: RateLimitBody = serde_json::from_slice(&bytes).unwrap_or_default();
-                let retry_after = Duration::from_secs_f64(limit.retry_after.max(0.1));
-                tracing::warn!(%route, ?retry_after, global = limit.global, "rate limited");
-                if limit.global {
+                // Cloudflare's own 429s have no JSON body, only the header.
+                let limit: Option<RateLimitBody> = serde_json::from_slice(&bytes).ok();
+                let seconds = limit
+                    .as_ref()
+                    .map(|l| l.retry_after)
+                    .or(retry_after_header)
+                    .unwrap_or(UNKNOWN_RETRY_AFTER_SECS);
+                let retry_after = Duration::from_secs_f64(seconds.max(0.5));
+                let global = limit.is_none_or(|l| l.global);
+                tracing::warn!(%route, ?retry_after, global, "rate limited");
+                if global {
                     self.inner.limiter.set_global(retry_after);
                 }
                 if attempt < MAX_ATTEMPTS {
@@ -619,7 +630,10 @@ fn default_headers(properties: &ClientProperties) -> HeaderMap {
             headers.insert(name, value);
         }
     };
-    insert("accept-language", &properties.system_locale);
+    insert(
+        "accept-language",
+        &properties::accept_language(&properties.system_locale),
+    );
     insert("origin", "https://discord.com");
     insert("referer", "https://discord.com/channels/@me");
     insert("x-discord-locale", &properties.system_locale);
@@ -631,6 +645,9 @@ fn default_headers(properties: &ClientProperties) -> HeaderMap {
 fn timezone() -> String {
     iana_time_zone::get_timezone().unwrap_or_else(|_| "UTC".to_owned())
 }
+
+/// How long to wait after a 429 that doesn't say.
+const UNKNOWN_RETRY_AFTER_SECS: f64 = 10.0;
 
 fn backoff(attempt: u32) -> Duration {
     Duration::from_millis(500 * 2u64.pow(attempt - 1))

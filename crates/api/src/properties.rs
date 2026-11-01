@@ -7,8 +7,16 @@
 use base64::Engine as _;
 use serde::Serialize;
 
-/// Chrome major version advertised in the user agent.
-pub const CHROME_MAJOR: u32 = 156;
+/// A Chrome stable release used to estimate the current version.
+const CHROME_ANCHOR: (u32, i32, u32, u32) = (142, 2025, 10, 28);
+
+/// Chrome ships a new major version every four weeks.
+const CHROME_CADENCE_DAYS: i64 = 28;
+
+/// Bits of the launch signature that the official client sets when it
+/// detects a client mod (BetterDiscord, Vencord, ...). They must be clear.
+const LAUNCH_SIGNATURE_MOD_BITS: u128 =
+    0b00000000100000000001000000010000000010000001000000001000000000000010000010000001000000000100000000000001000000000000100000000000;
 
 /// Used when the build number cannot be scraped from the web app.
 pub const FALLBACK_BUILD_NUMBER: u32 = 657_850;
@@ -51,7 +59,7 @@ impl ClientProperties {
             system_locale: system_locale(),
             has_client_mods: false,
             browser_user_agent: user_agent(),
-            browser_version: format!("{CHROME_MAJOR}.0.0.0"),
+            browser_version: format!("{}.0.0.0", chrome_major()),
             os_version: if cfg!(target_os = "windows") {
                 "10"
             } else {
@@ -65,7 +73,7 @@ impl ClientProperties {
             client_build_number: build_number,
             client_event_source: None,
             client_launch_id: uuid::Uuid::new_v4().to_string(),
-            launch_signature: uuid::Uuid::new_v4().to_string(),
+            launch_signature: launch_signature(),
             client_heartbeat_session_id: uuid::Uuid::new_v4().to_string(),
         }
     }
@@ -74,6 +82,36 @@ impl ClientProperties {
     pub fn encode(&self) -> String {
         let json = serde_json::to_vec(self).expect("client properties serialize");
         base64::engine::general_purpose::STANDARD.encode(json)
+    }
+}
+
+/// A random UUID with the client-mod bits cleared, like an unmodified
+/// official client generates.
+fn launch_signature() -> String {
+    let random = uuid::Uuid::new_v4().as_u128();
+    uuid::Uuid::from_u128(random & !LAUNCH_SIGNATURE_MOD_BITS).to_string()
+}
+
+/// The current Chrome stable major version, estimated from the release
+/// cadence so the user agent doesn't go stale. It lags one version behind
+/// because stable rollouts are staged, so a version that may not have
+/// reached users yet is never claimed.
+pub fn chrome_major() -> u32 {
+    chrome_major_on(chrono::Utc::now().date_naive())
+}
+
+fn chrome_major_on(today: chrono::NaiveDate) -> u32 {
+    let (major, year, month, day) = CHROME_ANCHOR;
+    let anchor = chrono::NaiveDate::from_ymd_opt(year, month, day).expect("valid anchor date");
+    let releases = (today - anchor).num_days().max(0) / CHROME_CADENCE_DAYS;
+    (major + releases as u32).saturating_sub(1).max(major)
+}
+
+/// The `Accept-Language` header Chrome sends for `locale`.
+pub fn accept_language(locale: &str) -> String {
+    match locale.split_once('-') {
+        Some((language, _)) => format!("{locale},{language};q=0.9"),
+        None => locale.to_owned(),
     }
 }
 
@@ -87,7 +125,8 @@ pub fn user_agent() -> String {
         "X11; Linux x86_64"
     };
     format!(
-        "Mozilla/5.0 ({platform}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{CHROME_MAJOR}.0.0.0 Safari/537.36"
+        "Mozilla/5.0 ({platform}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{}.0.0.0 Safari/537.36",
+        chrome_major()
     )
 }
 
@@ -129,6 +168,29 @@ mod tests {
         let html = r#"window.GLOBAL_ENV = {"API_VERSION":9,"BUILD_NUMBER":"657850","X":1}"#;
         assert_eq!(parse_build_number(html), Some(657850));
         assert_eq!(parse_build_number("nothing"), None);
+    }
+
+    #[test]
+    fn launch_signature_has_no_mod_bits() {
+        for _ in 0..100 {
+            let signature: uuid::Uuid = launch_signature().parse().unwrap();
+            assert_eq!(signature.as_u128() & LAUNCH_SIGNATURE_MOD_BITS, 0);
+        }
+    }
+
+    #[test]
+    fn estimates_chrome_version() {
+        let date = |y, m, d| chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        assert_eq!(chrome_major_on(date(2025, 10, 28)), 142);
+        assert_eq!(chrome_major_on(date(2025, 11, 25)), 142);
+        assert_eq!(chrome_major_on(date(2025, 12, 23)), 143);
+        assert_eq!(chrome_major_on(date(2026, 11, 1)), 154);
+    }
+
+    #[test]
+    fn formats_accept_language() {
+        assert_eq!(accept_language("en-US"), "en-US,en;q=0.9");
+        assert_eq!(accept_language("fr"), "fr");
     }
 
     #[test]

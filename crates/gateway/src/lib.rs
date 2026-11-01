@@ -65,7 +65,7 @@ pub enum Command {
     Shutdown,
 }
 
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct GuildSubscription {
     pub typing: bool,
     pub activities: bool,

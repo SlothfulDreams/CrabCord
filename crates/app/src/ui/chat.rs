@@ -81,6 +81,8 @@ pub struct ChatView {
     composer: Entity<TextareaState>,
     search: Entity<InputState>,
     last_typing: Option<Instant>,
+    /// Messages only count as read while the window is focused.
+    window_active: bool,
     reply_to: Option<Snowflake>,
     editing: Option<Snowflake>,
     revealed_spoilers: HashSet<Snowflake>,
@@ -150,6 +152,12 @@ impl ChatView {
                     }
                 }
             }),
+            cx.observe_window_activation(window, |this, window, cx| {
+                this.window_active = window.is_window_active();
+                if this.window_active && this.list.is_following_tail() {
+                    this.mark_read(cx);
+                }
+            }),
             cx.subscribe(&session, move |this, _, event: &SessionEvent, cx| {
                 if let SessionEvent::Changed(change) = event {
                     match change {
@@ -176,6 +184,7 @@ impl ChatView {
             composer,
             search,
             last_typing: None,
+            window_active: window.is_window_active(),
             reply_to: None,
             editing: None,
             revealed_spoilers: HashSet::new(),
@@ -197,6 +206,9 @@ impl ChatView {
     }
 
     fn mark_read(&mut self, cx: &mut Context<Self>) {
+        if !self.window_active {
+            return;
+        }
         let channel = self.channel;
         let loaded = self
             .session

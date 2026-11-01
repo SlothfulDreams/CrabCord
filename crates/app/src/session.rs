@@ -1,7 +1,10 @@
 //! The logged-in session: REST client, gateway connection and the store,
 //! wrapped in a GPUI entity that emits [`SessionEvent`]s as state changes.
 
+use std::collections::HashMap;
 use std::future::Future;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use crabcord_api::models::{Activity, ActivityType, Message, PartialEmoji, Status};
 use crabcord_api::{Anchor, Client, CreateMessage, MessagesQuery, Snowflake};
@@ -15,6 +18,15 @@ use gpui_kit::*;
 
 /// Messages per history request.
 pub const PAGE_SIZE: u8 = 50;
+
+/// How long read acks are collected before being sent.
+const ACK_DELAY: Duration = Duration::from_secs(3);
+
+/// After a history request fails, scrolling won't retry it for this long.
+const FAILED_LOAD_COOLDOWN: Duration = Duration::from_secs(10);
+
+/// Minimum time between presence updates caused by games.
+const GAME_PRESENCE_INTERVAL: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectionState {
@@ -71,11 +83,22 @@ pub struct Session {
     pub connection: ConnectionState,
     /// Channels with a history request in flight.
     loading: std::collections::HashSet<Snowflake>,
+    /// Channels whose last history request failed, and when.
+    failed_loads: HashMap<Snowflake, Instant>,
     pub voice: Option<VoiceCall>,
     pub voice_settings: VoiceSettings,
     _voice_events: Option<Task<()>>,
+    /// Channel → newest read message, waiting to be sent to Discord.
+    pending_acks: HashMap<Snowflake, Snowflake>,
+    /// Guild → subscription last sent with opcode 37.
+    subscriptions: HashMap<Snowflake, GuildSubscription>,
+    _ack_flush: Option<Task<()>>,
     /// The activity a game reported over local RPC, by connection.
     game_activity: Option<(u64, serde_json::Value)>,
+    /// Rich Presence image lookups, so repeated updates don't hit the API.
+    assets: Arc<Mutex<AssetCache>>,
+    last_game_presence: Option<Instant>,
+    _game_presence_flush: Option<Task<()>>,
     _rpc: Option<Task<()>>,
     _pump: Task<()>,
 }
@@ -123,10 +146,17 @@ impl Session {
             gateway,
             connection: ConnectionState::Connecting,
             loading: Default::default(),
+            failed_loads: HashMap::new(),
+            pending_acks: HashMap::new(),
+            subscriptions: HashMap::new(),
+            _ack_flush: None,
             voice: None,
             voice_settings: VoiceSettings::new(),
             _voice_events: None,
             game_activity: None,
+            assets: Default::default(),
+            last_game_presence: None,
+            _game_presence_flush: None,
             _rpc: None,
             _pump: pump,
         }
@@ -173,6 +203,11 @@ impl Session {
                 let change = self.store.apply(event);
                 if is_ready {
                     self.start_rpc(cx);
+                    // A fresh session starts with no subscriptions.
+                    if !self.subscriptions.is_empty() {
+                        self.gateway
+                            .send(Command::SubscribeGuilds(self.subscriptions.clone()));
+                    }
                     // Re-assert presence after (re)identifying.
                     if self.game_activity.is_some() {
                         self.push_presence(cx);
@@ -290,7 +325,11 @@ impl Session {
         anchor: Option<Anchor>,
         cx: &mut Context<Self>,
     ) {
-        if !self.loading.insert(channel) {
+        let cooling_down = self
+            .failed_loads
+            .get(&channel)
+            .is_some_and(|failed| failed.elapsed() < FAILED_LOAD_COOLDOWN);
+        if cooling_down || !self.loading.insert(channel) {
             return;
         }
         let client = self.client.clone();
@@ -302,9 +341,13 @@ impl Session {
             let result = on_tokio(async move { client.messages(channel, query).await }).await;
             this.update(cx, |this, cx| {
                 this.loading.remove(&channel);
+                if result.is_err() {
+                    this.failed_loads.insert(channel, Instant::now());
+                }
                 let Some(page) = Self::report(result, cx) else {
                     return;
                 };
+                this.failed_loads.remove(&channel);
                 let latest = this
                     .store
                     .channels
@@ -447,17 +490,32 @@ impl Session {
         self.fire(cx, async move { client.trigger_typing(channel).await });
     }
 
-    /// Marks a channel read locally and tells Discord.
+    /// Marks a channel read locally right away and tells Discord shortly
+    /// after, so a busy channel produces one ack per few seconds instead of
+    /// one per message.
     pub fn ack(&mut self, channel: Snowflake, cx: &mut Context<Self>) {
         let Some(message) = self.store.mark_read(channel) else {
             return;
         };
         cx.emit(SessionEvent::Changed(Change::ReadState(channel)));
-        let client = self.client.clone();
-        self.fire(
-            cx,
-            async move { client.ack_message(channel, message).await },
-        );
+        self.pending_acks.insert(channel, message);
+        if self._ack_flush.is_some() {
+            return;
+        }
+        self._ack_flush = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(ACK_DELAY).await;
+            this.update(cx, |this, cx| {
+                this._ack_flush = None;
+                for (channel, message) in std::mem::take(&mut this.pending_acks) {
+                    let client = this.client.clone();
+                    this.fire(
+                        cx,
+                        async move { client.ack_message(channel, message).await },
+                    );
+                }
+            })
+            .ok();
+        }));
     }
 
     pub fn set_pinned(
@@ -744,6 +802,10 @@ impl Session {
         if let Some(channel) = channel {
             subscription.channels.insert(channel, vec![[0, 99]]);
         }
+        if self.subscriptions.get(&guild) == Some(&subscription) {
+            return;
+        }
+        self.subscriptions.insert(guild, subscription.clone());
         self.gateway
             .send(Command::SubscribeGuilds([(guild, subscription)].into()));
     }
@@ -830,6 +892,33 @@ impl Session {
         cx.notify();
     }
 
+    /// Pushes a game's activity change, at most once per
+    /// `GAME_PRESENCE_INTERVAL`. Games may update every second; the latest
+    /// state is sent when the interval allows.
+    fn push_game_presence(&mut self, cx: &mut Context<Self>) {
+        if self._game_presence_flush.is_some() {
+            return;
+        }
+        let wait = self
+            .last_game_presence
+            .map(|last| GAME_PRESENCE_INTERVAL.saturating_sub(last.elapsed()))
+            .unwrap_or_default();
+        if wait.is_zero() {
+            self.last_game_presence = Some(Instant::now());
+            self.push_presence(cx);
+            return;
+        }
+        self._game_presence_flush = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            this.update(cx, |this, cx| {
+                this._game_presence_flush = None;
+                this.last_game_presence = Some(Instant::now());
+                this.push_presence(cx);
+            })
+            .ok();
+        }));
+    }
+
     /// Starts the local Rich Presence server once we know who we are.
     fn start_rpc(&mut self, cx: &mut Context<Self>) {
         if self._rpc.is_some() {
@@ -867,17 +956,24 @@ impl Session {
                 activity: Some(activity),
             } => {
                 let client = self.client.clone();
+                let assets = self.assets.clone();
                 cx.spawn(async move |this, cx| {
                     let activity = on_tokio(async move {
                         let mut activity =
                             crabcord_rpc::to_gateway_activity(&application_id, &activity);
-                        resolve_assets(&client, &application_id, &mut activity).await;
+                        resolve_assets(&client, &assets, &application_id, &mut activity).await;
                         activity
                     })
                     .await;
                     this.update(cx, |this, cx| {
-                        this.game_activity = Some((connection, activity));
-                        this.push_presence(cx);
+                        let unchanged = this
+                            .game_activity
+                            .as_ref()
+                            .is_some_and(|(c, a)| *c == connection && *a == activity);
+                        if !unchanged {
+                            this.game_activity = Some((connection, activity));
+                            this.push_game_presence(cx);
+                        }
                     })
                     .ok();
                 })
@@ -895,7 +991,7 @@ impl Session {
                     .is_some_and(|(c, _)| *c == connection)
                 {
                     self.game_activity = None;
-                    self.push_presence(cx);
+                    self.push_game_presence(cx);
                 }
             }
         }
@@ -989,9 +1085,24 @@ impl Drop for Session {
     }
 }
 
+/// Rich Presence image lookups per application.
+#[derive(Default)]
+struct AssetCache {
+    /// Application → its uploaded art assets.
+    named: HashMap<String, Vec<crabcord_api::ApplicationAsset>>,
+    /// (application, image URL) → media proxy path.
+    external: HashMap<(String, String), String>,
+}
+
 /// Rich Presence images arrive as asset names or URLs; the gateway wants
-/// asset IDs or `mp:` media proxy paths.
-async fn resolve_assets(client: &Client, application: &str, activity: &mut serde_json::Value) {
+/// asset IDs or `mp:` media proxy paths. Lookups are cached, including
+/// failed ones, so a game updating its activity doesn't repeat them.
+async fn resolve_assets(
+    client: &Client,
+    cache: &Mutex<AssetCache>,
+    application: &str,
+    activity: &mut serde_json::Value,
+) {
     let Some(assets) = activity.get_mut("assets").and_then(|a| a.as_object_mut()) else {
         return;
     };
@@ -1000,38 +1111,66 @@ async fn resolve_assets(client: &Client, application: &str, activity: &mut serde
         .iter()
         .filter_map(|key| Some((*key, assets.get(*key)?.as_str()?.to_owned())))
         .collect();
-    if values.is_empty() {
-        return;
-    }
-    let urls: Vec<String> = values
-        .iter()
-        .filter(|(_, v)| v.starts_with("http://") || v.starts_with("https://"))
-        .map(|(_, v)| v.clone())
-        .collect();
-    let external = if urls.is_empty() {
-        Vec::new()
-    } else {
-        client
-            .external_assets(application, &urls)
-            .await
-            .unwrap_or_default()
+    let is_url = |v: &str| v.starts_with("http://") || v.starts_with("https://");
+
+    let uncached_urls: Vec<String> = {
+        let cache = cache.lock().unwrap();
+        values
+            .iter()
+            .filter(|(_, v)| is_url(v))
+            .filter(|(_, v)| {
+                !cache
+                    .external
+                    .contains_key(&(application.to_owned(), v.clone()))
+            })
+            .map(|(_, v)| v.clone())
+            .collect()
     };
-    let named = if values
+    if !uncached_urls.is_empty() {
+        let resolved = client
+            .external_assets(application, &uncached_urls)
+            .await
+            .unwrap_or_default();
+        let mut cache = cache.lock().unwrap();
+        for url in uncached_urls {
+            let path = resolved
+                .iter()
+                .find(|a| a.url == url)
+                .map(|a| format!("mp:{}", a.external_asset_path))
+                .unwrap_or_default();
+            cache.external.insert((application.to_owned(), url), path);
+        }
+    }
+
+    let needs_named = values
         .iter()
-        .any(|(_, v)| !v.starts_with("http") && !v.starts_with("mp:"))
-    {
-        client
+        .any(|(_, v)| !is_url(v) && !v.starts_with("mp:"));
+    if needs_named && !cache.lock().unwrap().named.contains_key(application) {
+        let named = client
             .application_assets(application)
             .await
-            .unwrap_or_default()
-    } else {
-        Vec::new()
-    };
+            .unwrap_or_default();
+        cache
+            .lock()
+            .unwrap()
+            .named
+            .insert(application.to_owned(), named);
+    }
+
+    let cache = cache.lock().unwrap();
     for (key, value) in values {
-        let resolved = if let Some(asset) = external.iter().find(|a| a.url == value) {
-            Some(format!("mp:{}", asset.external_asset_path))
+        let resolved = if is_url(&value) {
+            cache
+                .external
+                .get(&(application.to_owned(), value))
+                .filter(|path| !path.is_empty())
+                .cloned()
         } else {
-            named.iter().find(|a| a.name == value).map(|a| a.id.clone())
+            cache
+                .named
+                .get(application)
+                .and_then(|named| named.iter().find(|a| a.name == value))
+                .map(|a| a.id.clone())
         };
         if let Some(resolved) = resolved {
             assets.insert(key.to_owned(), serde_json::Value::String(resolved));
