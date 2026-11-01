@@ -1,13 +1,14 @@
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
-use reqwest::header::{self, HeaderMap, HeaderValue};
-use reqwest::{Method, StatusCode};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use wreq::header;
+use wreq::{Method, StatusCode};
 
 use crate::Snowflake;
 use crate::error::{ApiErrorBody, Error, Result};
+use crate::http;
 use crate::models::*;
 use crate::properties::{self, ClientProperties};
 use crate::ratelimit::{RateLimiter, route_key};
@@ -23,7 +24,7 @@ pub struct Client {
 }
 
 struct Inner {
-    http: reqwest::Client,
+    http: wreq::Client,
     token: RwLock<String>,
     properties: ClientProperties,
     super_properties: String,
@@ -33,16 +34,15 @@ struct Inner {
 enum Body {
     None,
     Json(serde_json::Value),
-    Multipart(Box<dyn Fn() -> reqwest::multipart::Form + Send + Sync>),
+    Multipart(Box<dyn Fn() -> wreq::multipart::Form + Send + Sync>),
 }
 
 impl Client {
     pub fn new(token: String, properties: ClientProperties) -> Self {
-        let http = reqwest::Client::builder()
-            .user_agent(&properties.browser_user_agent)
-            .default_headers(default_headers(&properties))
-            .build()
-            .expect("reqwest client builds");
+        Self::with_http(http::api_client(), token, properties)
+    }
+
+    fn with_http(http: wreq::Client, token: String, properties: ClientProperties) -> Self {
         Self {
             inner: Arc::new(Inner {
                 http,
@@ -55,14 +55,17 @@ impl Client {
     }
 
     /// Fetches the current build number before creating the client.
+    /// Loading the page first also picks up the cookies Discord sets, as
+    /// opening the web app would.
     pub async fn connect(token: String) -> Self {
-        let build = properties::fetch_build_number(&reqwest::Client::new())
+        let http = http::api_client();
+        let build = properties::fetch_build_number(&http)
             .await
             .unwrap_or_else(|| {
                 tracing::warn!("could not fetch build number, using fallback");
                 properties::FALLBACK_BUILD_NUMBER
             });
-        Self::new(token, ClientProperties::new(build))
+        Self::with_http(http, token, ClientProperties::new(build))
     }
 
     pub fn properties(&self) -> &ClientProperties {
@@ -105,7 +108,12 @@ impl Client {
                 .http
                 .request(method.clone(), format!("{API_BASE}{path}"))
                 .header(header::AUTHORIZATION, self.token())
-                .header("X-Super-Properties", &self.inner.super_properties);
+                .header("x-super-properties", &self.inner.super_properties);
+            // Browsers only send Origin on same-origin requests that can
+            // change state.
+            if !matches!(method, Method::GET | Method::HEAD) {
+                builder = builder.header(header::ORIGIN, "https://discord.com");
+            }
             builder = match &body {
                 Body::None => builder,
                 Body::Json(json) => builder.json(json),
@@ -322,12 +330,12 @@ impl Client {
         }
         let message = Arc::new(message);
         let form = move || {
-            let mut form = reqwest::multipart::Form::new().text(
+            let mut form = wreq::multipart::Form::new().text(
                 "payload_json",
                 serde_json::to_string(&*message).expect("message serializes"),
             );
             for (index, file) in message.files.iter().enumerate() {
-                let part = reqwest::multipart::Part::bytes(file.data.clone())
+                let part = wreq::multipart::Part::bytes(file.data.clone())
                     .file_name(file.filename.clone());
                 form = form.part(format!("files[{index}]"), part);
             }
@@ -621,29 +629,6 @@ impl Client {
     pub async fn guilds(&self) -> Result<Vec<PartialGuild>> {
         self.get("/users/@me/guilds?with_counts=true").await
     }
-}
-
-fn default_headers(properties: &ClientProperties) -> HeaderMap {
-    let mut headers = HeaderMap::new();
-    let mut insert = |name: &'static str, value: &str| {
-        if let Ok(value) = HeaderValue::from_str(value) {
-            headers.insert(name, value);
-        }
-    };
-    insert(
-        "accept-language",
-        &properties::accept_language(&properties.system_locale),
-    );
-    insert("origin", "https://discord.com");
-    insert("referer", "https://discord.com/channels/@me");
-    insert("x-discord-locale", &properties.system_locale);
-    insert("x-discord-timezone", &timezone());
-    insert("x-debug-options", "bugReporterEnabled");
-    headers
-}
-
-fn timezone() -> String {
-    iana_time_zone::get_timezone().unwrap_or_else(|_| "UTC".to_owned())
 }
 
 /// How long to wait after a 429 that doesn't say.

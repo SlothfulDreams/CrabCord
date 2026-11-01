@@ -105,21 +105,35 @@ pub struct Session {
 
 impl EventEmitter<SessionEvent> for Session {}
 
-/// Runs a future on the Tokio runtime (where reqwest and the gateway live)
+/// The Tokio runtime networking and media run on, alongside GPUI's own
+/// executor.
+pub fn runtime() -> &'static tokio::runtime::Runtime {
+    static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    RUNTIME.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(4)
+            .thread_name("crabcord-net")
+            .enable_all()
+            .build()
+            .expect("tokio runtime starts")
+    })
+}
+
+/// Runs a future on the Tokio runtime (where HTTP and the gateway live)
 /// and awaits it from GPUI's executor.
 pub fn on_tokio<F>(future: F) -> impl Future<Output = F::Output>
 where
     F: Future + Send + 'static,
     F::Output: Send + 'static,
 {
-    let handle = reqwest_client::runtime().spawn(future);
+    let handle = runtime().spawn(future);
     async move { handle.await.expect("tokio task panicked") }
 }
 
 impl Session {
     pub fn new(client: Client, cx: &mut Context<Self>) -> Self {
         let (gateway, mut events) = Gateway::spawn(
-            reqwest_client::runtime().handle(),
+            runtime().handle(),
             client.token(),
             client.properties().clone(),
         );
@@ -935,7 +949,7 @@ impl Session {
             "avatar": me.user.avatar,
             "bot": false,
         });
-        let mut events = crabcord_rpc::spawn(reqwest_client::runtime().handle(), user);
+        let mut events = crabcord_rpc::spawn(runtime().handle(), user);
         self._rpc = Some(cx.spawn(async move |this, cx| {
             while let Some(event) = events.recv().await {
                 if this

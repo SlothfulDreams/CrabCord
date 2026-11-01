@@ -98,7 +98,7 @@ impl VoiceCall {
             user_id: user_id.0,
         };
         let (connection, events) =
-            VoiceConnection::connect(reqwest_client::runtime().handle(), info, audio, control);
+            VoiceConnection::connect(crate::session::runtime().handle(), info, audio, control);
         self.connection = Some(connection);
         self.status = VoiceStatus::Connecting;
         Some(events)

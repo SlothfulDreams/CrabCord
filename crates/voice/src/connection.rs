@@ -7,11 +7,11 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures_util::{SinkExt as _, StreamExt as _};
+use crabcord_api::http::{Message as WsMessage, WebSocket};
+use futures_util::StreamExt as _;
 use serde_json::{Value, json};
 use tokio::net::UdpSocket;
 use tokio::sync::mpsc;
-use tokio_tungstenite::tungstenite::Message as WsMessage;
 
 use crate::audio::{AudioConfig, AudioControl, AudioEngine, Captured, FRAME_SAMPLES};
 use crate::capture::{self, Capture, VideoSource};
@@ -90,9 +90,6 @@ impl VoiceConnection {
         audio: AudioConfig,
         control: Arc<AudioControl>,
     ) -> (Self, mpsc::UnboundedReceiver<VoiceEvent>) {
-        // Several TLS backends end up enabled in the dependency tree, so
-        // rustls can't choose one for the WebSocket on its own.
-        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let (events, receiver) = mpsc::unbounded_channel();
         let (commands, command_rx) = mpsc::unbounded_channel();
         let task_control = control.clone();
@@ -122,8 +119,7 @@ impl Drop for VoiceConnection {
     }
 }
 
-type Socket =
-    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+type Socket = WebSocket;
 
 async fn send_json(socket: &mut Socket, opcode: u8, data: Value) -> Result<(), String> {
     socket
@@ -166,7 +162,7 @@ async fn read(socket: &mut Socket) -> Incoming {
         };
         match message {
             Ok(WsMessage::Text(text)) => {
-                let Ok(value) = serde_json::from_str::<Value>(&text) else {
+                let Ok(value) = serde_json::from_str::<Value>(text.as_str()) else {
                     continue;
                 };
                 return Incoming::Json {
@@ -224,7 +220,7 @@ async fn run(
         .endpoint
         .trim_start_matches("wss://")
         .trim_end_matches('/');
-    let (mut socket, _) = tokio_tungstenite::connect_async(format!("wss://{endpoint}/?v=8"))
+    let mut socket = crabcord_api::http::websocket(&format!("wss://{endpoint}/?v=8"))
         .await
         .map_err(|e| format!("voice connect failed: {e}"))?;
     let mut dave = Dave::new(info.user_id, info.channel_id);
@@ -351,7 +347,7 @@ async fn run(
             command = commands.recv() => {
                 match command {
                     Some(Command::Disconnect) | None => {
-                        let _ = socket.close(None).await;
+                        let _ = socket.send(WsMessage::Close(None)).await;
                         return Ok(());
                     }
                     Some(Command::SetVideo(Some(source))) => {

@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use reqwest::header::HeaderMap;
 use tokio::time::Instant;
+use wreq::header::HeaderMap;
 
 #[derive(Default)]
 pub(crate) struct RateLimiter {
@@ -98,7 +98,7 @@ fn bucket_key(hash: &str, route: &str) -> String {
 /// Builds the route key for a request: the method, the major parameter and
 /// the path with every other ID replaced, so `/channels/1/messages/2` and
 /// `/channels/1/messages/3` share a key but `/channels/4/...` does not.
-pub(crate) fn route_key(method: &reqwest::Method, path: &str) -> String {
+pub(crate) fn route_key(method: &wreq::Method, path: &str) -> String {
     let path = path.split('?').next().unwrap_or(path);
     let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     let mut major = "";
@@ -120,7 +120,7 @@ pub(crate) fn route_key(method: &reqwest::Method, path: &str) -> String {
         previous = segment;
     }
     // Deleting old messages has its own, much stricter bucket.
-    let suffix = if *method == reqwest::Method::DELETE && path.contains("/messages/") {
+    let suffix = if *method == wreq::Method::DELETE && path.contains("/messages/") {
         ":delete"
     } else {
         ""
@@ -131,7 +131,7 @@ pub(crate) fn route_key(method: &reqwest::Method, path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use reqwest::Method;
+    use wreq::Method;
 
     #[test]
     fn route_keys() {

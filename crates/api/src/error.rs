@@ -3,7 +3,7 @@ use serde::Deserialize;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("network error: {0}")]
-    Http(#[from] reqwest::Error),
+    Http(#[from] wreq::Error),
     #[error("discord returned {status}: {body}")]
     Api { status: u16, body: ApiErrorBody },
     #[error("unexpected response: {0}")]

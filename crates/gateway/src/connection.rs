@@ -2,18 +2,13 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use crabcord_api::ClientProperties;
-use futures_util::{SinkExt as _, StreamExt as _};
+use crabcord_api::http::{CloseCode, CloseFrame, Message as WsMessage, WebSocket};
+use futures_util::StreamExt as _;
 use serde::Deserialize;
 use serde_json::json;
 use serde_json::value::RawValue;
-use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio::time::{Instant, MissedTickBehavior};
-use tokio_tungstenite::tungstenite::Message as WsMessage;
-use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
-use tokio_tungstenite::tungstenite::protocol::CloseFrame;
-use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 use crate::compression::ZstdStream;
 use crate::{Command, Event, GatewayEvent};
@@ -39,7 +34,11 @@ mod op {
     pub const HEARTBEAT_ACK: u8 = 11;
 }
 
-type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+type Socket = WebSocket;
+
+/// Close code for dropping a connection we intend to resume.
+const RESUMABLE_CLOSE: u16 = 4000;
+const NORMAL_CLOSE: u16 = 1000;
 
 #[derive(Deserialize)]
 struct Payload {
@@ -156,16 +155,9 @@ impl Runner {
         let _ = self.events.send(event);
     }
 
-    async fn connect(&self, base: &str) -> Result<Socket, tokio_tungstenite::tungstenite::Error> {
+    async fn connect(&self, base: &str) -> Result<Socket, crabcord_api::Error> {
         let url = format!("{base}/?encoding=json&v=9&compress=zstd-stream");
-        let mut request = url.into_client_request()?;
-        let headers = request.headers_mut();
-        headers.insert("Origin", "https://discord.com".parse().unwrap());
-        if let Ok(agent) = self.properties.browser_user_agent.parse() {
-            headers.insert("User-Agent", agent);
-        }
-        let (socket, _) = tokio_tungstenite::connect_async(request).await?;
-        Ok(socket)
+        Ok(crabcord_api::http::websocket(&url).await?)
     }
 
     async fn drive(&mut self, mut socket: Socket) -> Exit {
@@ -223,7 +215,7 @@ impl Runner {
                 _ = heartbeat.tick() => {
                     if !acked {
                         tracing::warn!("heartbeat not acknowledged, reconnecting");
-                        let _ = close(&mut socket, CloseCode::Library(4000)).await;
+                        let _ = close(&mut socket, RESUMABLE_CLOSE).await;
                         return Exit::Reconnect;
                     }
                     acked = false;
@@ -239,11 +231,11 @@ impl Runner {
                 }
                 command = self.commands.recv() => {
                     let Some(command) = command else {
-                        let _ = close(&mut socket, CloseCode::Normal).await;
+                        let _ = close(&mut socket, NORMAL_CLOSE).await;
                         return Exit::Shutdown;
                     };
                     if let Command::Shutdown = command {
-                        let _ = close(&mut socket, CloseCode::Normal).await;
+                        let _ = close(&mut socket, NORMAL_CLOSE).await;
                         return Exit::Shutdown;
                     }
                     self.enqueue(command);
@@ -267,14 +259,14 @@ impl Runner {
                         }
                         op::HEARTBEAT_ACK => acked = true,
                         op::RECONNECT => {
-                            let _ = close(&mut socket, CloseCode::Library(4000)).await;
+                            let _ = close(&mut socket, RESUMABLE_CLOSE).await;
                             return Exit::Reconnect;
                         }
                         op::INVALID_SESSION => {
                             let resumable = payload
                                 .d
                                 .is_some_and(|d| d.get() == "true");
-                            let _ = close(&mut socket, CloseCode::Library(4000)).await;
+                            let _ = close(&mut socket, RESUMABLE_CLOSE).await;
                             tokio::time::sleep(Duration::from_millis(
                                 rand::random_range(1000..5000),
                             ))
@@ -423,7 +415,7 @@ async fn read(socket: &mut Socket, zstd: &mut ZstdStream) -> Result<Option<Paylo
                 return Err(Exit::Reconnect);
             }
         },
-        WsMessage::Text(text) => text.as_bytes().to_vec(),
+        WsMessage::Text(text) => text.as_str().as_bytes().to_vec(),
         WsMessage::Close(frame) => return Err(close_exit(frame)),
         _ => return Ok(None),
     };
@@ -458,12 +450,12 @@ async fn send(socket: &mut Socket, payload: &serde_json::Value) -> Result<(), ()
         .map_err(|err| tracing::warn!("gateway send failed: {err}"))
 }
 
-async fn close(socket: &mut Socket, code: CloseCode) -> Result<(), ()> {
+async fn close(socket: &mut Socket, code: u16) -> Result<(), ()> {
     socket
-        .close(Some(CloseFrame {
-            code,
+        .send(WsMessage::Close(Some(CloseFrame {
+            code: CloseCode::from(code),
             reason: "".into(),
-        }))
+        })))
         .await
         .map_err(drop)
 }

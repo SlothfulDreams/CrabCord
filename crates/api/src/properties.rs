@@ -136,10 +136,13 @@ pub fn system_locale() -> String {
 
 /// Reads the current web client build number from the login page, which
 /// embeds it as `"BUILD_NUMBER":"<digits>"`.
-pub async fn fetch_build_number(http: &reqwest::Client) -> Option<u32> {
+pub async fn fetch_build_number(http: &wreq::Client) -> Option<u32> {
+    let (headers, order) = crate::http::navigation_headers();
     let html = http
         .get("https://discord.com/login")
-        .header(reqwest::header::USER_AGENT, user_agent())
+        .default_headers(false)
+        .headers(headers)
+        .orig_headers(order)
         .send()
         .await
         .ok()?

@@ -1,6 +1,7 @@
 mod accounts;
 mod actions;
 mod assets;
+mod media_http;
 mod session;
 mod settings;
 mod theme;
@@ -42,11 +43,7 @@ fn main() {
                 cx,
             );
             cx.set_global(app_settings);
-            match reqwest_client::ReqwestClient::user_agent(&crabcord_api::properties::user_agent())
-            {
-                Ok(client) => cx.set_http_client(Arc::new(client)),
-                Err(err) => tracing::error!("could not create image HTTP client: {err:#}"),
-            }
+            cx.set_http_client(Arc::new(media_http::MediaHttpClient::new()));
 
             let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
             let options = WindowOptions {
