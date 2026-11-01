@@ -544,7 +544,9 @@ impl Render for Workspace {
             guild_menu(self.session.clone()),
         );
 
-        let selected_channel = self.current_channel(cx);
+        let on_friends_page = self.showing_friends && self.selected_guild.is_none();
+        // The last chat stays alive behind the Friends page; it isn't shown.
+        let selected_channel = self.current_channel(cx).filter(|_| !on_friends_page);
         let on_select: SelectChannel = Rc::new({
             let this = this.clone();
             move |channel, window, cx| {
@@ -643,10 +645,7 @@ impl Render for Workspace {
         window.set_window_title(&title);
 
         let reconnecting = session.connection == ConnectionState::Reconnecting;
-        let friends = self
-            .friends
-            .clone()
-            .filter(|_| self.showing_friends && self.selected_guild.is_none());
+        let friends = self.friends.clone().filter(|_| on_friends_page);
         let main = if let Some(friends) = friends {
             friends.into_any_element()
         } else if let Some(chat) = &self.chat {
