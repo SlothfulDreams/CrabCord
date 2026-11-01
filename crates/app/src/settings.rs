@@ -14,6 +14,18 @@ pub enum ThemeChoice {
     Light,
 }
 
+impl ThemeChoice {
+    /// Switches both CrabCord's palette and gpui-kit's component theme.
+    pub fn apply(self, cx: &mut App) {
+        crate::theme::set_light(self == ThemeChoice::Light);
+        let mode = match self {
+            ThemeChoice::Dark => gpui_kit::component::ThemeMode::Dark,
+            ThemeChoice::Light => gpui_kit::component::ThemeMode::Light,
+        };
+        gpui_kit::component::Theme::change(mode, None, cx);
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InputMode {
@@ -96,12 +108,7 @@ impl AppSettings {
         let settings = cx.global_mut::<Self>();
         change(settings);
         settings.save();
-        crate::theme::set_light(settings.theme == ThemeChoice::Light);
-        let mode = match settings.theme {
-            ThemeChoice::Dark => gpui_kit::component::ThemeMode::Dark,
-            ThemeChoice::Light => gpui_kit::component::ThemeMode::Light,
-        };
-        gpui_kit::component::Theme::change(mode, None, cx);
+        settings.theme.apply(cx);
         cx.refresh_windows();
     }
 }

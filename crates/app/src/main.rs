@@ -31,17 +31,7 @@ fn main() {
             gpui_kit::init(cx);
             actions::bind_keys(cx);
             let app_settings = settings::AppSettings::load();
-            let light = app_settings.theme == settings::ThemeChoice::Light;
-            theme::set_light(light);
-            gpui_kit::component::Theme::change(
-                if light {
-                    gpui_kit::component::ThemeMode::Light
-                } else {
-                    gpui_kit::component::ThemeMode::Dark
-                },
-                None,
-                cx,
-            );
+            app_settings.theme.apply(cx);
             cx.set_global(app_settings);
             cx.set_http_client(Arc::new(media_http::MediaHttpClient::new()));
 
