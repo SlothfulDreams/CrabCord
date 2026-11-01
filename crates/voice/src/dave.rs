@@ -44,6 +44,16 @@ fn transition_ready(transition_id: u16) -> Outgoing {
     Outgoing::Json(json!({ "op": op::TRANSITION_READY, "d": { "transition_id": transition_id } }))
 }
 
+/// The acknowledgement a prepared transition expects. Transition 0 is
+/// applied immediately and never acknowledged.
+fn transition_ready_reply(transition_id: u16) -> Vec<Outgoing> {
+    if transition_id == 0 {
+        Vec::new()
+    } else {
+        vec![transition_ready(transition_id)]
+    }
+}
+
 pub struct Dave {
     session: Option<DaveSession>,
     user_id: u64,
@@ -144,11 +154,7 @@ impl Dave {
                     }
                 }
                 self.protocol_version = version;
-                if transition_id == 0 {
-                    Vec::new()
-                } else {
-                    vec![transition_ready(transition_id)]
-                }
+                transition_ready_reply(transition_id)
             }
             op::EXECUTE_TRANSITION => {
                 if let Some(session) = &mut self.session
@@ -237,11 +243,7 @@ impl Dave {
                         if let Err(err) = session.prepare_transition(transition_id, version) {
                             tracing::warn!("DAVE transition prepare failed: {err}");
                         }
-                        if transition_id == 0 {
-                            Vec::new()
-                        } else {
-                            vec![transition_ready(transition_id)]
-                        }
+                        transition_ready_reply(transition_id)
                     }
                     Ok(false) => Vec::new(),
                     Err(err) => {
@@ -286,20 +288,18 @@ impl Dave {
 
     /// Decrypts an incoming H.264 access unit from `user`.
     pub fn decrypt_video(&mut self, user: u64, frame: &[u8]) -> Option<Vec<u8>> {
-        match &mut self.session {
-            Some(session) if self.protocol_version > 0 => {
-                session.decrypt(user, MediaType::VIDEO, frame).ok()
-            }
-            _ => Some(frame.to_vec()),
-        }
+        self.decrypt(user, MediaType::VIDEO, frame)
     }
 
     /// Decrypts an incoming Opus frame from `user`.
     pub fn decrypt_opus(&mut self, user: u64, frame: &[u8]) -> Option<Vec<u8>> {
+        self.decrypt(user, MediaType::AUDIO, frame)
+    }
+
+    /// Decrypts an incoming frame (or passes it through without DAVE).
+    fn decrypt(&mut self, user: u64, media: MediaType, frame: &[u8]) -> Option<Vec<u8>> {
         match &mut self.session {
-            Some(session) if self.protocol_version > 0 => {
-                session.decrypt(user, MediaType::AUDIO, frame).ok()
-            }
+            Some(session) if self.protocol_version > 0 => session.decrypt(user, media, frame).ok(),
             _ => Some(frame.to_vec()),
         }
     }
