@@ -1,1 +1,427 @@
 //! Parser for Discord-flavoured markdown.
+//!
+//! Discord's dialect is a small subset of CommonMark plus chat extensions:
+//! spoilers, underline, subtext, mentions, custom emoji and timestamps. The
+//! parser never fails; anything that does not form valid syntax stays text.
+
+mod inline;
+
+pub use inline::parse_inline;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Block {
+    Paragraph(Vec<Inline>),
+    Heading {
+        level: u8,
+        content: Vec<Inline>,
+    },
+    /// `-# small grey text`
+    Subtext(Vec<Inline>),
+    Quote(Vec<Block>),
+    CodeBlock {
+        language: Option<String>,
+        code: String,
+    },
+    List {
+        ordered: bool,
+        start: u32,
+        items: Vec<Vec<Block>>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Inline {
+    Text(String),
+    LineBreak,
+    Bold(Vec<Inline>),
+    Italic(Vec<Inline>),
+    Underline(Vec<Inline>),
+    Strikethrough(Vec<Inline>),
+    Spoiler(Vec<Inline>),
+    Code(String),
+    /// `[label](url)`
+    Link {
+        label: Vec<Inline>,
+        url: String,
+    },
+    /// A bare or `<angle-bracketed>` URL.
+    Url(String),
+    UserMention(u64),
+    RoleMention(u64),
+    ChannelMention(u64),
+    Everyone,
+    Here,
+    CustomEmoji {
+        name: String,
+        id: u64,
+        animated: bool,
+    },
+    Timestamp {
+        unix: i64,
+        style: Option<char>,
+    },
+    SlashCommand {
+        name: String,
+        id: u64,
+    },
+}
+
+impl Inline {
+    /// Plain-text rendering, used for previews and notifications.
+    pub fn plain_text(nodes: &[Inline]) -> String {
+        let mut out = String::new();
+        for node in nodes {
+            match node {
+                Inline::Text(text) | Inline::Code(text) | Inline::Url(text) => out.push_str(text),
+                Inline::LineBreak => out.push(' '),
+                Inline::Bold(children)
+                | Inline::Italic(children)
+                | Inline::Underline(children)
+                | Inline::Strikethrough(children)
+                | Inline::Link {
+                    label: children, ..
+                } => out.push_str(&Self::plain_text(children)),
+                Inline::Spoiler(_) => out.push_str("▮▮▮"),
+                Inline::UserMention(_) | Inline::RoleMention(_) => out.push_str("@…"),
+                Inline::ChannelMention(_) => out.push_str("#…"),
+                Inline::Everyone => out.push_str("@everyone"),
+                Inline::Here => out.push_str("@here"),
+                Inline::CustomEmoji { name, .. } => {
+                    out.push(':');
+                    out.push_str(name);
+                    out.push(':');
+                }
+                Inline::Timestamp { unix, .. } => out.push_str(&unix.to_string()),
+                Inline::SlashCommand { name, .. } => {
+                    out.push('/');
+                    out.push_str(name);
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Parses a whole message.
+pub fn parse(source: &str) -> Vec<Block> {
+    let lines: Vec<&str> = source.split('\n').collect();
+    parse_lines(&lines, 0)
+}
+
+const MAX_QUOTE_DEPTH: usize = 1;
+
+fn parse_lines(lines: &[&str], quote_depth: usize) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    let mut paragraph: Vec<&str> = Vec::new();
+    let mut index = 0;
+
+    let flush = |paragraph: &mut Vec<&str>, blocks: &mut Vec<Block>| {
+        if paragraph.is_empty() {
+            return;
+        }
+        let text = paragraph.join("\n");
+        paragraph.clear();
+        let inlines = parse_inline(&text);
+        if !inlines.is_empty() {
+            blocks.push(Block::Paragraph(inlines));
+        }
+    };
+
+    while index < lines.len() {
+        let line = lines[index];
+
+        // Fenced code blocks may span many lines.
+        if let Some(rest) = line.trim_start().strip_prefix("```")
+            && let Some((block, consumed)) = parse_code_block(rest, &lines[index + 1..])
+        {
+            flush(&mut paragraph, &mut blocks);
+            blocks.push(block);
+            index += 1 + consumed;
+            continue;
+        }
+
+        if quote_depth < MAX_QUOTE_DEPTH {
+            // `>>> ` quotes everything that follows.
+            if let Some(rest) = line.strip_prefix(">>> ") {
+                flush(&mut paragraph, &mut blocks);
+                let mut quoted = vec![rest];
+                quoted.extend_from_slice(&lines[index + 1..]);
+                blocks.push(Block::Quote(parse_lines(&quoted, quote_depth + 1)));
+                break;
+            }
+            if quote_line(line).is_some() {
+                flush(&mut paragraph, &mut blocks);
+                let mut quoted = Vec::new();
+                while let Some(rest) = lines.get(index).and_then(|l| quote_line(l)) {
+                    quoted.push(rest);
+                    index += 1;
+                }
+                blocks.push(Block::Quote(parse_lines(&quoted, quote_depth + 1)));
+                continue;
+            }
+        }
+
+        if let Some((level, rest)) = heading(line) {
+            flush(&mut paragraph, &mut blocks);
+            blocks.push(Block::Heading {
+                level,
+                content: parse_inline(rest),
+            });
+            index += 1;
+            continue;
+        }
+
+        if let Some(rest) = line.strip_prefix("-# ").filter(|r| !r.trim().is_empty()) {
+            flush(&mut paragraph, &mut blocks);
+            blocks.push(Block::Subtext(parse_inline(rest)));
+            index += 1;
+            continue;
+        }
+
+        if let Some(item) = list_item(line) {
+            flush(&mut paragraph, &mut blocks);
+            let ordered = item.number.is_some();
+            let start = item.number.unwrap_or(1);
+            let mut items = Vec::new();
+            while let Some(item) = lines.get(index).and_then(|l| list_item(l)) {
+                if item.number.is_some() != ordered {
+                    break;
+                }
+                // Continuation lines indented under the item belong to it.
+                let mut body = vec![item.text];
+                index += 1;
+                while let Some(next) = lines.get(index) {
+                    let indent = next.len() - next.trim_start().len();
+                    if indent >= 2 && !next.trim().is_empty() {
+                        body.push(&next[indent.min(item.indent + 2)..]);
+                        index += 1;
+                    } else {
+                        break;
+                    }
+                }
+                items.push(parse_lines(&body, quote_depth));
+            }
+            blocks.push(Block::List {
+                ordered,
+                start,
+                items,
+            });
+            continue;
+        }
+
+        paragraph.push(line);
+        index += 1;
+    }
+    flush(&mut paragraph, &mut blocks);
+    blocks
+}
+
+fn quote_line(line: &str) -> Option<&str> {
+    if line == ">" {
+        return Some("");
+    }
+    line.strip_prefix("> ")
+}
+
+fn heading(line: &str) -> Option<(u8, &str)> {
+    let hashes = line.bytes().take_while(|b| *b == b'#').count();
+    if !(1..=3).contains(&hashes) {
+        return None;
+    }
+    let rest = line[hashes..].strip_prefix(' ')?;
+    (!rest.trim().is_empty()).then_some((hashes as u8, rest))
+}
+
+struct ListItem<'a> {
+    number: Option<u32>,
+    text: &'a str,
+    indent: usize,
+}
+
+fn list_item(line: &str) -> Option<ListItem<'_>> {
+    let trimmed = line.trim_start();
+    let indent = line.len() - trimmed.len();
+    if indent > 1 {
+        return None;
+    }
+    for bullet in ["- ", "* "] {
+        if let Some(text) = trimmed.strip_prefix(bullet)
+            && !text.trim().is_empty()
+        {
+            return Some(ListItem {
+                number: None,
+                text,
+                indent,
+            });
+        }
+    }
+    let digits = trimmed.bytes().take_while(u8::is_ascii_digit).count();
+    if (1..=9).contains(&digits) {
+        let text = trimmed[digits..].strip_prefix(". ")?;
+        if text.trim().is_empty() {
+            return None;
+        }
+        return Some(ListItem {
+            number: trimmed[..digits].parse().ok(),
+            text,
+            indent,
+        });
+    }
+    None
+}
+
+/// `first` is what follows the opening fence on its line.
+fn parse_code_block(first: &str, rest: &[&str]) -> Option<(Block, usize)> {
+    // Single-line form: ```code```
+    if let Some(end) = first.find("```") {
+        let code = &first[..end];
+        if code.is_empty() {
+            return None;
+        }
+        return Some((
+            Block::CodeBlock {
+                language: None,
+                code: code.to_owned(),
+            },
+            0,
+        ));
+    }
+    let language = first.trim();
+    let language = (!language.is_empty() && !language.contains(char::is_whitespace))
+        .then(|| language.to_owned());
+    let mut code_lines: Vec<&str> = if language.is_none() && !first.trim().is_empty() {
+        vec![first]
+    } else {
+        Vec::new()
+    };
+    for (offset, line) in rest.iter().enumerate() {
+        if let Some(end) = line.find("```") {
+            let before = &line[..end];
+            if !before.is_empty() {
+                code_lines.push(before);
+            }
+            return Some((
+                Block::CodeBlock {
+                    language,
+                    code: code_lines.join("\n"),
+                },
+                offset + 1,
+            ));
+        }
+        code_lines.push(line);
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(s: &str) -> Inline {
+        Inline::Text(s.to_owned())
+    }
+
+    #[test]
+    fn paragraphs_and_breaks() {
+        assert_eq!(
+            parse("hello\nworld"),
+            vec![Block::Paragraph(vec![
+                text("hello"),
+                Inline::LineBreak,
+                text("world")
+            ])]
+        );
+    }
+
+    #[test]
+    fn code_blocks() {
+        assert_eq!(
+            parse("```rust\nfn main() {}\n```"),
+            vec![Block::CodeBlock {
+                language: Some("rust".into()),
+                code: "fn main() {}".into()
+            }]
+        );
+        assert_eq!(
+            parse("```inline```"),
+            vec![Block::CodeBlock {
+                language: None,
+                code: "inline".into()
+            }]
+        );
+        // Unclosed fences stay text.
+        assert_eq!(
+            parse("```oops"),
+            vec![Block::Paragraph(vec![text("```oops")])]
+        );
+        // Markdown inside code is not parsed.
+        assert_eq!(
+            parse("```\n**not bold**\n```"),
+            vec![Block::CodeBlock {
+                language: None,
+                code: "**not bold**".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn quotes() {
+        assert_eq!(
+            parse("> a\n> b\nc"),
+            vec![
+                Block::Quote(vec![Block::Paragraph(vec![
+                    text("a"),
+                    Inline::LineBreak,
+                    text("b")
+                ])]),
+                Block::Paragraph(vec![text("c")]),
+            ]
+        );
+        assert_eq!(
+            parse(">>> all\nof this"),
+            vec![Block::Quote(vec![Block::Paragraph(vec![
+                text("all"),
+                Inline::LineBreak,
+                text("of this")
+            ])])]
+        );
+        // Quotes don't nest.
+        assert_eq!(
+            parse("> > x"),
+            vec![Block::Quote(vec![Block::Paragraph(vec![text("> x")])])]
+        );
+    }
+
+    #[test]
+    fn headings_subtext_lists() {
+        assert_eq!(
+            parse("# Big\n-# small"),
+            vec![
+                Block::Heading {
+                    level: 1,
+                    content: vec![text("Big")]
+                },
+                Block::Subtext(vec![text("small")]),
+            ]
+        );
+        assert_eq!(parse("#nope"), vec![Block::Paragraph(vec![text("#nope")])]);
+        assert_eq!(
+            parse("- one\n- two\n3. three"),
+            vec![
+                Block::List {
+                    ordered: false,
+                    start: 1,
+                    items: vec![
+                        vec![Block::Paragraph(vec![text("one")])],
+                        vec![Block::Paragraph(vec![text("two")])],
+                    ]
+                },
+                Block::List {
+                    ordered: true,
+                    start: 3,
+                    items: vec![vec![Block::Paragraph(vec![text("three")])]]
+                },
+            ]
+        );
+    }
+}
