@@ -10,10 +10,12 @@ use gpui_kit::*;
 
 use super::chat::{ChatEvent, ChatView};
 use super::guild_rail::{home_mentions, rail_items, render_rail};
+use super::members::{OnUser, render_group_members, render_guild_members};
 use super::profile::open_profile;
 use super::sidebar::{SelectChannel, render_dm_sidebar, render_guild_sidebar, render_user_panel};
 use crate::session::{ConnectionState, Session, SessionEvent};
 use crate::theme::palette;
+use crabcord_api::models::ChannelType;
 
 pub struct Workspace {
     session: Entity<Session>,
@@ -22,6 +24,7 @@ pub struct Workspace {
     /// The last channel opened in each guild (and in the DM home).
     last_channel: HashMap<Option<Snowflake>, Snowflake>,
     collapsed_categories: HashSet<Snowflake>,
+    show_members: bool,
     chat: Option<Entity<ChatView>>,
     _chat_subscription: Option<Subscription>,
     _subscriptions: Vec<Subscription>,
@@ -38,6 +41,7 @@ impl Workspace {
             selected_guild: None,
             last_channel: HashMap::new(),
             collapsed_categories: HashSet::new(),
+            show_members: true,
             chat: None,
             _chat_subscription: None,
             _subscriptions: subscriptions,
@@ -142,6 +146,10 @@ impl Workspace {
                 ChatEvent::OpenProfile(user) => {
                     open_profile(this.session.clone(), *user, guild, window, cx);
                 }
+                ChatEvent::ToggleMembers => {
+                    this.show_members = !this.show_members;
+                    cx.notify();
+                }
             },
         ));
         self.chat = Some(chat);
@@ -237,6 +245,28 @@ impl Render for Workspace {
             move |_, cx| session.update(cx, |session, cx| session.logout(cx))
         });
 
+        let on_user: OnUser = Rc::new({
+            let this = this.clone();
+            move |user, window, cx| {
+                this.update(cx, |this, cx| {
+                    open_profile(this.session.clone(), user, this.selected_guild, window, cx)
+                })
+                .ok();
+            }
+        });
+        let members = selected_channel
+            .filter(|_| self.show_members)
+            .and_then(|channel| store.channels.get(&channel))
+            .and_then(|channel| match channel.guild_id {
+                Some(guild) if !channel.kind.is_voice() => {
+                    Some(render_guild_members(store, guild, on_user.clone()))
+                }
+                None if channel.kind == ChannelType::GroupDm => {
+                    Some(render_group_members(store, channel.id, on_user.clone()))
+                }
+                _ => None,
+            });
+
         let reconnecting = session.connection == ConnectionState::Reconnecting;
         let main = match &self.chat {
             Some(chat) => chat.clone().into_any_element(),
@@ -286,7 +316,8 @@ impl Render for Workspace {
                             .child(div().flex_1().min_h_0().child(sidebar))
                             .child(user_panel),
                     )
-                    .child(div().flex_1().min_w_0().h_full().child(main)),
+                    .child(div().flex_1().min_w_0().h_full().child(main))
+                    .children(members),
             )
     }
 }

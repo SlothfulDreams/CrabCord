@@ -108,6 +108,66 @@ pub struct GuildMembersChunk {
     pub nonce: Option<String>,
 }
 
+/// The lazily-loaded, role-grouped member sidebar (sent after subscribing
+/// to channel ranges with opcode 37).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct MemberListUpdate {
+    pub guild_id: Snowflake,
+    /// Identifies the list; channels with the same visibility share one.
+    pub id: String,
+    pub member_count: u32,
+    pub online_count: u32,
+    pub groups: Vec<MemberListGroup>,
+    pub ops: Vec<MemberListOp>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct MemberListGroup {
+    /// A hoisted role ID, `"online"` or `"offline"`.
+    pub id: String,
+    pub count: u32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "op", rename_all = "UPPERCASE")]
+pub enum MemberListOp {
+    Sync {
+        range: [usize; 2],
+        items: Vec<MemberListItem>,
+    },
+    Insert {
+        index: usize,
+        item: MemberListItem,
+    },
+    Update {
+        index: usize,
+        item: MemberListItem,
+    },
+    Delete {
+        index: usize,
+    },
+    Invalidate {
+        range: [usize; 2],
+    },
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct MemberListItem {
+    pub group: Option<MemberListGroup>,
+    pub member: Option<MemberListMember>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct MemberListMember {
+    #[serde(flatten)]
+    pub member: Member,
+    pub presence: Option<Presence>,
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct GuildEmojisUpdate {
@@ -264,7 +324,7 @@ pub enum Event {
     GuildMemberUpdate(Box<Member>),
     GuildMemberRemove(GuildMemberRemove),
     GuildMembersChunk(GuildMembersChunk),
-    GuildMemberListUpdate(serde_json::Value),
+    GuildMemberListUpdate(Box<MemberListUpdate>),
     GuildEmojisUpdate(GuildEmojisUpdate),
     ChannelCreate(Box<Channel>),
     ChannelUpdate(Box<Channel>),

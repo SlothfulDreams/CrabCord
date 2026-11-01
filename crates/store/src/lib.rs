@@ -68,6 +68,7 @@ pub enum Change {
     ReadState(Snowflake),
     Typing(Snowflake),
     Members(Snowflake),
+    MemberList(Snowflake),
     Presences,
     Relationships,
     User,
@@ -95,6 +96,23 @@ pub struct Store {
     pub typing: HashMap<Snowflake, Vec<(Snowflake, DateTime<Utc>)>>,
     /// Voice states for DM calls, keyed by user.
     pub private_voice_states: HashMap<Snowflake, VoiceState>,
+    /// The member sidebar of the channel last subscribed to in each guild.
+    pub member_lists: HashMap<Snowflake, MemberList>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MemberListEntry {
+    Group { id: String, count: u32 },
+    Member(Snowflake),
+}
+
+#[derive(Debug, Default)]
+pub struct MemberList {
+    pub id: String,
+    pub member_count: u32,
+    pub online_count: u32,
+    /// Sparse: unsynced positions are `None`.
+    pub entries: Vec<Option<MemberListEntry>>,
 }
 
 impl Store {
@@ -179,6 +197,11 @@ impl Store {
                     self.insert_presence(presence);
                 }
                 Change::Members(chunk.guild_id)
+            }
+            Event::GuildMemberListUpdate(update) => {
+                let guild_id = update.guild_id;
+                self.apply_member_list(*update);
+                Change::MemberList(guild_id)
             }
             Event::GuildEmojisUpdate(event) => {
                 if let Some(guild) = self.guilds.get_mut(&event.guild_id) {
@@ -503,6 +526,81 @@ impl Store {
         };
         member.guild_id = Some(guild_id);
         guild.members.insert(user_id, member);
+    }
+
+    fn apply_member_list(&mut self, update: crabcord_gateway::MemberListUpdate) {
+        use crabcord_gateway::{MemberListItem, MemberListOp};
+
+        let guild_id = update.guild_id;
+        let mut list = self.member_lists.remove(&guild_id).unwrap_or_default();
+        if list.id != update.id {
+            list = MemberList {
+                id: update.id,
+                ..Default::default()
+            };
+        }
+        list.member_count = update.member_count;
+        list.online_count = update.online_count;
+
+        let mut convert = |item: MemberListItem| -> Option<MemberListEntry> {
+            if let Some(group) = item.group {
+                return Some(MemberListEntry::Group {
+                    id: group.id,
+                    count: group.count,
+                });
+            }
+            let entry = item.member?;
+            let id = entry.member.id()?;
+            self.insert_member(guild_id, entry.member);
+            if let Some(presence) = entry.presence {
+                self.insert_presence(Presence {
+                    user_id: Some(id),
+                    ..presence
+                });
+            }
+            Some(MemberListEntry::Member(id))
+        };
+
+        let entries = &mut list.entries;
+        for op in update.ops {
+            match op {
+                MemberListOp::Sync { range, items } => {
+                    for (offset, item) in items.into_iter().enumerate() {
+                        let index = range[0] + offset;
+                        if entries.len() <= index {
+                            entries.resize(index + 1, None);
+                        }
+                        entries[index] = convert(item);
+                    }
+                }
+                MemberListOp::Insert { index, item } => {
+                    let entry = convert(item);
+                    if index <= entries.len() {
+                        entries.insert(index, entry);
+                    } else {
+                        entries.resize(index, None);
+                        entries.push(entry);
+                    }
+                }
+                MemberListOp::Update { index, item } => {
+                    let entry = convert(item);
+                    if index < entries.len() {
+                        entries[index] = entry;
+                    }
+                }
+                MemberListOp::Delete { index } => {
+                    if index < entries.len() {
+                        entries.remove(index);
+                    }
+                }
+                MemberListOp::Invalidate { range } => {
+                    for entry in entries.iter_mut().take(range[1] + 1).skip(range[0]) {
+                        *entry = None;
+                    }
+                }
+            }
+        }
+        self.member_lists.insert(guild_id, list);
     }
 
     fn insert_presence(&mut self, presence: Presence) {

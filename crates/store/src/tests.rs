@@ -134,3 +134,36 @@ fn typing_is_cleared_by_message() {
     ));
     assert!(store.typing_users(Snowflake(20)).is_empty());
 }
+
+#[test]
+fn member_list_ops() {
+    let mut store = ready_store();
+    store.apply(event(
+        "GUILD_MEMBER_LIST_UPDATE",
+        r#"{"guild_id": "10", "id": "everyone", "member_count": 2, "online_count": 1,
+            "groups": [{"id": "online", "count": 1}, {"id": "offline", "count": 1}],
+            "ops": [{"op": "SYNC", "range": [0, 99], "items": [
+                {"group": {"id": "online", "count": 1}},
+                {"member": {"user": {"id": "2", "username": "friend"}, "roles": [], "presence": {"status": "online", "user": {"id": "2"}}}},
+                {"group": {"id": "offline", "count": 1}},
+                {"member": {"user": {"id": "1", "username": "me"}, "roles": []}}
+            ]}]}"#,
+    ));
+    let list = &store.member_lists[&Snowflake(10)];
+    assert_eq!(list.entries.len(), 4);
+    assert_eq!(list.entries[1], Some(MemberListEntry::Member(Snowflake(2))));
+    assert_eq!(store.status(Snowflake(2)), Status::Online);
+
+    store.apply(event(
+        "GUILD_MEMBER_LIST_UPDATE",
+        r#"{"guild_id": "10", "id": "everyone", "groups": [], "ops": [
+            {"op": "DELETE", "index": 3},
+            {"op": "INSERT", "index": 1, "item": {"member": {"user": {"id": "3", "username": "new"}, "roles": []}}},
+            {"op": "INVALIDATE", "range": [0, 0]}
+        ]}"#,
+    ));
+    let list = &store.member_lists[&Snowflake(10)];
+    assert_eq!(list.entries[0], None);
+    assert_eq!(list.entries[1], Some(MemberListEntry::Member(Snowflake(3))));
+    assert_eq!(list.entries.len(), 4);
+}

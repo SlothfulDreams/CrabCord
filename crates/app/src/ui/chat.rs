@@ -50,6 +50,7 @@ enum Row {
 pub enum ChatEvent {
     OpenChannel(Snowflake),
     OpenProfile(Snowflake),
+    ToggleMembers,
 }
 
 impl EventEmitter<ChatEvent> for ChatView {}
@@ -1012,6 +1013,9 @@ impl Render for ChatView {
         let palette = palette();
         let store = &self.session.read(cx).store;
         let channel = store.channels.get(&self.channel);
+        let show_members_button = channel.is_some_and(|c| {
+            c.guild_id.is_some() || c.kind == crabcord_api::models::ChannelType::GroupDm
+        });
         let can_send = store
             .permissions_in(self.channel)
             .contains(Permissions::SEND_MESSAGES);
@@ -1052,6 +1056,20 @@ impl Render for ChatView {
                             .text_color(palette.text_muted)
                             .child(topic.lines().next().unwrap_or_default().to_owned()),
                     )
+            })
+            .child(div().flex_1())
+            .when(show_members_button, |s| {
+                s.child(
+                    div()
+                        .id("toggle-members")
+                        .p_1()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .text_color(palette.text_muted)
+                        .hover(|s| s.text_color(palette.text))
+                        .child(gpui_kit::component::Icon::new(IconName::Users).size_5())
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ToggleMembers))),
+                )
             });
 
         let typing = store.typing_users(self.channel);
