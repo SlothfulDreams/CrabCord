@@ -1,0 +1,52 @@
+use crabcord_api::models::Status;
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+
+use crate::theme::{Palette, palette};
+
+pub fn status_color(palette: &Palette, status: Status) -> Hsla {
+    match status {
+        Status::Online => palette.online,
+        Status::Idle => palette.idle,
+        Status::Dnd => palette.dnd,
+        _ => palette.offline,
+    }
+}
+
+/// A round avatar image, optionally with a presence dot.
+pub fn avatar(url: impl Into<SharedString>, size: Pixels, status: Option<Status>) -> Div {
+    let palette = palette();
+    let url: SharedString = url.into();
+    let dot = size * 0.32;
+    div()
+        .relative()
+        .flex_none()
+        .size(size)
+        .child(
+            img(url)
+                .size(size)
+                .rounded_full()
+                .bg(palette.input)
+                .object_fit(ObjectFit::Cover),
+        )
+        .when_some(status, |this, status| {
+            this.child(
+                div()
+                    .absolute()
+                    .right(-px(2.))
+                    .bottom(-px(2.))
+                    .size(dot + px(4.))
+                    .rounded_full()
+                    .bg(palette.sidebar)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .size(dot)
+                            .rounded_full()
+                            .bg(status_color(palette, status)),
+                    ),
+            )
+        })
+}

@@ -1,0 +1,260 @@
+//! The main layout once logged in: guild rail, sidebar and chat.
+
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+use crabcord_api::Snowflake;
+use crabcord_store::Change;
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+
+use super::chat::ChatView;
+use super::guild_rail::{home_mentions, rail_items, render_rail};
+use super::sidebar::{SelectChannel, render_dm_sidebar, render_guild_sidebar, render_user_panel};
+use crate::session::{ConnectionState, Session, SessionEvent};
+use crate::theme::palette;
+
+pub struct Workspace {
+    session: Entity<Session>,
+    /// `None` is the DM home.
+    selected_guild: Option<Snowflake>,
+    /// The last channel opened in each guild (and in the DM home).
+    last_channel: HashMap<Option<Snowflake>, Snowflake>,
+    collapsed_categories: HashSet<Snowflake>,
+    chat: Option<Entity<ChatView>>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Workspace {
+    pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let subscriptions = vec![
+            cx.observe(&session, |_, _, cx| cx.notify()),
+            cx.subscribe_in(&session, window, Self::on_session_event),
+        ];
+        Self {
+            session,
+            selected_guild: None,
+            last_channel: HashMap::new(),
+            collapsed_categories: HashSet::new(),
+            chat: None,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    fn on_session_event(
+        &mut self,
+        _: &Entity<Session>,
+        event: &SessionEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            SessionEvent::Changed(Change::Ready) => {
+                // The selected guild or channel may be gone after a re-identify.
+                let store = &self.session.read(cx).store;
+                if self
+                    .selected_guild
+                    .is_some_and(|g| !store.guilds.contains_key(&g))
+                {
+                    self.selected_guild = None;
+                }
+                if let Some(chat) = &self.chat
+                    && !store.channels.contains_key(&chat.read(cx).channel())
+                {
+                    self.chat = None;
+                }
+                cx.notify();
+            }
+            SessionEvent::Error(message) => {
+                use gpui_kit::component::WindowExt as _;
+                window.push_notification(message.clone(), cx);
+            }
+            _ => {}
+        }
+    }
+
+    fn select_guild(
+        &mut self,
+        guild: Option<Snowflake>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.selected_guild = guild;
+        let channel = self
+            .last_channel
+            .get(&guild)
+            .copied()
+            .or_else(|| self.default_channel(guild, cx));
+        match channel {
+            Some(channel) => self.open_channel(channel, window, cx),
+            None => {
+                self.chat = None;
+                cx.notify();
+            }
+        }
+    }
+
+    /// The first text channel the user can read.
+    fn default_channel(&self, guild: Option<Snowflake>, cx: &App) -> Option<Snowflake> {
+        let store = &self.session.read(cx).store;
+        match guild {
+            Some(guild) => store
+                .channel_groups(guild)
+                .into_iter()
+                .flat_map(|group| group.channels)
+                .find(|c| c.kind.is_text_based() && !c.kind.is_voice())
+                .map(|c| c.id),
+            None => store.private_channels.first().copied(),
+        }
+    }
+
+    fn open_channel(&mut self, channel: Snowflake, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .chat
+            .as_ref()
+            .is_some_and(|chat| chat.read(cx).channel() == channel)
+        {
+            return;
+        }
+        let guild = self
+            .session
+            .read(cx)
+            .store
+            .channels
+            .get(&channel)
+            .and_then(|c| c.guild_id);
+        self.last_channel.insert(guild, channel);
+        if let Some(guild) = guild {
+            self.session.update(cx, |session, _| {
+                session.subscribe_guild(guild, Some(channel))
+            });
+        }
+        let session = self.session.clone();
+        self.chat = Some(cx.new(|cx| ChatView::new(session, channel, window, cx)));
+        cx.notify();
+    }
+
+    fn toggle_category(&mut self, category: Snowflake, cx: &mut Context<Self>) {
+        if !self.collapsed_categories.remove(&category) {
+            self.collapsed_categories.insert(category);
+        }
+        cx.notify();
+    }
+}
+
+impl Render for Workspace {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = palette();
+        let session = self.session.read(cx);
+        let store = &session.store;
+
+        if store.me.is_none() {
+            return div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(palette.text_muted)
+                .child("Connecting to Discord…");
+        }
+
+        let this = cx.weak_entity();
+        let rail = render_rail(
+            rail_items(store),
+            home_mentions(store),
+            self.selected_guild,
+            {
+                let this = this.clone();
+                move |guild, window, cx| {
+                    this.update(cx, |this, cx| this.select_guild(guild, window, cx))
+                        .ok();
+                }
+            },
+        );
+
+        let selected_channel = self.chat.as_ref().map(|chat| chat.read(cx).channel());
+        let on_select: SelectChannel = Rc::new({
+            let this = this.clone();
+            move |channel, window, cx| {
+                this.update(cx, |this, cx| this.open_channel(channel, window, cx))
+                    .ok();
+            }
+        });
+        let sidebar = match self.selected_guild {
+            Some(guild) => {
+                let on_toggle: SelectChannel = Rc::new({
+                    let this = this.clone();
+                    move |category, _, cx| {
+                        this.update(cx, |this, cx| this.toggle_category(category, cx))
+                            .ok();
+                    }
+                });
+                render_guild_sidebar(
+                    store,
+                    guild,
+                    selected_channel,
+                    &self.collapsed_categories,
+                    on_select,
+                    on_toggle,
+                )
+            }
+            None => render_dm_sidebar(store, selected_channel, on_select),
+        };
+        let user_panel = render_user_panel(store, {
+            let session = self.session.clone();
+            move |_, cx| session.update(cx, |session, cx| session.logout(cx))
+        });
+
+        let reconnecting = session.connection == ConnectionState::Reconnecting;
+        let main = match &self.chat {
+            Some(chat) => chat.clone().into_any_element(),
+            None => div()
+                .size_full()
+                .bg(palette.chat)
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(palette.text_faint)
+                .child("Pick a conversation to get started.")
+                .into_any_element(),
+        };
+
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .when(reconnecting, |s| {
+                s.child(
+                    div()
+                        .flex_none()
+                        .h(px(24.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(palette.idle)
+                        .text_xs()
+                        .text_color(gpui_kit::black())
+                        .child("Connection lost. Reconnecting…"),
+                )
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(rail)
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(240.))
+                            .h_full()
+                            .flex()
+                            .flex_col()
+                            .bg(palette.sidebar)
+                            .child(div().flex_1().min_h_0().child(sidebar))
+                            .child(user_panel),
+                    )
+                    .child(div().flex_1().min_w_0().h_full().child(main)),
+            )
+    }
+}

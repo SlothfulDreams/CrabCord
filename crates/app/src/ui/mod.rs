@@ -1,0 +1,151 @@
+mod avatar;
+mod chat;
+mod guild_rail;
+mod login;
+mod sidebar;
+mod workspace;
+
+use crabcord_api::Client;
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+
+use crate::accounts::{Account, Accounts};
+use crate::session::{Session, SessionEvent, on_tokio};
+use crate::theme::palette;
+use login::{LoginEvent, LoginView};
+use workspace::Workspace;
+
+enum Screen {
+    Starting,
+    Login(Entity<LoginView>),
+    Main(Entity<Workspace>),
+}
+
+/// The root view: shows the login screen until a session exists.
+pub struct CrabCordApp {
+    screen: Screen,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl CrabCordApp {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut this = Self {
+            screen: Screen::Starting,
+            _subscriptions: Vec::new(),
+        };
+        match Accounts::load().active_token() {
+            Some(token) => this.start_session(token, window, cx),
+            None => this.show_login(None, window, cx),
+        }
+        this
+    }
+
+    fn show_login(
+        &mut self,
+        error: Option<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let login = cx.new(|cx| LoginView::new(error, window, cx));
+        self._subscriptions =
+            vec![
+                cx.subscribe_in(&login, window, |this, _, event: &LoginEvent, window, cx| {
+                    let LoginEvent::Token(token) = event;
+                    this.start_session(token.clone(), window, cx);
+                }),
+            ];
+        self.screen = Screen::Login(login);
+        cx.notify();
+    }
+
+    /// Verifies the token, saves the account and opens the main workspace.
+    fn start_session(&mut self, token: String, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.screen, Screen::Login(_)) {
+            self.screen = Screen::Starting;
+        }
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = on_tokio(async move {
+                let client = Client::connect(token.clone()).await;
+                client
+                    .current_user()
+                    .await
+                    .map(|user| (client, user, token))
+            })
+            .await;
+            this.update_in(cx, |this, window, cx| match result {
+                Ok((client, user, token)) => {
+                    let mut accounts = Accounts::load();
+                    let account = Account {
+                        id: user.user.id,
+                        name: user.user.tag(),
+                    };
+                    if let Err(err) = accounts.add(account, &token) {
+                        tracing::warn!("could not save account: {err:#}");
+                    }
+                    this.show_workspace(client, window, cx);
+                }
+                Err(err) => {
+                    let message = match err {
+                        crabcord_api::Error::Unauthorized => {
+                            "That token is invalid or expired.".to_owned()
+                        }
+                        other => other.to_string(),
+                    };
+                    match &this.screen {
+                        Screen::Login(login) => {
+                            login.update(cx, |login, cx| login.set_error(Some(message.into()), cx))
+                        }
+                        _ => this.show_login(Some(message.into()), window, cx),
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn show_workspace(&mut self, client: Client, window: &mut Window, cx: &mut Context<Self>) {
+        let session = cx.new(|cx| Session::new(client, cx));
+        let workspace = cx.new(|cx| Workspace::new(session.clone(), window, cx));
+        self._subscriptions = vec![cx.subscribe_in(
+            &session,
+            window,
+            |this, session, event: &SessionEvent, window, cx| {
+                if let SessionEvent::LoggedOut = event {
+                    let id = session.read(cx).store.my_id();
+                    let mut accounts = Accounts::load();
+                    if let Err(err) = accounts.remove(id) {
+                        tracing::warn!("could not remove account: {err:#}");
+                    }
+                    this.show_login(Some("You have been logged out.".into()), window, cx);
+                }
+            },
+        )];
+        self.screen = Screen::Main(workspace);
+        cx.notify();
+    }
+}
+
+impl Render for CrabCordApp {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let palette = palette();
+        let content = match &self.screen {
+            Screen::Starting => div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(palette.text_muted)
+                .child("Connecting…")
+                .into_any_element(),
+            Screen::Login(login) => login.clone().into_any_element(),
+            Screen::Main(workspace) => workspace.clone().into_any_element(),
+        };
+        div()
+            .size_full()
+            .bg(palette.rail)
+            .text_color(palette.text)
+            .child(content)
+    }
+}

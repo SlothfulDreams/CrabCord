@@ -1,0 +1,387 @@
+//! The logged-in session: REST client, gateway connection and the store,
+//! wrapped in a GPUI entity that emits [`SessionEvent`]s as state changes.
+
+use std::future::Future;
+
+use crabcord_api::models::{Message, PartialEmoji};
+use crabcord_api::{Anchor, Client, CreateMessage, MessagesQuery, Snowflake};
+use crabcord_gateway::{Command, Event, Gateway, GatewayEvent, GuildSubscription};
+use crabcord_store::{Change, PendingMessage, Store};
+use gpui_kit::*;
+
+/// Messages per history request.
+pub const PAGE_SIZE: u8 = 50;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectionState {
+    Connecting,
+    Ready,
+    Reconnecting,
+}
+
+#[derive(Debug, Clone)]
+pub enum SessionEvent {
+    Changed(Change),
+    /// The token stopped working; the user must log in again.
+    LoggedOut,
+    /// A REST request failed in a way the user should know about.
+    Error(SharedString),
+}
+
+pub struct Session {
+    pub store: Store,
+    pub client: Client,
+    pub gateway: Gateway,
+    pub connection: ConnectionState,
+    /// Channels with a history request in flight.
+    loading: std::collections::HashSet<Snowflake>,
+    _pump: Task<()>,
+}
+
+impl EventEmitter<SessionEvent> for Session {}
+
+/// Runs a future on the Tokio runtime (where reqwest and the gateway live)
+/// and awaits it from GPUI's executor.
+pub fn on_tokio<F>(future: F) -> impl Future<Output = F::Output>
+where
+    F: Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    let handle = reqwest_client::runtime().spawn(future);
+    async move { handle.await.expect("tokio task panicked") }
+}
+
+impl Session {
+    pub fn new(client: Client, cx: &mut Context<Self>) -> Self {
+        let (gateway, mut events) = Gateway::spawn(
+            reqwest_client::runtime().handle(),
+            client.token(),
+            client.properties().clone(),
+        );
+        let pump = cx.spawn(async move |this, cx| {
+            while let Some(first) = events.recv().await {
+                // Drain whatever else is queued so a burst becomes one update.
+                let mut batch = vec![first];
+                while let Ok(next) = events.try_recv() {
+                    batch.push(next);
+                }
+                let alive = this.update(cx, |this, cx| {
+                    for event in batch {
+                        this.handle_gateway_event(event, cx);
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            store: Store::new(),
+            client,
+            gateway,
+            connection: ConnectionState::Connecting,
+            loading: Default::default(),
+            _pump: pump,
+        }
+    }
+
+    fn handle_gateway_event(&mut self, event: GatewayEvent, cx: &mut Context<Self>) {
+        match event {
+            GatewayEvent::Connecting => {}
+            GatewayEvent::Disconnected => {
+                self.connection = ConnectionState::Reconnecting;
+                cx.notify();
+            }
+            GatewayEvent::AuthFailed => cx.emit(SessionEvent::LoggedOut),
+            GatewayEvent::Fatal(reason) => {
+                tracing::error!("gateway stopped: {reason}");
+                cx.emit(SessionEvent::Error(reason.into()));
+            }
+            GatewayEvent::Dispatch(event) => {
+                if let Event::Ready(ready) = &event
+                    && let Some(token) = &ready.auth_token
+                {
+                    self.client.set_token(token.clone());
+                    crate::accounts::Accounts::load()
+                        .update_token(ready.user.user.id, token)
+                        .ok();
+                }
+                if matches!(event, Event::Ready(_) | Event::Resumed) {
+                    self.connection = ConnectionState::Ready;
+                    if matches!(event, Event::Resumed) {
+                        cx.notify();
+                    }
+                }
+                if let Event::Unknown { name, .. } = &event {
+                    tracing::trace!("unhandled event {name}");
+                }
+                let change = self.store.apply(event);
+                if change != Change::None {
+                    cx.emit(SessionEvent::Changed(change));
+                    cx.notify();
+                }
+            }
+        }
+    }
+
+    fn report<T>(result: crabcord_api::Result<T>, cx: &mut Context<Self>) -> Option<T> {
+        match result {
+            Ok(value) => Some(value),
+            Err(crabcord_api::Error::Unauthorized) => {
+                cx.emit(SessionEvent::LoggedOut);
+                None
+            }
+            Err(err) => {
+                tracing::warn!("request failed: {err}");
+                cx.emit(SessionEvent::Error(err.to_string().into()));
+                None
+            }
+        }
+    }
+
+    /// Loads the newest page of a channel if it has never been loaded.
+    pub fn ensure_messages(&mut self, channel: Snowflake, cx: &mut Context<Self>) {
+        if self.store.messages(channel).is_some_and(|c| c.loaded) {
+            return;
+        }
+        self.fetch_messages(channel, None, cx);
+    }
+
+    pub fn load_older(&mut self, channel: Snowflake, cx: &mut Context<Self>) {
+        let Some(cache) = self.store.messages(channel) else {
+            return;
+        };
+        if !cache.has_more_before {
+            return;
+        }
+        if let Some(first) = cache.first().map(|m| m.id) {
+            self.fetch_messages(channel, Some(Anchor::Before(first)), cx);
+        }
+    }
+
+    pub fn load_newer(&mut self, channel: Snowflake, cx: &mut Context<Self>) {
+        let Some(cache) = self.store.messages(channel) else {
+            return;
+        };
+        if !cache.has_more_after {
+            return;
+        }
+        if let Some(last) = cache.last().map(|m| m.id) {
+            self.fetch_messages(channel, Some(Anchor::After(last)), cx);
+        }
+    }
+
+    pub fn jump_to(&mut self, channel: Snowflake, message: Snowflake, cx: &mut Context<Self>) {
+        self.fetch_messages(channel, Some(Anchor::Around(message)), cx);
+    }
+
+    fn fetch_messages(
+        &mut self,
+        channel: Snowflake,
+        anchor: Option<Anchor>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.loading.insert(channel) {
+            return;
+        }
+        let client = self.client.clone();
+        let query = MessagesQuery {
+            limit: PAGE_SIZE,
+            anchor,
+        };
+        cx.spawn(async move |this, cx| {
+            let result = on_tokio(async move { client.messages(channel, query).await }).await;
+            this.update(cx, |this, cx| {
+                this.loading.remove(&channel);
+                let Some(page) = Self::report(result, cx) else {
+                    return;
+                };
+                let latest = this
+                    .store
+                    .channels
+                    .get(&channel)
+                    .and_then(|c| c.last_message_id);
+                let cache = this.store.messages_mut(channel);
+                let limit = PAGE_SIZE as usize;
+                match anchor {
+                    None => cache.set_latest(page, limit),
+                    Some(Anchor::Before(_)) => cache.prepend(page, limit),
+                    Some(Anchor::After(_)) => cache.append_page(page, limit),
+                    Some(Anchor::Around(_)) => {
+                        let reached_latest = latest.is_some_and(|l| page.iter().any(|m| m.id == l));
+                        cache.set_around(page, reached_latest)
+                    }
+                }
+                cx.emit(SessionEvent::Changed(Change::Messages(channel)));
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub fn send_message(
+        &mut self,
+        channel: Snowflake,
+        request: CreateMessage,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(me) = self.store.me.as_ref().map(|me| me.user.clone()) else {
+            return;
+        };
+        let nonce = request.nonce.clone().unwrap_or_default();
+        let echo = Message {
+            id: Snowflake::nonce(),
+            channel_id: channel,
+            author: me,
+            content: request.content.clone(),
+            timestamp: chrono::Utc::now(),
+            ..Default::default()
+        };
+        self.store
+            .messages_mut(channel)
+            .pending
+            .push(PendingMessage {
+                nonce: nonce.clone(),
+                message: echo,
+                failed: false,
+            });
+        cx.emit(SessionEvent::Changed(Change::Messages(channel)));
+
+        let client = self.client.clone();
+        cx.spawn(async move |this, cx| {
+            let result =
+                on_tokio(async move { client.create_message(channel, request).await }).await;
+            this.update(cx, |this, cx| {
+                if Self::report(result, cx).is_none() {
+                    let cache = this.store.messages_mut(channel);
+                    if let Some(pending) = cache.pending.iter_mut().find(|p| p.nonce == nonce) {
+                        pending.failed = true;
+                    }
+                    cx.emit(SessionEvent::Changed(Change::Messages(channel)));
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Fires a request and only reports failures.
+    fn fire<T: Send + 'static>(
+        &self,
+        cx: &mut Context<Self>,
+        request: impl Future<Output = crabcord_api::Result<T>> + Send + 'static,
+    ) {
+        cx.spawn(async move |this, cx| {
+            let result = on_tokio(request).await;
+            this.update(cx, |_, cx| {
+                Self::report(result, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub fn edit_message(
+        &mut self,
+        channel: Snowflake,
+        message: Snowflake,
+        content: String,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        self.fire(cx, async move {
+            client.edit_message(channel, message, &content).await
+        });
+    }
+
+    pub fn delete_message(
+        &mut self,
+        channel: Snowflake,
+        message: Snowflake,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        self.fire(
+            cx,
+            async move { client.delete_message(channel, message).await },
+        );
+    }
+
+    pub fn toggle_reaction(
+        &mut self,
+        channel: Snowflake,
+        message: Snowflake,
+        emoji: PartialEmoji,
+        cx: &mut Context<Self>,
+    ) {
+        let reacted = self
+            .store
+            .messages(channel)
+            .and_then(|c| c.find(message))
+            .and_then(|m| m.reactions.iter().find(|r| r.emoji == emoji))
+            .is_some_and(|r| r.me);
+        let client = self.client.clone();
+        if reacted {
+            self.fire(cx, async move {
+                client.remove_reaction(channel, message, &emoji).await
+            });
+        } else {
+            self.fire(cx, async move {
+                client.add_reaction(channel, message, &emoji).await
+            });
+        }
+    }
+
+    pub fn trigger_typing(&mut self, channel: Snowflake, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        self.fire(cx, async move { client.trigger_typing(channel).await });
+    }
+
+    /// Marks a channel read locally and tells Discord.
+    pub fn ack(&mut self, channel: Snowflake, cx: &mut Context<Self>) {
+        let Some(message) = self.store.mark_read(channel) else {
+            return;
+        };
+        cx.emit(SessionEvent::Changed(Change::ReadState(channel)));
+        let client = self.client.clone();
+        self.fire(
+            cx,
+            async move { client.ack_message(channel, message).await },
+        );
+    }
+
+    /// Tells the gateway which guild the user is looking at, so it sends
+    /// typing events and member updates for it.
+    pub fn subscribe_guild(&mut self, guild: Snowflake, channel: Option<Snowflake>) {
+        let mut subscription = GuildSubscription {
+            typing: true,
+            activities: true,
+            threads: true,
+            member_updates: false,
+            ..Default::default()
+        };
+        if let Some(channel) = channel {
+            subscription.channels.insert(channel, vec![[0, 99]]);
+        }
+        self.gateway
+            .send(Command::SubscribeGuilds([(guild, subscription)].into()));
+    }
+
+    pub fn logout(&mut self, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        self.gateway.shutdown();
+        cx.spawn(async move |this, cx| {
+            let _ = on_tokio(async move { client.logout().await }).await;
+            this.update(cx, |_, cx| cx.emit(SessionEvent::LoggedOut))
+                .ok();
+        })
+        .detach();
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.gateway.shutdown();
+    }
+}

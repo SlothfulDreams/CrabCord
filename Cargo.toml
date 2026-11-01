@@ -10,6 +10,11 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
+crabcord-api = { path = "crates/api" }
+crabcord-gateway = { path = "crates/gateway" }
+crabcord-login = { path = "crates/login" }
+crabcord-markdown = { path = "crates/markdown" }
+crabcord-store = { path = "crates/store" }
 
 anyhow = "1.0.104"
 gpui-kit = "0.8.1"
