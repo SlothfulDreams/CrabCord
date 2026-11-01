@@ -15,7 +15,8 @@ use crate::settings::AppSettings;
 /// Fills a context menu for the item with the given ID.
 pub type MenuFor = Rc<dyn Fn(PopupMenu, Snowflake, &mut Window, &mut App) -> PopupMenu>;
 
-fn copy_item(label: &'static str, text: String) -> PopupMenuItem {
+/// A menu entry that copies `text` to the clipboard.
+pub(super) fn copy_item(label: &'static str, text: String) -> PopupMenuItem {
     PopupMenuItem::new(label)
         .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(text.clone())))
 }

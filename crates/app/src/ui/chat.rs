@@ -25,6 +25,7 @@ use super::avatar::avatar;
 use super::embeds::render_embed;
 use super::emoji_picker::{EmojiPicker, PickerEvent};
 use super::markdown::{LinkTarget, MarkdownContext, OnLink, render_markdown};
+use super::menus::copy_item;
 use super::sidebar::channel_icon;
 use super::uploads::{FREE_UPLOAD_LIMIT, Upload, open_image_viewer, upload_chip};
 use crate::session::{Session, SessionEvent};
@@ -1112,11 +1113,6 @@ impl ChatView {
                     this.update(cx, |view, cx| f(view, window, cx, id)).ok();
                 })
             };
-            let copy = |label: &'static str, text: String| {
-                PopupMenuItem::new(label).on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
-                })
-            };
             let mut menu = menu
                 .item(action("Add Reaction", |view, window, cx, id| {
                     view.open_picker(PickerTarget::React(id), window, cx)
@@ -1151,10 +1147,10 @@ impl ChatView {
                         .update(cx, |s, cx| s.mark_unread(channel, id, cx))
                 }))
                 .separator()
-                .item(copy("Copy Text", content.clone()))
-                .item(copy("Copy Message Link", link.clone()));
+                .item(copy_item("Copy Text", content.clone()))
+                .item(copy_item("Copy Message Link", link.clone()));
             if developer {
-                menu = menu.item(copy("Copy Message ID", id.to_string()));
+                menu = menu.item(copy_item("Copy Message ID", id.to_string()));
             }
             if can_delete {
                 menu = menu
