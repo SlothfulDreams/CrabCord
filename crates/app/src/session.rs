@@ -849,15 +849,21 @@ impl Session {
         });
     }
 
-    /// Sends the current status, custom status and game activity to the
-    /// gateway and mirrors it locally.
-    fn push_presence(&mut self, cx: &mut Context<Self>) {
-        let status = match self.store.settings.status.as_deref() {
+    /// The status picked in settings; presence may report a different one
+    /// (offline until a session connects, for instance).
+    pub fn chosen_status(&self) -> Status {
+        match self.store.settings.status.as_deref() {
             Some("idle") => Status::Idle,
             Some("dnd") => Status::Dnd,
             Some("invisible") => Status::Invisible,
             _ => Status::Online,
-        };
+        }
+    }
+
+    /// Sends the current status, custom status and game activity to the
+    /// gateway and mirrors it locally.
+    fn push_presence(&mut self, cx: &mut Context<Self>) {
+        let status = self.chosen_status();
         let mut activities: Vec<Activity> = self
             .store
             .settings

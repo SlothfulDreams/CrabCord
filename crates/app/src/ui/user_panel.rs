@@ -22,18 +22,14 @@ use crate::voice::VoiceStatus;
 
 pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
     let palette = palette();
-    let store = &session.read(cx).store;
+    let state = session.read(cx);
+    let store = &state.store;
     let Some(me) = store.me.as_ref() else {
         return div().into_any_element();
     };
     let user = &me.user;
     let status = match store.status(user.id) {
-        Status::Offline => match store.settings.status.as_deref() {
-            Some("idle") => Status::Idle,
-            Some("dnd") => Status::Dnd,
-            Some("invisible") => Status::Invisible,
-            _ => Status::Online,
-        },
+        Status::Offline => state.chosen_status(),
         status => status,
     };
     let custom_text = store
@@ -107,9 +103,8 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
                 )
         });
 
-    let voice = session.read(cx);
-    let muted = voice.voice_settings.muted();
-    let deafened = voice.voice_settings.deafened();
+    let muted = state.voice_settings.muted();
+    let deafened = state.voice_settings.deafened();
     let toggle = |id: &'static str,
                   icon: IconName,
                   active: bool,
