@@ -4,12 +4,13 @@ use std::rc::Rc;
 
 use crabcord_api::Snowflake;
 use crabcord_api::models::{ActivityType, Status};
-use crabcord_store::{MemberListEntry, Store};
+use crabcord_store::{Change, MemberListEntry, Store};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::avatar::avatar;
-use super::menus::MenuFor;
+use super::menus::{MenuFor, user_menu};
+use crate::session::{Session, SessionEvent};
 use crate::theme::{hex, palette};
 use gpui_kit::component::menu::ContextMenuExt as _;
 
@@ -197,4 +198,91 @@ fn container(id: &'static str, rows: Vec<AnyElement>) -> AnyElement {
         .pb_4()
         .children(rows)
         .into_any_element()
+}
+
+/// Whose members the list shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemberSource {
+    Guild(Snowflake),
+    Group(Snowflake),
+}
+
+/// The member list as its own view, so the window can reuse the last frame's
+/// rows instead of rebuilding a long list on every unrelated update (typing,
+/// messages elsewhere). It redraws only when members or presences change.
+pub struct MemberListView {
+    session: Entity<Session>,
+    source: Option<MemberSource>,
+    on_user: OnUser,
+    on_message: OnUser,
+    _subscription: Subscription,
+}
+
+impl MemberListView {
+    pub fn new(
+        session: Entity<Session>,
+        on_user: OnUser,
+        on_message: OnUser,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let subscription = cx.subscribe(&session, |this, _, event: &SessionEvent, cx| {
+            if let SessionEvent::Changed(change) = event
+                && this.affected_by(change)
+            {
+                cx.notify();
+            }
+        });
+        Self {
+            session,
+            source: None,
+            on_user,
+            on_message,
+            _subscription: subscription,
+        }
+    }
+
+    pub fn set_source(&mut self, source: MemberSource, cx: &mut Context<Self>) {
+        if self.source != Some(source) {
+            self.source = Some(source);
+            cx.notify();
+        }
+    }
+
+    fn affected_by(&self, change: &Change) -> bool {
+        let guild = match self.source {
+            Some(MemberSource::Guild(guild)) => Some(guild),
+            _ => None,
+        };
+        match change {
+            Change::Ready | Change::Guilds | Change::Presences | Change::User => true,
+            Change::Guild(g) | Change::Members(g) | Change::MemberList(g) => Some(*g) == guild,
+            Change::Channels(_) => matches!(self.source, Some(MemberSource::Group(_))),
+            _ => false,
+        }
+    }
+}
+
+impl Render for MemberListView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let store = &self.session.read(cx).store;
+        let guild = match self.source {
+            Some(MemberSource::Guild(guild)) => Some(guild),
+            _ => None,
+        };
+        let menu = user_menu(
+            self.session.clone(),
+            guild,
+            self.on_user.clone(),
+            self.on_message.clone(),
+        );
+        match self.source {
+            Some(MemberSource::Guild(guild)) => {
+                render_guild_members(store, guild, self.on_user.clone(), menu)
+            }
+            Some(MemberSource::Group(channel)) => {
+                render_group_members(store, channel, self.on_user.clone(), menu)
+            }
+            None => div().into_any_element(),
+        }
+    }
 }

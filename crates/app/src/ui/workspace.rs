@@ -13,8 +13,8 @@ use super::chat::{ChatEvent, ChatView};
 use super::forum::{ForumEvent, ForumView};
 use super::friends::{FriendsEvent, FriendsView};
 use super::guild_rail::{Rail, render_rail};
-use super::members::{OnUser, render_group_members, render_guild_members};
-use super::menus::{channel_menu, guild_menu, user_menu};
+use super::members::{MemberListView, MemberSource, OnUser};
+use super::menus::{channel_menu, guild_menu};
 use super::panel::{MessagePanel, PanelEvent, PanelKind, parse_search};
 use super::profile::open_profile;
 use super::settings_view::{SettingsEvent, SettingsView};
@@ -46,6 +46,7 @@ pub struct Workspace {
     collapsed_categories: HashSet<Snowflake>,
     expanded_folders: HashSet<i64>,
     show_members: bool,
+    member_list: Entity<MemberListView>,
     showing_friends: bool,
     /// Whether the channel from the last session has been reopened.
     restored: bool,
@@ -68,7 +69,26 @@ impl Workspace {
             cx.observe(&session, |_, _, cx| cx.notify()),
             cx.subscribe_in(&session, window, Self::on_session_event),
         ];
+        let member_list = {
+            let this = cx.weak_entity();
+            let on_user: OnUser = Rc::new({
+                let this = this.clone();
+                move |user, window, cx| {
+                    this.update(cx, |this, cx| {
+                        open_profile(this.session.clone(), user, this.selected_guild, window, cx)
+                    })
+                    .ok();
+                }
+            });
+            let on_message: OnUser = Rc::new(move |user, window, cx| {
+                this.update(cx, |this, cx| this.open_dm(user, window, cx))
+                    .ok();
+            });
+            let session = session.clone();
+            cx.new(|cx| MemberListView::new(session, on_user, on_message, cx))
+        };
         let mut this = Self {
+            member_list,
             session,
             selected_guild: None,
             last_channel: HashMap::new(),
@@ -559,6 +579,25 @@ impl Workspace {
     }
 }
 
+impl Workspace {
+    /// Whose members to show beside the chat, if the list is visible.
+    fn member_source(&self, window: &Window, cx: &App) -> Option<MemberSource> {
+        // Like Discord, give a narrow window's width to the chat.
+        let fits = window.viewport_size().width >= px(MEMBER_LIST_MIN_WINDOW_WIDTH);
+        let on_friends_page = self.showing_friends && self.selected_guild.is_none();
+        if !self.show_members || !fits || on_friends_page || self.panel.is_some() {
+            return None;
+        }
+        let channel = self.current_channel(cx)?;
+        let channel = self.session.read(cx).store.channels.get(&channel)?;
+        match channel.guild_id {
+            Some(guild) if !channel.kind.is_voice() => Some(MemberSource::Guild(guild)),
+            None if channel.kind == ChannelType::GroupDm => Some(MemberSource::Group(channel.id)),
+            _ => None,
+        }
+    }
+}
+
 /// Below this window width the member list is hidden to keep the chat
 /// readable.
 const MEMBER_LIST_MIN_WINDOW_WIDTH: f32 = 1100.;
@@ -566,6 +605,11 @@ const MEMBER_LIST_MIN_WINDOW_WIDTH: f32 = 1100.;
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = palette();
+        let member_source = self.member_source(window, cx);
+        if let Some(source) = member_source {
+            self.member_list
+                .update(cx, |list, cx| list.set_source(source, cx));
+        }
         let session = self.session.read(cx);
         let store = &session.store;
 
@@ -681,53 +725,13 @@ impl Render for Workspace {
         };
         let user_panel = render_user_panel(&self.session, cx);
 
-        let on_user: OnUser = Rc::new({
-            let this = this.clone();
-            move |user, window, cx| {
-                this.update(cx, |this, cx| {
-                    open_profile(this.session.clone(), user, this.selected_guild, window, cx)
-                })
-                .ok();
-            }
-        });
-        let on_message: OnUser = Rc::new({
-            let this = this.clone();
-            move |user, window, cx| {
-                this.update(cx, |this, cx| this.open_dm(user, window, cx))
-                    .ok();
-            }
-        });
         let side_panel = self.panel.clone().map(|p| p.into_any_element());
-        // Like Discord, give a narrow window's width to the chat.
-        let members_fit = window.viewport_size().width >= px(MEMBER_LIST_MIN_WINDOW_WIDTH);
-        let members = selected_channel
-            .filter(|_| self.show_members && members_fit && side_panel.is_none())
-            .and_then(|channel| store.channels.get(&channel))
-            .and_then(|channel| match channel.guild_id {
-                Some(guild) if !channel.kind.is_voice() => Some(render_guild_members(
-                    store,
-                    guild,
-                    on_user.clone(),
-                    user_menu(
-                        self.session.clone(),
-                        Some(guild),
-                        on_user.clone(),
-                        on_message.clone(),
-                    ),
-                )),
-                None if channel.kind == ChannelType::GroupDm => Some(render_group_members(
-                    store,
-                    channel.id,
-                    on_user.clone(),
-                    user_menu(
-                        self.session.clone(),
-                        None,
-                        on_user.clone(),
-                        on_message.clone(),
-                    ),
-                )),
-                _ => None,
-            });
+        let members = member_source.map(|_| {
+            self.member_list
+                .clone()
+                .cached(StyleRefinement::default().flex_none().w(px(240.)).h_full())
+                .into_any_element()
+        });
 
         let mentions: u32 = store
             .guilds
