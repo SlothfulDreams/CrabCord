@@ -35,8 +35,9 @@ macro_rules! primary {
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new(primary!("k"), ToggleQuickSwitcher, None),
+        // The later binding is the one shown in Settings → Keybinds.
         KeyBinding::new(primary!("t"), ToggleQuickSwitcher, None),
+        KeyBinding::new(primary!("k"), ToggleQuickSwitcher, None),
         KeyBinding::new("alt-up", PreviousChannel, None),
         KeyBinding::new("alt-down", NextChannel, None),
         KeyBinding::new("alt-shift-down", NextUnreadChannel, None),

@@ -3,11 +3,13 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::component::button::Button;
+use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::avatar::avatar;
+use crate::actions;
 use crate::session::Session;
 use crate::settings::{AppSettings, ThemeChoice};
 use crate::theme::palette;
@@ -18,15 +20,17 @@ pub enum Section {
     Appearance,
     Notifications,
     Voice,
+    Keybinds,
     Advanced,
 }
 
 impl Section {
-    const ALL: [Section; 5] = [
+    const ALL: [Section; 6] = [
         Section::Account,
         Section::Appearance,
         Section::Notifications,
         Section::Voice,
+        Section::Keybinds,
         Section::Advanced,
     ];
 
@@ -36,6 +40,7 @@ impl Section {
             Section::Appearance => "Appearance",
             Section::Notifications => "Notifications",
             Section::Voice => "Voice & Video",
+            Section::Keybinds => "Keybinds",
             Section::Advanced => "Advanced",
         }
     }
@@ -275,6 +280,35 @@ impl SettingsView {
             .into_any_element()
     }
 
+    /// The keyboard shortcuts, read from the live key bindings.
+    fn render_keybinds(&self, window: &Window) -> AnyElement {
+        let palette = palette();
+        let shortcuts: [(&str, &dyn Action); 7] = [
+            ("Open the quick switcher", &actions::ToggleQuickSwitcher),
+            ("Previous channel", &actions::PreviousChannel),
+            ("Next channel", &actions::NextChannel),
+            ("Next unread channel", &actions::NextUnreadChannel),
+            ("Show or hide the member list", &actions::ToggleMemberList),
+            ("Open settings", &actions::OpenSettings),
+            ("Quit CrabCord", &actions::Quit),
+        ];
+        div()
+            .flex()
+            .flex_col()
+            .children(shortcuts.into_iter().map(|(label, action)| {
+                div()
+                    .py_3()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .border_b_1()
+                    .border_color(palette.divider)
+                    .child(label)
+                    .children(Kbd::global_binding_for_action(action, window))
+            }))
+            .into_any_element()
+    }
+
     fn render_advanced(&self, cx: &Context<Self>) -> AnyElement {
         div()
             .child(self.toggle_row(
@@ -316,7 +350,7 @@ impl Focusable for SettingsView {
 }
 
 impl Render for SettingsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = palette();
         let nav = Section::ALL.iter().map(|section| {
             let section = *section;
@@ -345,6 +379,7 @@ impl Render for SettingsView {
             Section::Appearance => self.render_appearance(cx),
             Section::Notifications => self.render_notifications(cx),
             Section::Advanced => self.render_advanced(cx),
+            Section::Keybinds => self.render_keybinds(window),
             Section::Voice => match &self.voice_panel {
                 Some(panel) => panel.clone().into_any_element(),
                 None => div()
