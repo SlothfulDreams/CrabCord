@@ -35,12 +35,14 @@ pub fn base_permissions(
     permissions
 }
 
+/// Permissions in `channel`. For a thread, pass its parent and `thread`.
 pub fn channel_permissions(
     base: Permissions,
     guild_id: Snowflake,
     channel: &Channel,
     user_id: Snowflake,
     member: Option<&Member>,
+    thread: bool,
 ) -> Permissions {
     if base.contains(Permissions::ADMINISTRATOR) {
         return Permissions::all();
@@ -73,11 +75,15 @@ pub fn channel_permissions(
         permissions |= own.allow;
     }
 
-    apply_implicit(permissions, member)
+    apply_implicit(permissions, member, thread)
 }
 
 /// Rules the server enforces on top of overwrites.
-fn apply_implicit(mut permissions: Permissions, member: Option<&Member>) -> Permissions {
+fn apply_implicit(
+    mut permissions: Permissions,
+    member: Option<&Member>,
+    thread: bool,
+) -> Permissions {
     // Timed-out members can only read.
     let timed_out = member
         .and_then(|m| m.communication_disabled_until)
@@ -87,6 +93,11 @@ fn apply_implicit(mut permissions: Permissions, member: Option<&Member>) -> Perm
     }
     if !permissions.contains(Permissions::VIEW_CHANNEL) {
         return Permissions::empty();
+    }
+    // In a thread, posting is governed by its own permission.
+    if thread {
+        let allowed = permissions.contains(Permissions::SEND_MESSAGES_IN_THREADS);
+        permissions.set(Permissions::SEND_MESSAGES, allowed);
     }
     if !permissions.contains(Permissions::SEND_MESSAGES) {
         permissions &= !(Permissions::SEND_TTS_MESSAGES
@@ -146,12 +157,31 @@ mod tests {
             ],
             ..Default::default()
         };
-        let perms = channel_permissions(base, guild, &channel, me, Some(&member));
+        let perms = channel_permissions(base, guild, &channel, me, Some(&member), false);
         assert!(perms.contains(Permissions::VIEW_CHANNEL));
         assert!(!perms.contains(Permissions::SEND_MESSAGES));
 
-        let outsider = channel_permissions(base, guild, &channel, me, None);
+        let outsider = channel_permissions(base, guild, &channel, me, None, false);
         assert!(outsider.is_empty());
+    }
+
+    #[test]
+    fn thread_posters_keep_mentions() {
+        let guild = Snowflake(1);
+        let me = Snowflake(100);
+        let roles: HashMap<_, _> = [role(
+            1,
+            Permissions::VIEW_CHANNEL
+                | Permissions::SEND_MESSAGES_IN_THREADS
+                | Permissions::MENTION_EVERYONE,
+        )]
+        .into();
+        let base = base_permissions(guild, Snowflake(999), &roles, me, None);
+        let parent = Channel::default();
+        let perms = channel_permissions(base, guild, &parent, me, None, true);
+        assert!(perms.contains(Permissions::SEND_MESSAGES | Permissions::MENTION_EVERYONE));
+        let perms = channel_permissions(base, guild, &parent, me, None, false);
+        assert!(!perms.intersects(Permissions::SEND_MESSAGES | Permissions::MENTION_EVERYONE));
     }
 
     #[test]
