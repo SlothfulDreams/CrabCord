@@ -45,12 +45,8 @@ enum Jump {
     Present,
 }
 
-/// Waits after each failed invite lookup before trying again.
-const INVITE_RETRIES: [Duration; 3] = [
-    Duration::from_secs(5),
-    Duration::from_secs(30),
-    Duration::ZERO,
-];
+/// Waits before each retry of a failed invite lookup.
+const INVITE_RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(30)];
 
 /// Media reconnects tried before a dropped call is left to the user.
 const MAX_VOICE_RECONNECTS: u32 = 4;
@@ -606,7 +602,8 @@ impl Session {
             let mut preview = None;
             // A network or rate-limit error says nothing about the invite;
             // try again a little later.
-            for delay in INVITE_RETRIES {
+            let mut delays = INVITE_RETRY_DELAYS.into_iter();
+            loop {
                 let (client, fetch) = (client.clone(), code.clone());
                 match on_tokio(async move { client.invite(&fetch).await }).await {
                     Ok(invite) => preview = Some(InvitePreview::Valid(Box::new(invite))),
@@ -615,8 +612,10 @@ impl Session {
                     }
                     Err(err) => {
                         tracing::debug!(%code, "invite preview failed: {err}");
-                        cx.background_executor().timer(delay).await;
-                        continue;
+                        if let Some(delay) = delays.next() {
+                            cx.background_executor().timer(delay).await;
+                            continue;
+                        }
                     }
                 }
                 break;
