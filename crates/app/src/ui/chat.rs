@@ -222,7 +222,16 @@ impl ChatView {
                         | Change::Channels(_)
                         | Change::User
                         | Change::Relationships => this.invalidate_rows(cx),
-                        Change::Ready => this.rebuild_rows(cx),
+                        // A fresh session empties the history; hidden chats
+                        // reload theirs when they're reopened.
+                        Change::Ready => {
+                            if this.shown {
+                                let channel = this.channel;
+                                this.session
+                                    .update(cx, |session, cx| session.ensure_messages(channel, cx));
+                            }
+                            this.rebuild_rows(cx)
+                        }
                         _ => {}
                     }
                 } else if let SessionEvent::InvitesResolved = event {
