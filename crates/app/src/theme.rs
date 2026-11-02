@@ -15,6 +15,33 @@ pub const EMOJI_FONT: &str = "CrabCord Emoji Fallback";
 /// space.
 pub const EMOJI_FONT_DATA: &[u8] = include_bytes!("../fonts/emoji-fallback.ttf");
 
+/// Blank glyphs for the invisible fillers people put in Discord names
+/// (U+1CBC, U+3164, U+2800 and the like), which no installed font covers.
+const BLANK_FONT: &str = "CrabCord Blank";
+
+pub const BLANK_FONT_DATA: &[u8] = include_bytes!("../fonts/blank.ttf");
+
+/// Fonts tried, in order, for characters the UI font lacks. The text system
+/// otherwise searches every installed font for such characters, loading
+/// each one: a frame-long stall and hundreds of megabytes on systems with
+/// thousands of fonts. This mirrors its usual order and adds the families it
+/// misses ("Noto Sans Symbols 2" is spelt without the space there). Missing
+/// families are skipped.
+pub fn font_fallbacks() -> FontFallbacks {
+    FontFallbacks::from_fonts(
+        [
+            "Noto Sans",
+            "Noto Sans Symbols",
+            "Noto Color Emoji",
+            "Noto Sans Symbols 2",
+            "Noto Sans Math",
+            BLANK_FONT,
+        ]
+        .map(String::from)
+        .to_vec(),
+    )
+}
+
 #[derive(Clone, Copy)]
 pub struct Palette {
     /// The guild rail, the darkest surface.

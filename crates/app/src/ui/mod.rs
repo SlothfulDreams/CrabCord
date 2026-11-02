@@ -170,11 +170,13 @@ impl Render for CrabCordApp {
             Screen::Login(login) => login.clone().into_any_element(),
             Screen::Main(workspace) => workspace.clone().into_any_element(),
         };
-        image_cache(self.images.clone())
+        let mut root = div()
             .size_full()
             .bg(palette.rail)
             .text_color(palette.text)
-            .child(content)
+            .child(content);
+        root.text_style().font_fallbacks = Some(crate::theme::font_fallbacks());
+        image_cache(self.images.clone()).size_full().child(root)
     }
 }
 

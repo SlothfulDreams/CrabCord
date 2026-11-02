@@ -44,11 +44,11 @@ fn main() {
         .with_assets(assets::Assets)
         .run(|cx| {
             gpui_kit::init(cx);
-            if let Err(err) = cx
-                .text_system()
-                .add_fonts(vec![theme::EMOJI_FONT_DATA.into()])
-            {
-                tracing::warn!("could not load the emoji fallback font: {err:#}");
+            if let Err(err) = cx.text_system().add_fonts(vec![
+                theme::EMOJI_FONT_DATA.into(),
+                theme::BLANK_FONT_DATA.into(),
+            ]) {
+                tracing::warn!("could not load the bundled fonts: {err:#}");
             }
             actions::bind_keys(cx);
             let app_settings = settings::AppSettings::load();
