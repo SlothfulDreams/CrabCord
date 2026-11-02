@@ -15,7 +15,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde_json::Value;
 
-use super::markdown::{MarkdownContext, render_markdown};
+use super::markdown::{LinkTarget, MarkdownContext, render_markdown};
 use crate::theme::{hex, palette};
 
 const NOT_SUPPORTED: &str = "Interacting with apps isn't supported yet";
@@ -83,6 +83,13 @@ fn render_component(
             })
             .collect()
     };
+    // Spoiler-marked media, files and containers stay covered until the
+    // message's spoilers are revealed.
+    let hidden =
+        |value: &Value| value["spoiler"].as_bool() == Some(true) && !markdown.spoilers_revealed;
+    let cover = |id: String, width: f32, height: f32| {
+        spoiler_cover(id, width, height, markdown.on_link.clone())
+    };
     let element = match component["type"].as_u64()? {
         kind::ACTION_ROW => div()
             .flex()
@@ -116,6 +123,7 @@ fn render_component(
                 cx,
             ))
             .into_any_element(),
+        kind::THUMBNAIL if hidden(component) => cover(id.to_owned(), 85., 85.),
         kind::THUMBNAIL => media_image(&component["media"], 85, 85)?,
         kind::MEDIA_GALLERY => div()
             .flex()
@@ -126,9 +134,17 @@ fn render_component(
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .filter_map(|item| media_image(&item["media"], 200, 200)),
+                    .enumerate()
+                    .filter_map(|(index, item)| {
+                        if hidden(item) {
+                            Some(cover(format!("{id}-{index}"), 200., 200.))
+                        } else {
+                            media_image(&item["media"], 200, 200)
+                        }
+                    }),
             )
             .into_any_element(),
+        kind::FILE if hidden(component) => cover(id.to_owned(), 240., 40.),
         kind::FILE => div()
             .px_3()
             .py_2()
@@ -150,6 +166,7 @@ fn render_component(
                 })
                 .into_any_element()
         }
+        kind::CONTAINER if hidden(component) => cover(id.to_owned(), 520., 80.),
         kind::CONTAINER => {
             let accent = component["accent_color"].as_u64().map(|c| hex(c as u32));
             div()
@@ -174,6 +191,34 @@ fn render_component(
         _ => return None,
     };
     Some(element)
+}
+
+/// A covered spoiler of about the hidden content's size; clicking reveals
+/// the message's spoilers.
+fn spoiler_cover(
+    id: String,
+    width: f32,
+    height: f32,
+    on_link: super::markdown::OnLink,
+) -> AnyElement {
+    let palette = palette();
+    div()
+        .id(SharedString::from(format!("{id}-spoiler")))
+        .w(px(width))
+        .max_w_full()
+        .h(px(height))
+        .rounded_md()
+        .bg(palette.rail)
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .text_xs()
+        .font_weight(FontWeight::BOLD)
+        .text_color(palette.text)
+        .child("SPOILER")
+        .on_click(move |_, window, cx| on_link(LinkTarget::RevealSpoilers, window, cx))
+        .into_any_element()
 }
 
 fn render_button(button: &Value, id: &str) -> Option<AnyElement> {
