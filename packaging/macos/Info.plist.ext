@@ -1,0 +1,4 @@
+  <key>NSMicrophoneUsageDescription</key>
+  <string>CrabCord uses the microphone for voice calls.</string>
+  <key>NSCameraUsageDescription</key>
+  <string>CrabCord uses the camera for video calls.</string>

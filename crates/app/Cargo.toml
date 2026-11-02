@@ -51,3 +51,7 @@ name = "CrabCord"
 identifier = "io.github.slothfuldreams.crabcord"
 category = "public.app-category.social-networking"
 short_description = "A native Discord client"
+# Privacy descriptions macOS requires before granting microphone and camera
+# access. cargo-bundle pastes the file into Info.plist's dictionary and
+# resolves the path from where it runs (the workspace root, in release.yml).
+osx_info_plist_exts = ["packaging/macos/Info.plist.ext"]
