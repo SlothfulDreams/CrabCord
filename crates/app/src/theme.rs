@@ -22,12 +22,20 @@ const BLANK_FONT: &str = "CrabCord Blank";
 
 pub const BLANK_FONT_DATA: &[u8] = include_bytes!("../fonts/blank.ttf");
 
+/// Symbols and decorative scripts (`➤`, `𐙚`, `ᐢ`, `᥀`) that only fonts
+/// without Latin letters cover, and GPUI won't take those as fallbacks. A
+/// subset of Noto fonts, emoji excluded so they stay in colour; see
+/// `fonts/OFL.txt`.
+const SYMBOLS_FONT: &str = "CrabCord Symbols";
+
+pub const SYMBOLS_FONT_DATA: &[u8] = include_bytes!("../fonts/symbols.ttf");
+
 /// Fonts tried, in order, for characters the UI font lacks, ahead of the
 /// text system's own fallback. That one searches every installed font for a
 /// character none of its presets cover, loading each: a frame-long stall and
 /// hundreds of megabytes on systems with thousands of fonts. The list mirrors
-/// its presets, which come first anyway, and adds the locale's CJK font and
-/// the blank font. GPUI drops entries without a Latin `m`, so symbol and
+/// its presets, which come first anyway, and adds the bundled symbols, the
+/// locale's CJK font and the blank font. GPUI drops entries without a Latin `m`, so symbol and
 /// script-only fonts can't be listed; missing families are skipped.
 pub fn font_fallbacks() -> FontFallbacks {
     static FALLBACKS: LazyLock<FontFallbacks> = LazyLock::new(|| {
@@ -38,6 +46,7 @@ pub fn font_fallbacks() -> FontFallbacks {
                 "FreeSans",
                 "Noto Sans Symbols",
                 "Noto Sans Math",
+                SYMBOLS_FONT,
                 cjk_font(&crabcord_api::properties::system_locale()),
                 BLANK_FONT,
             ]

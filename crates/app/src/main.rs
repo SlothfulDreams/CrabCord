@@ -48,6 +48,7 @@ fn main() {
             if let Err(err) = cx.text_system().add_fonts(vec![
                 theme::EMOJI_FONT_DATA.into(),
                 theme::BLANK_FONT_DATA.into(),
+                theme::SYMBOLS_FONT_DATA.into(),
             ]) {
                 tracing::warn!("could not load the bundled fonts: {err:#}");
             }
