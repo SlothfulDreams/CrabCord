@@ -26,7 +26,7 @@ mod user_panel;
 mod voice_settings;
 mod workspace;
 
-use crabcord_api::{Client, ClientProperties};
+use crabcord_api::{Client, ClientProperties, Snowflake};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -61,10 +61,11 @@ impl CrabCordApp {
             },
             _subscriptions: Vec::new(),
         };
-        match Accounts::load().active_token() {
-            Some(token) => match crate::build_number::load() {
-                Some(build) => this.resume_session(token, build, window, cx),
-                None => this.start_session(token, window, cx),
+        let accounts = Accounts::load();
+        match accounts.active.zip(accounts.active_token()) {
+            Some((account, token)) => match crate::build_number::load() {
+                Some(build) => this.resume_session(account, token, build, window, cx),
+                None => this.start_session(token, Some(account), window, cx),
             },
             None => this.show_login(None, window, cx),
         }
@@ -77,6 +78,7 @@ impl CrabCordApp {
     /// as the web app would, and its build number kept for next launch.
     fn resume_session(
         &mut self,
+        account: Snowflake,
         token: String,
         build: u32,
         window: &mut Window,
@@ -89,7 +91,7 @@ impl CrabCordApp {
                 crate::build_number::save(build);
             }
         });
-        self.show_workspace(client, window, cx);
+        self.show_workspace(client, account, window, cx);
     }
 
     fn show_login(
@@ -103,7 +105,7 @@ impl CrabCordApp {
             vec![
                 cx.subscribe_in(&login, window, |this, _, event: &LoginEvent, window, cx| {
                     let LoginEvent::Token(token) = event;
-                    this.start_session(token.clone(), window, cx);
+                    this.start_session(token.clone(), None, window, cx);
                 }),
             ];
         self.screen = Screen::Login(login);
@@ -111,7 +113,15 @@ impl CrabCordApp {
     }
 
     /// Verifies the token, saves the account and opens the main workspace.
-    fn start_session(&mut self, token: String, window: &mut Window, cx: &mut Context<Self>) {
+    /// `saved` is the account the token was loaded from, if any; it's
+    /// forgotten if Discord rejects the token.
+    fn start_session(
+        &mut self,
+        token: String,
+        saved: Option<Snowflake>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !matches!(self.screen, Screen::Login(_)) {
             self.screen = Screen::Starting;
         }
@@ -136,11 +146,14 @@ impl CrabCordApp {
                     if let Err(err) = accounts.add(account, &token) {
                         tracing::warn!("could not save account: {err:#}");
                     }
-                    this.show_workspace(client, window, cx);
+                    this.show_workspace(client, user.user.id, window, cx);
                 }
                 Err(err) => {
                     let message = match err {
                         crabcord_api::Error::Unauthorized => {
+                            if let Some(account) = saved {
+                                forget_account(account);
+                            }
                             "That token is invalid or expired.".to_owned()
                         }
                         other => other.to_string(),
@@ -158,19 +171,23 @@ impl CrabCordApp {
         .detach();
     }
 
-    fn show_workspace(&mut self, client: Client, window: &mut Window, cx: &mut Context<Self>) {
+    /// Opens the workspace for `account`, which is forgotten if Discord
+    /// logs it out (even before READY says who it is).
+    fn show_workspace(
+        &mut self,
+        client: Client,
+        account: Snowflake,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let session = cx.new(|cx| Session::new(client, cx));
         let workspace = cx.new(|cx| Workspace::new(session.clone(), window, cx));
         self._subscriptions = vec![cx.subscribe_in(
             &session,
             window,
-            |this, session, event: &SessionEvent, window, cx| {
+            move |this, _, event: &SessionEvent, window, cx| {
                 if let SessionEvent::LoggedOut = event {
-                    let id = session.read(cx).store.my_id();
-                    let mut accounts = Accounts::load();
-                    if let Err(err) = accounts.remove(id) {
-                        tracing::warn!("could not remove account: {err:#}");
-                    }
+                    forget_account(account);
                     this.show_login(Some("You have been logged out.".into()), window, cx);
                 }
             },
@@ -242,6 +259,13 @@ pub fn format_count(count: u64) -> String {
         out.push(digit);
     }
     out
+}
+
+/// Removes a saved account and its token.
+fn forget_account(account: Snowflake) {
+    if let Err(err) = Accounts::load().remove(account) {
+        tracing::warn!("could not remove account: {err:#}");
+    }
 }
 
 #[cfg(test)]
