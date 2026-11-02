@@ -4,7 +4,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crabcord_voice::audio::{AudioControl, input_devices, output_devices};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -53,8 +56,10 @@ impl VoiceSettingsView {
         }
     }
 
-    fn device_list(
+    /// A dropdown showing the chosen device, listing the others.
+    fn device_picker(
         &self,
+        id: &'static str,
         title: &'static str,
         devices: &[String],
         selected: Option<&str>,
@@ -63,35 +68,44 @@ impl VoiceSettingsView {
         let palette = palette();
         let mut options: Vec<(String, Option<String>)> = vec![("Default".to_owned(), None)];
         options.extend(devices.iter().map(|d| (d.clone(), Some(d.clone()))));
+        let selected = selected.map(str::to_owned);
+        let current = selected.clone().unwrap_or_else(|| "Default".to_owned());
         div()
+            .flex_1()
+            .min_w_0()
             .flex()
             .flex_col()
-            .gap_1()
+            .gap_2()
             .child(heading(title))
-            .children(
-                options
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, (label, value))| {
-                        let is_selected = value.as_deref() == selected;
+            .child(
+                Button::new(id)
+                    .w_full()
+                    .h(px(40.))
+                    .bg(palette.rail)
+                    .child(
                         div()
-                            .id(ElementId::Name(format!("{title}-{index}").into()))
-                            .px_3()
-                            .py_1p5()
-                            .rounded_md()
-                            .cursor_pointer()
-                            .bg(if is_selected {
-                                palette.selected
-                            } else {
-                                palette.rail
-                            })
-                            .hover(|s| s.bg(palette.hover))
-                            .text_sm()
-                            .truncate()
-                            .child(label)
-                            .on_click(move |_, _, cx| {
-                                AppSettings::update(cx, |s| apply(s, value.clone()))
-                            })
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().flex_1().min_w_0().truncate().text_sm().child(current))
+                            .child(
+                                Icon::new(IconName::ChevronDown)
+                                    .size_4()
+                                    .text_color(palette.text_muted),
+                            ),
+                    )
+                    .dropdown_menu_with_anchor(Anchor::TopLeft, move |mut menu, _, _| {
+                        for (label, value) in options.clone() {
+                            let checked = value == selected;
+                            menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
+                                move |_, _, cx| {
+                                    let value = value.clone();
+                                    AppSettings::update(cx, move |s| apply(s, value))
+                                },
+                            ));
+                        }
+                        menu
                     }),
             )
     }
@@ -212,18 +226,20 @@ impl Render for VoiceSettingsView {
                 div()
                     .flex()
                     .gap_6()
-                    .child(div().flex_1().child(self.device_list(
+                    .child(self.device_picker(
+                        "input-device",
                         "INPUT DEVICE",
                         &self.inputs,
                         settings.input_device.as_deref(),
                         |s, v| s.input_device = v,
-                    )))
-                    .child(div().flex_1().child(self.device_list(
+                    ))
+                    .child(self.device_picker(
+                        "output-device",
                         "OUTPUT DEVICE",
                         &self.outputs,
                         settings.output_device.as_deref(),
                         |s, v| s.output_device = v,
-                    ))),
+                    )),
             )
             .child(
                 div()
