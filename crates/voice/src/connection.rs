@@ -615,6 +615,8 @@ async fn run(
                                     for ssrc in remote.remove_audio(user) {
                                         engine.remove_speaker(ssrc);
                                     }
+                                    remote.stop_video(user);
+                                    let _ = events.send(VoiceEvent::VideoEnded(user));
                                     let _ = events.send(VoiceEvent::UserDisconnected(user));
                                 }
                             }
