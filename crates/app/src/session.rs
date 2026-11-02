@@ -823,6 +823,9 @@ impl Session {
         if self.voice.as_ref().is_some_and(|v| v.channel_id == channel) {
             return;
         }
+        if let Some(mut previous) = self.voice.take() {
+            release_video(&mut previous, cx);
+        }
         self.voice = Some(VoiceCall::new(guild, channel));
         self._voice_events = None;
         self.send_voice_state(cx);
