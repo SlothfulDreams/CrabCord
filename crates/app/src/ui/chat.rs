@@ -398,15 +398,15 @@ impl ChatView {
 }
 
 fn build_rows(store: &Store, channel: Snowflake) -> Vec<Row> {
-    let Some(cache) = store.messages(channel) else {
-        return Vec::new();
+    // Until the first page arrives, show that it's loading rather than an
+    // empty channel.
+    let Some(cache) = store.messages(channel).filter(|c| c.loaded) else {
+        return vec![Row::HistoryStart { more: true }];
     };
     let mut rows = Vec::with_capacity(cache.len() + 8);
-    if cache.loaded {
-        rows.push(Row::HistoryStart {
-            more: cache.has_more_before,
-        });
-    }
+    rows.push(Row::HistoryStart {
+        more: cache.has_more_before,
+    });
     let mut previous: Option<&Message> = None;
     for message in cache.iter() {
         let date = message.timestamp.with_timezone(&Local).date_naive();
