@@ -74,12 +74,16 @@ fn main() {
                 cx.new(|cx| ui::CrabCordApp::new(window, cx))
             })
             .expect("failed to open main window");
-            // On the root so menus, tooltips and dialogs get them too.
+            let start_minimized = settings::AppSettings::get(cx).start_minimized;
             window
                 .update(cx, |_, window, cx| {
+                    // On the root so menus, tooltips and dialogs get them too.
                     gpui_kit::base::Root::update(window, cx, |root, _, _| {
                         root.text_style().font_fallbacks = Some(theme::font_fallbacks());
-                    })
+                    });
+                    if start_minimized {
+                        window.minimize_window();
+                    }
                 })
                 .ok();
         });
