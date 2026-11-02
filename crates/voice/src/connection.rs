@@ -456,8 +456,6 @@ async fn run(
     let mut seq_ack: i64 = -1;
     let mut remote = RemoteStreams::default();
     let mut outgoing_video = OutgoingVideo::new(video_ssrc);
-    // Two frames of slack; capture drops frames the encoder can't keep up with.
-    let (captured_tx, mut captured_video) = mpsc::channel::<VideoFrame>(2);
     let mut privacy_code = dave.privacy_code();
     let mut buffer = vec![0u8; 4096];
 
@@ -482,9 +480,14 @@ async fn run(
                         return Ok(());
                     }
                     Some(Command::SetVideo(Some(source))) => {
-                        let active = match start_video(source, captured_tx.clone()).await {
+                        // Each capture gets its own queue, so frames still
+                        // queued from a stopped one are never shown or sent.
+                        // Two frames of slack; capture drops frames the
+                        // encoder can't keep up with.
+                        let (captured_tx, captured) = mpsc::channel(2);
+                        let active = match start_video(source, captured_tx).await {
                             Ok((capture, encoder)) => {
-                                outgoing_video.start(capture, encoder);
+                                outgoing_video.start(capture, encoder, captured);
                                 true
                             }
                             Err(err) => {
@@ -501,8 +504,14 @@ async fn run(
                     }
                 }
             }
-            frame = captured_video.recv() => {
-                let Some(frame) = frame else { continue };
+            frame = outgoing_video.next_frame() => {
+                let Some(frame) = frame else {
+                    // The capture ended by itself, e.g. a camera unplugged.
+                    outgoing_video.stop();
+                    let _ = events.send(VoiceEvent::VideoEnded(info.user_id));
+                    send_json(&mut socket, op::VIDEO, video_payload(ssrc, video_ssrc, rtx_ssrc, false)).await?;
+                    continue;
+                };
                 let frame = Arc::new(frame);
                 let _ = events.send(VoiceEvent::VideoFrame { user_id: info.user_id, frame: frame.clone() });
                 for packet in outgoing_video.encode(&frame, &mut dave, &mut transport) {
@@ -666,6 +675,7 @@ struct OutgoingVideo {
     ssrc: u32,
     capture: Option<Capture>,
     encoder: Option<VideoEncoder>,
+    captured: Option<mpsc::Receiver<VideoFrame>>,
     sequence: u16,
     started: std::time::Instant,
     frames: u64,
@@ -677,21 +687,37 @@ impl OutgoingVideo {
             ssrc,
             capture: None,
             encoder: None,
+            captured: None,
             sequence: rand::random(),
             started: std::time::Instant::now(),
             frames: 0,
         }
     }
 
-    fn start(&mut self, capture: Capture, encoder: VideoEncoder) {
+    fn start(
+        &mut self,
+        capture: Capture,
+        encoder: VideoEncoder,
+        captured: mpsc::Receiver<VideoFrame>,
+    ) {
         self.capture = Some(capture);
         self.encoder = Some(encoder);
+        self.captured = Some(captured);
         self.frames = 0;
     }
 
     fn stop(&mut self) {
         self.capture = None;
         self.encoder = None;
+        self.captured = None;
+    }
+
+    /// The next captured frame; never resolves while nothing is capturing.
+    async fn next_frame(&mut self) -> Option<VideoFrame> {
+        match &mut self.captured {
+            Some(captured) => captured.recv().await,
+            None => std::future::pending().await,
+        }
     }
 
     /// Encodes a frame into sealed RTP packets.
