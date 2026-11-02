@@ -84,10 +84,12 @@ impl Render for ProfileCard {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = palette();
         let store = &self.session.read(cx).store;
-        let user = store
-            .user(self.user)
-            .cloned()
-            .or_else(|| self.profile.as_ref().map(|p| p.user.clone()))
+        // The fetched profile carries fields the cached user lacks (banner).
+        let user = self
+            .profile
+            .as_ref()
+            .map(|p| p.user.clone())
+            .or_else(|| store.user(self.user).cloned())
             .unwrap_or_default();
         let display_name = store.display_name(self.guild, self.user);
         let status = store.status(self.user);
