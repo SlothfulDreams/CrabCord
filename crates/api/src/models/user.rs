@@ -39,9 +39,18 @@ impl User {
         !self.discriminator.is_empty() && self.discriminator != "0"
     }
 
+    /// A still avatar; see [`Self::animated_avatar_url`] for where it moves.
     pub fn avatar_url(&self, size: u32) -> String {
+        self.avatar_url_with(size, false)
+    }
+
+    pub fn animated_avatar_url(&self, size: u32) -> String {
+        self.avatar_url_with(size, true)
+    }
+
+    fn avatar_url_with(&self, size: u32, animate: bool) -> String {
         match &self.avatar {
-            Some(hash) => cdn::user_avatar(self.id, hash, size),
+            Some(hash) => cdn::user_avatar(self.id, hash, size, animate),
             None => cdn::default_avatar(self.default_avatar_index()),
         }
     }

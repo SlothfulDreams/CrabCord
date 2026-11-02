@@ -5,26 +5,22 @@ use crate::Snowflake;
 pub const CDN_BASE: &str = "https://cdn.discordapp.com";
 pub const MEDIA_PROXY_BASE: &str = "https://media.discordapp.net";
 
-/// Animated assets have hashes prefixed with `a_`.
-fn extension(hash: &str) -> &'static str {
-    if hash.starts_with("a_") {
+/// Animated assets have hashes prefixed with `a_`; asking for WebP gets
+/// their first frame. Like Discord, avatars, icons and banners only move
+/// where they're meant to (on hover, in profiles), and a still frame decodes
+/// to one image instead of dozens.
+fn extension(hash: &str, animate: bool) -> &'static str {
+    if animate && hash.starts_with("a_") {
         "gif"
     } else {
         "webp"
     }
 }
 
-pub fn user_avatar(user: Snowflake, hash: &str, size: u32) -> String {
+pub fn user_avatar(user: Snowflake, hash: &str, size: u32, animate: bool) -> String {
     format!(
         "{CDN_BASE}/avatars/{user}/{hash}.{}?size={size}",
-        extension(hash)
-    )
-}
-
-pub fn guild_member_avatar(guild: Snowflake, user: Snowflake, hash: &str, size: u32) -> String {
-    format!(
-        "{CDN_BASE}/guilds/{guild}/users/{user}/avatars/{hash}.{}?size={size}",
-        extension(hash)
+        extension(hash, animate)
     )
 }
 
@@ -32,24 +28,24 @@ pub fn default_avatar(index: u64) -> String {
     format!("{CDN_BASE}/embed/avatars/{index}.png")
 }
 
-pub fn user_banner(user: Snowflake, hash: &str, size: u32) -> String {
+pub fn user_banner(user: Snowflake, hash: &str, size: u32, animate: bool) -> String {
     format!(
         "{CDN_BASE}/banners/{user}/{hash}.{}?size={size}",
-        extension(hash)
+        extension(hash, animate)
     )
 }
 
-pub fn guild_icon(guild: Snowflake, hash: &str, size: u32) -> String {
+pub fn guild_icon(guild: Snowflake, hash: &str, size: u32, animate: bool) -> String {
     format!(
         "{CDN_BASE}/icons/{guild}/{hash}.{}?size={size}",
-        extension(hash)
+        extension(hash, animate)
     )
 }
 
-pub fn guild_banner(guild: Snowflake, hash: &str, size: u32) -> String {
+pub fn guild_banner(guild: Snowflake, hash: &str, size: u32, animate: bool) -> String {
     format!(
         "{CDN_BASE}/banners/{guild}/{hash}.{}?size={size}",
-        extension(hash)
+        extension(hash, animate)
     )
 }
 

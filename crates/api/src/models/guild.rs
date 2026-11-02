@@ -39,16 +39,25 @@ pub struct GuildProperties {
 }
 
 impl GuildProperties {
+    /// A still icon; animated icons move on hover.
     pub fn icon_url(&self, size: u32) -> Option<String> {
         self.icon
             .as_deref()
-            .map(|hash| cdn::guild_icon(self.id, hash, size))
+            .map(|hash| cdn::guild_icon(self.id, hash, size, false))
+    }
+
+    /// The moving icon, for servers that have one.
+    pub fn animated_icon_url(&self, size: u32) -> Option<String> {
+        self.icon
+            .as_deref()
+            .filter(|hash| hash.starts_with("a_"))
+            .map(|hash| cdn::guild_icon(self.id, hash, size, true))
     }
 
     pub fn banner_url(&self, size: u32) -> Option<String> {
         self.banner
             .as_deref()
-            .map(|hash| cdn::guild_banner(self.id, hash, size))
+            .map(|hash| cdn::guild_banner(self.id, hash, size, false))
     }
 
     /// The letters shown in place of a missing guild icon.

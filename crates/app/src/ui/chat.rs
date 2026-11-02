@@ -892,7 +892,16 @@ impl ChatView {
             .id(ElementId::Name(format!("avatar-{}", message.id).into()))
             .flex_none()
             .cursor_pointer()
-            .child(avatar(message.author.avatar_url(80), px(40.), None))
+            .child(avatar(
+                // Animated avatars play while the message is hovered.
+                if hovered {
+                    message.author.animated_avatar_url(80)
+                } else {
+                    message.author.avatar_url(80)
+                },
+                px(40.),
+                None,
+            ))
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(ChatEvent::OpenProfile(author_id))));
         let header = self.render_author_header(store, message, guild, cx);
 

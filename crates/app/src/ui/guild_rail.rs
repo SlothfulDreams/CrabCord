@@ -25,6 +25,8 @@ pub struct RailItem {
     pub id: Snowflake,
     pub name: SharedString,
     pub icon_url: Option<SharedString>,
+    /// Only for animated icons, which play on hover.
+    pub animated_icon_url: Option<SharedString>,
     pub acronym: SharedString,
     pub unread: bool,
     pub mentions: u32,
@@ -60,6 +62,7 @@ impl Rail {
                         id,
                         name: guild.properties.name.clone().into(),
                         icon_url: guild.properties.icon_url(96).map(Into::into),
+                        animated_icon_url: guild.properties.animated_icon_url(96).map(Into::into),
                         acronym: guild.properties.acronym().into(),
                         unread: !muted && store.guild_unread(id),
                         mentions: store.guild_mentions(id),
@@ -101,223 +104,6 @@ pub type OnSelectGuild = Rc<dyn Fn(Option<Snowflake>, &mut Window, &mut App)>;
 pub type OnToggleFolder = Rc<dyn Fn(i64, &mut Window, &mut App)>;
 pub type OnOpenDm = Rc<dyn Fn(Snowflake, &mut Window, &mut App)>;
 
-pub fn render_rail(
-    rail: &Rail,
-    selected: Option<Snowflake>,
-    expanded: &HashSet<i64>,
-    on_select: OnSelectGuild,
-    on_toggle_folder: OnToggleFolder,
-    on_open_dm: OnOpenDm,
-    menu: MenuFor,
-) -> impl IntoElement {
-    let palette = palette();
-    let home = rail_button(
-        "home",
-        "Direct Messages".into(),
-        RailState {
-            selected: selected.is_none(),
-            radius: icon_radius(selected.is_none()),
-            unread: false,
-            mentions: rail.home_mentions,
-        },
-        div()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(if selected.is_none() {
-                palette.accent
-            } else {
-                palette.input
-            })
-            .child(svg().path(crate::assets::LOGO).size(px(28.)).text_color(
-                if selected.is_none() {
-                    gpui_kit::white()
-                } else {
-                    palette.text
-                },
-            )),
-        {
-            let on_select = on_select.clone();
-            move |window, cx| on_select(None, window, cx)
-        },
-    );
-
-    let guild_button = |item: &RailItem| {
-        let id = item.id;
-        let on_select = on_select.clone();
-        let is_selected = selected == Some(id);
-        let radius = icon_radius(is_selected);
-        rail_button(
-            ElementId::Integer(id.0),
-            item.name.clone(),
-            RailState {
-                selected: is_selected,
-                radius,
-                unread: item.unread,
-                mentions: item.mentions,
-            },
-            guild_face(item, is_selected, radius),
-            move |window, cx| on_select(Some(id), window, cx),
-        )
-        .context_menu({
-            let menu = menu.clone();
-            move |popup, window, cx| menu(popup, id, window, cx)
-        })
-        .into_any_element()
-    };
-
-    let mut children: Vec<AnyElement> = Vec::new();
-    for entry in &rail.entries {
-        match entry {
-            RailEntry::Guild(id) => {
-                if let Some(item) = rail.items.get(id) {
-                    children.push(guild_button(item));
-                }
-            }
-            RailEntry::Folder {
-                id,
-                name,
-                color,
-                guilds,
-            } => {
-                let items: Vec<&RailItem> =
-                    guilds.iter().filter_map(|g| rail.items.get(g)).collect();
-                if items.is_empty() {
-                    continue;
-                }
-                let folder_color = color.map(hex).unwrap_or(palette.accent);
-                // Uncoloured folders get a neutral backing, which reads in
-                // both themes; tinting it with the accent turns pink in light.
-                let (closed_bg, open_bg) = match color {
-                    Some(_) => (folder_color.opacity(0.3), folder_color.opacity(0.15)),
-                    None => (palette.input, palette.input.opacity(0.6)),
-                };
-                let is_expanded = expanded.contains(id);
-                let unread = items.iter().any(|i| i.unread);
-                let mentions = items.iter().map(|i| i.mentions).sum();
-                let contains_selected = items.iter().any(|i| Some(i.id) == selected);
-                let label: SharedString = name
-                    .clone()
-                    .filter(|n| !n.is_empty())
-                    .unwrap_or_else(|| {
-                        items
-                            .iter()
-                            .map(|i| i.name.to_string())
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    })
-                    .into();
-                let toggle = on_toggle_folder.clone();
-                let folder_id = *id;
-                let face = if is_expanded {
-                    div()
-                        .size_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(palette.input)
-                        .child(
-                            Icon::new(IconName::Folder)
-                                .size_6()
-                                .text_color(folder_color),
-                        )
-                } else {
-                    // A 2×2 preview of the first four servers.
-                    div()
-                        .size_full()
-                        .p(px(6.))
-                        .bg(closed_bg)
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(4.))
-                        .children(items.iter().take(4).map(|item| {
-                            guild_face(item, false, px(8.))
-                                .size(px(16.))
-                                .rounded_full()
-                                .overflow_hidden()
-                                .text_xs()
-                        }))
-                };
-                // Folders are always rounded squares, like Discord's.
-                let header = rail_button(
-                    ElementId::Name(format!("folder-{folder_id}").into()),
-                    label,
-                    RailState {
-                        selected: contains_selected && !is_expanded,
-                        radius: px(16.),
-                        unread: unread && !is_expanded,
-                        mentions: if is_expanded { 0 } else { mentions },
-                    },
-                    face,
-                    move |window, cx| toggle(folder_id, window, cx),
-                );
-                if is_expanded {
-                    children.push(
-                        div()
-                            .w(px(56.))
-                            .py_1()
-                            .rounded(px(16.))
-                            .bg(open_bg)
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .gap_2()
-                            .child(header)
-                            .children(items.into_iter().map(&guild_button))
-                            .into_any_element(),
-                    );
-                } else {
-                    children.push(header.into_any_element());
-                }
-            }
-        }
-    }
-
-    div()
-        .id("guild-rail")
-        .flex_none()
-        .w(px(72.))
-        .h_full()
-        .bg(palette.rail)
-        .overflow_y_scroll()
-        .py_3()
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap_2()
-        .child(home)
-        .children(rail.unread_dms.iter().map(|dm| {
-            let channel = dm.channel;
-            let on_open_dm = on_open_dm.clone();
-            rail_button(
-                ElementId::Name(format!("unread-dm-{channel}").into()),
-                dm.name.clone(),
-                RailState {
-                    selected: false,
-                    radius: icon_radius(false),
-                    unread: false,
-                    mentions: dm.mentions,
-                },
-                div().size_full().child(
-                    img(dm.avatar_url.clone())
-                        .size_full()
-                        .rounded_full()
-                        .object_fit(ObjectFit::Cover),
-                ),
-                move |window, cx| on_open_dm(channel, window, cx),
-            )
-        }))
-        .child(
-            div()
-                .w(px(32.))
-                .h(px(2.))
-                .rounded_full()
-                .bg(palette.divider),
-        )
-        .children(children)
-}
-
 /// Icons are circles that become rounded squares when selected.
 fn icon_radius(selected: bool) -> Pixels {
     if selected {
@@ -329,9 +115,13 @@ fn icon_radius(selected: bool) -> Pixels {
 
 /// A server's icon, or its acronym when it has none. Images need their own
 /// rounding: a parent's `overflow_hidden` only clips to a rectangle.
-fn guild_face(item: &RailItem, selected: bool, radius: Pixels) -> Div {
+fn guild_face(item: &RailItem, selected: bool, radius: Pixels, animate: bool) -> Div {
     let palette = palette();
-    match item.icon_url.clone() {
+    let icon = match &item.animated_icon_url {
+        Some(animated) if animate => Some(animated.clone()),
+        _ => item.icon_url.clone(),
+    };
+    match icon {
         Some(url) => div().size_full().child(
             img(url)
                 .size_full()
@@ -457,6 +247,8 @@ pub struct RailView {
     on_toggle_folder: OnToggleFolder,
     on_open_dm: OnOpenDm,
     menu: MenuFor,
+    /// The server under the pointer, whose animated icon plays.
+    hovered: Option<Snowflake>,
     _subscription: Subscription,
 }
 
@@ -498,8 +290,236 @@ impl RailView {
             on_toggle_folder,
             on_open_dm,
             menu,
+            hovered: None,
             _subscription: subscription,
         }
+    }
+
+    fn render_rail(&self, cx: &Context<Self>) -> impl IntoElement {
+        let (rail, selected, expanded) = (&self.rail, self.selected, &self.expanded);
+        let (on_select, on_toggle_folder, on_open_dm, menu) = (
+            self.on_select.clone(),
+            self.on_toggle_folder.clone(),
+            self.on_open_dm.clone(),
+            self.menu.clone(),
+        );
+        let hovered = self.hovered;
+        let palette = palette();
+        let home = rail_button(
+            "home",
+            "Direct Messages".into(),
+            RailState {
+                selected: selected.is_none(),
+                radius: icon_radius(selected.is_none()),
+                unread: false,
+                mentions: rail.home_mentions,
+            },
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(if selected.is_none() {
+                    palette.accent
+                } else {
+                    palette.input
+                })
+                .child(svg().path(crate::assets::LOGO).size(px(28.)).text_color(
+                    if selected.is_none() {
+                        gpui_kit::white()
+                    } else {
+                        palette.text
+                    },
+                )),
+            {
+                let on_select = on_select.clone();
+                move |window, cx| on_select(None, window, cx)
+            },
+        );
+
+        let guild_button = |item: &RailItem| {
+            let id = item.id;
+            let on_select = on_select.clone();
+            let is_selected = selected == Some(id);
+            let radius = icon_radius(is_selected);
+            rail_button(
+                ElementId::Integer(id.0),
+                item.name.clone(),
+                RailState {
+                    selected: is_selected,
+                    radius,
+                    unread: item.unread,
+                    mentions: item.mentions,
+                },
+                guild_face(item, is_selected, radius, hovered == Some(id)),
+                move |window, cx| on_select(Some(id), window, cx),
+            )
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                if *hovered {
+                    this.hovered = Some(id);
+                } else if this.hovered == Some(id) {
+                    this.hovered = None;
+                } else {
+                    return;
+                }
+                cx.notify();
+            }))
+            .context_menu({
+                let menu = menu.clone();
+                move |popup, window, cx| menu(popup, id, window, cx)
+            })
+            .into_any_element()
+        };
+
+        let mut children: Vec<AnyElement> = Vec::new();
+        for entry in &rail.entries {
+            match entry {
+                RailEntry::Guild(id) => {
+                    if let Some(item) = rail.items.get(id) {
+                        children.push(guild_button(item));
+                    }
+                }
+                RailEntry::Folder {
+                    id,
+                    name,
+                    color,
+                    guilds,
+                } => {
+                    let items: Vec<&RailItem> =
+                        guilds.iter().filter_map(|g| rail.items.get(g)).collect();
+                    if items.is_empty() {
+                        continue;
+                    }
+                    let folder_color = color.map(hex).unwrap_or(palette.accent);
+                    // Uncoloured folders get a neutral backing, which reads in
+                    // both themes; tinting it with the accent turns pink in light.
+                    let (closed_bg, open_bg) = match color {
+                        Some(_) => (folder_color.opacity(0.3), folder_color.opacity(0.15)),
+                        None => (palette.input, palette.input.opacity(0.6)),
+                    };
+                    let is_expanded = expanded.contains(id);
+                    let unread = items.iter().any(|i| i.unread);
+                    let mentions = items.iter().map(|i| i.mentions).sum();
+                    let contains_selected = items.iter().any(|i| Some(i.id) == selected);
+                    let label: SharedString = name
+                        .clone()
+                        .filter(|n| !n.is_empty())
+                        .unwrap_or_else(|| {
+                            items
+                                .iter()
+                                .map(|i| i.name.to_string())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        })
+                        .into();
+                    let toggle = on_toggle_folder.clone();
+                    let folder_id = *id;
+                    let face = if is_expanded {
+                        div()
+                            .size_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(palette.input)
+                            .child(
+                                Icon::new(IconName::Folder)
+                                    .size_6()
+                                    .text_color(folder_color),
+                            )
+                    } else {
+                        // A 2×2 preview of the first four servers.
+                        div()
+                            .size_full()
+                            .p(px(6.))
+                            .bg(closed_bg)
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(4.))
+                            .children(items.iter().take(4).map(|item| {
+                                guild_face(item, false, px(8.), false)
+                                    .size(px(16.))
+                                    .rounded_full()
+                                    .overflow_hidden()
+                                    .text_xs()
+                            }))
+                    };
+                    // Folders are always rounded squares, like Discord's.
+                    let header = rail_button(
+                        ElementId::Name(format!("folder-{folder_id}").into()),
+                        label,
+                        RailState {
+                            selected: contains_selected && !is_expanded,
+                            radius: px(16.),
+                            unread: unread && !is_expanded,
+                            mentions: if is_expanded { 0 } else { mentions },
+                        },
+                        face,
+                        move |window, cx| toggle(folder_id, window, cx),
+                    );
+                    if is_expanded {
+                        children.push(
+                            div()
+                                .w(px(56.))
+                                .py_1()
+                                .rounded(px(16.))
+                                .bg(open_bg)
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .gap_2()
+                                .child(header)
+                                .children(items.into_iter().map(&guild_button))
+                                .into_any_element(),
+                        );
+                    } else {
+                        children.push(header.into_any_element());
+                    }
+                }
+            }
+        }
+
+        div()
+            .id("guild-rail")
+            .flex_none()
+            .w(px(72.))
+            .h_full()
+            .bg(palette.rail)
+            .overflow_y_scroll()
+            .py_3()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_2()
+            .child(home)
+            .children(rail.unread_dms.iter().map(|dm| {
+                let channel = dm.channel;
+                let on_open_dm = on_open_dm.clone();
+                rail_button(
+                    ElementId::Name(format!("unread-dm-{channel}").into()),
+                    dm.name.clone(),
+                    RailState {
+                        selected: false,
+                        radius: icon_radius(false),
+                        unread: false,
+                        mentions: dm.mentions,
+                    },
+                    div().size_full().child(
+                        img(dm.avatar_url.clone())
+                            .size_full()
+                            .rounded_full()
+                            .object_fit(ObjectFit::Cover),
+                    ),
+                    move |window, cx| on_open_dm(channel, window, cx),
+                )
+            }))
+            .child(
+                div()
+                    .w(px(32.))
+                    .h(px(2.))
+                    .rounded_full()
+                    .bg(palette.divider),
+            )
+            .children(children)
     }
 
     /// Mirrors the workspace's selection and open folders.
@@ -518,15 +538,7 @@ impl RailView {
 }
 
 impl Render for RailView {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        render_rail(
-            &self.rail,
-            self.selected,
-            &self.expanded,
-            self.on_select.clone(),
-            self.on_toggle_folder.clone(),
-            self.on_open_dm.clone(),
-            self.menu.clone(),
-        )
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.render_rail(cx)
     }
 }

@@ -115,7 +115,7 @@ impl Render for ProfileCard {
         let banner_url = user
             .banner
             .as_deref()
-            .map(|hash| crabcord_api::cdn::user_banner(user.id, hash, 600));
+            .map(|hash| crabcord_api::cdn::user_banner(user.id, hash, 600, true));
 
         let roles: Vec<_> = self
             .guild
@@ -198,7 +198,7 @@ impl Render for ProfileCard {
                             .rounded_full()
                             .border_4()
                             .border_color(palette.sidebar)
-                            .child(avatar(user.avatar_url(160), px(80.), Some(status))),
+                            .child(avatar(user.animated_avatar_url(160), px(80.), Some(status))),
                     )
                     .child(
                         div()
