@@ -8,6 +8,7 @@ mod emoji_picker;
 mod forum;
 mod friends;
 mod guild_rail;
+mod image_cache;
 mod invites;
 mod login;
 mod markdown;
@@ -44,6 +45,8 @@ enum Screen {
 /// The root view: shows the login screen until a session exists.
 pub struct CrabCordApp {
     screen: Screen,
+    /// Every image in the window loads through this bounded cache.
+    images: Entity<image_cache::LruImageCache>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -51,6 +54,7 @@ impl CrabCordApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
             screen: Screen::Starting,
+            images: image_cache::LruImageCache::new(cx),
             _subscriptions: Vec::new(),
         };
         match Accounts::load().active_token() {
@@ -162,7 +166,7 @@ impl Render for CrabCordApp {
             Screen::Login(login) => login.clone().into_any_element(),
             Screen::Main(workspace) => workspace.clone().into_any_element(),
         };
-        div()
+        image_cache(self.images.clone())
             .size_full()
             .bg(palette.rail)
             .text_color(palette.text)

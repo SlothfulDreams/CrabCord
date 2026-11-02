@@ -1,0 +1,118 @@
+//! A size-bounded image cache. GPUI's default keeps every decoded image
+//! (and its GPU texture) for the life of the app, which grows without limit
+//! while scrolling image-heavy channels. This one evicts the least recently
+//! drawn images once their decoded size passes a budget.
+
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+use std::sync::Arc;
+
+use gpui_kit::*;
+
+/// Decoded pixels kept around, in bytes.
+const BUDGET: usize = 256 * 1024 * 1024;
+
+/// Images loaded in the most recent this-many `load` calls are never
+/// evicted, so nothing on screen disappears. A frame asks for each visible
+/// image once, and far fewer than this are ever visible together.
+const PROTECTED_LOADS: u64 = 1024;
+
+struct Entry {
+    item: ImageCacheItem,
+    /// The `clock` value of the last `load` that asked for it.
+    last_used: u64,
+    /// Decoded size, once loaded.
+    bytes: Option<usize>,
+}
+
+pub struct LruImageCache {
+    entries: HashMap<u64, Entry>,
+    clock: u64,
+    total: usize,
+}
+
+impl LruImageCache {
+    pub fn new(cx: &mut App) -> Entity<Self> {
+        let cache = cx.new(|_| Self {
+            entries: HashMap::new(),
+            clock: 0,
+            total: 0,
+        });
+        cx.observe_release(&cache, |cache, cx| {
+            for entry in std::mem::take(&mut cache.entries).into_values() {
+                if let Some(Ok(image)) = entry.item.get() {
+                    cx.drop_image(image, None);
+                }
+            }
+        })
+        .detach();
+        cache
+    }
+
+    /// Drops the least recently used images until the decoded total fits.
+    fn evict(&mut self, window: &mut Window, cx: &mut App) {
+        if self.total <= BUDGET {
+            return;
+        }
+        let protected_after = self.clock.saturating_sub(PROTECTED_LOADS);
+        let mut candidates: Vec<(u64, u64)> = self
+            .entries
+            .iter()
+            .filter(|(_, e)| e.bytes.is_some() && e.last_used < protected_after)
+            .map(|(key, e)| (e.last_used, *key))
+            .collect();
+        candidates.sort_unstable();
+        for (_, key) in candidates {
+            if self.total <= BUDGET {
+                break;
+            }
+            let Some(entry) = self.entries.remove(&key) else {
+                continue;
+            };
+            self.total -= entry.bytes.unwrap_or(0);
+            if let Some(Ok(image)) = entry.item.get() {
+                cx.drop_image(image, Some(window));
+            }
+        }
+    }
+}
+
+fn decoded_size(image: &RenderImage) -> usize {
+    (0..image.frame_count())
+        .map(|frame| {
+            let size = image.size(frame);
+            size.width.0 as usize * size.height.0 as usize * 4
+        })
+        .sum()
+}
+
+impl ImageCache for LruImageCache {
+    fn load(
+        &mut self,
+        resource: &Resource,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
+        let mut hasher = DefaultHasher::new();
+        resource.hash(&mut hasher);
+        let key = hasher.finish();
+
+        self.clock += 1;
+        let entry = self.entries.entry(key).or_insert_with(|| Entry {
+            item: ImageCacheItem::new(resource, cx),
+            last_used: 0,
+            bytes: None,
+        });
+        entry.last_used = self.clock;
+        let result = entry.item.use_image(window);
+        if entry.bytes.is_none()
+            && let Some(Ok(image)) = &result
+        {
+            let bytes = decoded_size(image);
+            entry.bytes = Some(bytes);
+            self.total += bytes;
+            self.evict(window, cx);
+        }
+        result
+    }
+}
