@@ -318,13 +318,14 @@ impl ChatView {
 
     fn watch_typing(&mut self, cx: &mut Context<Self>) {
         cx.notify();
-        // Re-render once a second while anyone is typing so the indicator expires.
+        // Re-render while anyone is typing so the dots step and the
+        // indicator expires.
         if self._typing_refresh.is_some() {
             return;
         }
         self._typing_refresh = Some(cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(Duration::from_secs(1)).await;
+                cx.background_executor().timer(TYPING_REFRESH).await;
                 let still_typing = this
                     .update(cx, |this, cx| {
                         cx.notify();
@@ -2206,20 +2207,25 @@ impl ChatView {
     }
 }
 
-/// Three dots pulsing in turn, shown while someone types.
+/// How often the typing indicator redraws.
+const TYPING_REFRESH: Duration = Duration::from_millis(400);
+
+/// Three dots lighting up in turn while someone types. They step with the
+/// typing refresh rather than animating every frame, which would redraw the
+/// whole chat continuously in busy channels.
 fn typing_dots() -> impl IntoElement {
-    let color = palette().text_muted;
+    let palette = palette();
+    let step = (std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        / TYPING_REFRESH.as_millis()) as usize;
     div().flex().gap(px(3.)).children((0..3).map(move |index| {
-        div().size(px(5.)).rounded_full().bg(color).with_animation(
-            ElementId::Name(format!("typing-dot-{index}").into()),
-            Animation::new(Duration::from_millis(1200)).repeat(),
-            move |dot, delta| {
-                // Each dot peaks a third of a cycle after the previous one.
-                let phase = (delta + 1.0 - index as f32 / 3.0) % 1.0;
-                let brightness = 1.0 - (phase * 2.0 - 1.0).abs();
-                dot.opacity(0.3 + 0.7 * brightness)
-            },
-        )
+        div()
+            .size(px(5.))
+            .rounded_full()
+            .bg(palette.text_muted)
+            .opacity(if step % 3 == index { 1.0 } else { 0.35 })
     }))
 }
 
