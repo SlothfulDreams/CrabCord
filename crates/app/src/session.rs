@@ -851,9 +851,7 @@ impl Session {
             return;
         };
         self.voice_settings.control.release_ptt();
-        for (_, image) in call.videos.drain() {
-            cx.drop_image(image, None);
-        }
+        release_video(&mut call, cx);
         self._voice_events = None;
         self.gateway.send(Command::UpdateVoiceState {
             guild_id: call.guild_id,
@@ -916,7 +914,9 @@ impl Session {
                 }
                 None => {
                     // Disconnected elsewhere.
-                    self.voice = None;
+                    if let Some(mut call) = self.voice.take() {
+                        release_video(&mut call, cx);
+                    }
                     self.voice_settings.control.release_ptt();
                     self._voice_events = None;
                     cx.notify();
@@ -959,10 +959,14 @@ impl Session {
             while let Some(event) = events.recv().await {
                 let alive = this.update(cx, |this, cx| {
                     let me = this.store.my_id();
-                    let keep = this
-                        .voice
-                        .as_mut()
-                        .is_some_and(|call| call.apply(event, me));
+                    let Some(call) = this.voice.as_mut() else {
+                        return false;
+                    };
+                    let keep = call.apply(event, me);
+                    // Each video frame replaces the last; free the old ones.
+                    for image in call.retired.drain(..) {
+                        cx.drop_image(image, None);
+                    }
                     cx.notify();
                     keep
                 });
@@ -1384,5 +1388,13 @@ async fn resolve_assets(
         if let Some(resolved) = cache.resolve(application, &value) {
             assets.insert(key.to_owned(), serde_json::Value::String(resolved));
         }
+    }
+}
+
+/// Frees the textures of a call's video frames, shown and replaced.
+fn release_video(call: &mut VoiceCall, cx: &mut App) {
+    let retired = call.retired.drain(..);
+    for image in call.videos.drain().map(|(_, image)| image).chain(retired) {
+        cx.drop_image(image, None);
     }
 }
