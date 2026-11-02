@@ -37,6 +37,8 @@ fn bind_slider(
     let control = control.clone();
     cx.subscribe(slider, move |_, _, event: &SliderEvent, cx| match event {
         SliderEvent::Change(value) => {
+            // Applied to a scratch copy: only the audio thread changes until
+            // release, so dragging doesn't rewrite the settings file.
             let mut preview = AppSettings::get(cx).clone();
             apply(&mut preview, &control, value.start());
             cx.notify();
