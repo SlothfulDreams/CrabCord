@@ -53,6 +53,9 @@ pub struct EmojiPicker {
     search: Entity<InputState>,
     items: Vec<PickerEmoji>,
     rows: Vec<PickerRow>,
+    scroll: UniformListScrollHandle,
+    /// The emoji under the pointer, named in the footer.
+    hovered: Option<usize>,
     _subscription: Subscription,
 }
 
@@ -86,6 +89,8 @@ impl EmojiPicker {
             search,
             items: Vec::new(),
             rows: Vec::new(),
+            scroll: UniformListScrollHandle::new(),
+            hovered: None,
             _subscription: subscription,
         };
         this.refresh(cx);
@@ -96,6 +101,7 @@ impl EmojiPicker {
         let query = self.search.read(cx).value().trim().to_lowercase();
         self.items = search_emoji(&self.session.read(cx).store, self.guild, &query, usize::MAX);
         self.rows = layout_rows(&self.items);
+        self.hovered = None;
         cx.notify();
     }
 }
@@ -117,6 +123,18 @@ fn layout_rows(items: &[PickerEmoji]) -> Vec<PickerRow> {
         start = end;
     }
     rows
+}
+
+/// An emoji's picture (custom) or glyph (unicode) at `size`.
+fn emoji_face(item: &PickerEmoji, size: Pixels) -> AnyElement {
+    match item.emoji.url(64) {
+        Some(url) => img(url).size(size).into_any_element(),
+        None => div()
+            .text_size(size * 0.85)
+            .font_family(EMOJI_FONT)
+            .child(item.emoji.name.clone().unwrap_or_default())
+            .into_any_element(),
+    }
 }
 
 fn group_name(group: emojis::Group) -> &'static str {
@@ -224,16 +242,9 @@ impl Render for EmojiPicker {
                         div().flex().children(
                             this.items[start..end].iter().cloned().enumerate().map(
                                 |(offset, item)| {
-                                    let face: AnyElement = match item.emoji.url(64) {
-                                        Some(url) => img(url).size(px(28.)).into_any_element(),
-                                        None => div()
-                                            .text_2xl()
-                                            .font_family(EMOJI_FONT)
-                                            .child(item.emoji.name.clone().unwrap_or_default())
-                                            .into_any_element(),
-                                    };
+                                    let index = start + offset;
                                     div()
-                                        .id(ElementId::Integer((start + offset) as u64))
+                                        .id(ElementId::Integer(index as u64))
                                         .size(px(CELL))
                                         .flex()
                                         .items_center()
@@ -241,7 +252,15 @@ impl Render for EmojiPicker {
                                         .rounded_md()
                                         .cursor_pointer()
                                         .hover(|s| s.bg(palette.hover))
-                                        .child(face)
+                                        .child(emoji_face(&item, px(28.)))
+                                        .on_hover(cx.listener(
+                                            move |this, hovered: &bool, _, cx| {
+                                                if *hovered && this.hovered != Some(index) {
+                                                    this.hovered = Some(index);
+                                                    cx.notify();
+                                                }
+                                            },
+                                        ))
                                         .on_click(cx.listener(move |_, _, _, cx| {
                                             cx.emit(PickerEvent::Picked(item.clone()))
                                         }))
@@ -252,11 +271,60 @@ impl Render for EmojiPicker {
                     .collect()
             }),
         )
+        .track_scroll(&self.scroll)
         .h_full();
+
+        // One button per section, showing its first emoji, that scrolls to it.
+        let sections = self.rows.iter().enumerate().filter_map(|(row, entry)| {
+            let PickerRow::Header(title) = entry else {
+                return None;
+            };
+            let Some(PickerRow::Emoji(first)) = self.rows.get(row + 1) else {
+                return None;
+            };
+            let item = &self.items[first.start];
+            let scroll = self.scroll.clone();
+            Some(
+                div()
+                    .id(ElementId::Name(format!("section-{row}").into()))
+                    .size(px(32.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(palette.hover))
+                    .child(emoji_face(item, px(22.)))
+                    .tooltip({
+                        let title = title.clone();
+                        move |window, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new(title.clone())
+                                .build(window, cx)
+                        }
+                    })
+                    .on_click(move |_, _, _| scroll.scroll_to_item(row, ScrollStrategy::Top)),
+            )
+        });
+        let footer = self.hovered.and_then(|i| self.items.get(i)).map(|item| {
+            div()
+                .flex_none()
+                .h(px(36.))
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(emoji_face(item, px(24.)))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(format!(":{}:", item.name)),
+                )
+        });
 
         div()
             .id("emoji-picker")
-            .w(px(CELL * COLUMNS as f32 + 24.))
+            .w(px(CELL * COLUMNS as f32 + 24. + 40.))
             .h(px(420.))
             .p_3()
             .rounded_lg()
@@ -275,6 +343,25 @@ impl Render for EmojiPicker {
                 }
             }))
             .child(Input::new(&self.search))
-            .child(div().flex_1().min_h_0().child(list))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("emoji-sections")
+                            .flex_none()
+                            .w(px(32.))
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .overflow_y_scroll()
+                            .children(sections),
+                    )
+                    .child(div().flex_1().min_w_0().child(list)),
+            )
+            .children(footer)
     }
 }
