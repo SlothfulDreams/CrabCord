@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Local, Utc};
 use crabcord_api::models::invite_codes;
 use crabcord_api::models::{
-    Attachment, Message, MessageReference, MessageType, Reaction, SnapshotMessage, StickerItem,
+    Attachment, ChannelType, Message, MessageReference, MessageType, Reaction, SnapshotMessage,
+    StickerItem,
 };
 use crabcord_api::{CreateMessage, Permissions, Snowflake};
 use crabcord_store::{Change, Store};
@@ -610,11 +611,20 @@ fn history_start(store: &Store, channel: Snowflake, more: bool) -> impl IntoElem
             .text_color(palette.text_faint)
             .child("Loading…");
     }
-    let (title, subtitle) = match store.channels.get(&channel) {
-        Some(c) if c.kind.is_private() => (
-            store.private_channel_name(c),
-            "This is the beginning of your direct message history.".to_owned(),
-        ),
+    let target = store.channels.get(&channel);
+    let dm_avatar = target
+        .filter(|c| c.kind.is_private())
+        .map(|c| super::sidebar::private_channel_avatar(store, c).0);
+    let (title, subtitle) = match target {
+        Some(c) if c.kind.is_private() => {
+            let name = store.private_channel_name(c);
+            let subtitle = if c.kind == ChannelType::GroupDm {
+                format!("Welcome to the beginning of the {name} group.")
+            } else {
+                format!("This is the beginning of your direct message history with {name}.")
+            };
+            (name, subtitle)
+        }
         Some(c) => {
             let name = c.name.clone().unwrap_or_default();
             (
@@ -631,6 +641,9 @@ fn history_start(store: &Store, channel: Snowflake, more: bool) -> impl IntoElem
         .flex()
         .flex_col()
         .gap_1()
+        .when_some(dm_avatar, |s, url| {
+            s.child(div().mb_3().child(avatar(url, px(80.), None)))
+        })
         .child(div().text_3xl().font_weight(FontWeight::BOLD).child(title))
         .child(div().text_color(palette.text_muted).child(subtitle))
 }
@@ -1773,9 +1786,8 @@ impl ChatView {
         let palette = palette();
         let store = self.store(cx);
         let channel = store.channels.get(&self.channel);
-        let show_members_button = channel.is_some_and(|c| {
-            c.guild_id.is_some() || c.kind == crabcord_api::models::ChannelType::GroupDm
-        });
+        let show_members_button =
+            channel.is_some_and(|c| c.guild_id.is_some() || c.kind == ChannelType::GroupDm);
         let dm_avatar = channel
             .filter(|c| c.kind.is_private())
             .map(|c| super::sidebar::private_channel_avatar(store, c));
