@@ -1535,7 +1535,58 @@ fn render_attachment(attachment: &Attachment) -> AnyElement {
             })
             .into_any_element();
     }
+    let url = attachment.url.clone();
+    let id = ElementId::Name(format!("attachment-{}", attachment.id).into());
+    if attachment.is_video()
+        && !attachment.is_spoiler()
+        && let (Some(w), Some(h)) = (attachment.width, attachment.height)
+    {
+        // CrabCord can't play video inline; show the poster frame Discord's
+        // media proxy renders, and open the file on click.
+        let (width, height) = fit(w, h, 400, 300);
+        return div()
+            .id(id)
+            .relative()
+            .w(px(width as f32))
+            .h(px(height as f32))
+            .rounded_md()
+            .overflow_hidden()
+            .bg(palette.input)
+            .cursor_pointer()
+            .child(
+                img(proxied_image(
+                    &attachment.proxy_url,
+                    (width, height),
+                    (w, h),
+                ))
+                .size_full()
+                .rounded_md(),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .size(px(48.))
+                            .rounded_full()
+                            .bg(gpui_kit::black().opacity(0.6))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_color(gpui_kit::white())
+                            .child(Icon::new(IconName::Play).size_6()),
+                    ),
+            )
+            .tooltip(tip("Open video"))
+            .on_click(move |_, _, cx| cx.open_url(&url))
+            .into_any_element();
+    }
     div()
+        .id(id)
         .max_w(px(420.))
         .p_3()
         .rounded_md()
@@ -1543,19 +1594,33 @@ fn render_attachment(attachment: &Attachment) -> AnyElement {
         .border_1()
         .border_color(palette.divider)
         .flex()
-        .flex_col()
+        .items_center()
+        .gap_3()
+        .cursor_pointer()
         .child(
-            div()
-                .text_color(palette.link)
-                .truncate()
-                .child(attachment.filename.clone()),
+            Icon::new(IconName::File)
+                .size_8()
+                .text_color(palette.text_muted),
         )
         .child(
             div()
-                .text_xs()
-                .text_color(palette.text_faint)
-                .child(format_size(attachment.size)),
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .text_color(palette.link)
+                        .truncate()
+                        .child(attachment.filename.clone()),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(palette.text_faint)
+                        .child(format_size(attachment.size)),
+                ),
         )
+        .on_click(move |_, _, cx| cx.open_url(&url))
         .into_any_element()
 }
 

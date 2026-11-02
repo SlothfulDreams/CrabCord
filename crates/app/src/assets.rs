@@ -30,6 +30,7 @@ gpui_kit::assets::icon_assets!(
         PhoneOff,
         Pencil,
         Pin,
+        Play,
         Plus,
         Reply,
         Search,
