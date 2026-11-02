@@ -199,7 +199,7 @@ impl SidebarView {
         cx: &mut Context<Self>,
     ) -> Self {
         let subscriptions = [
-            cx.subscribe(&session, |this, _, event: &SessionEvent, cx| {
+            cx.subscribe(&session, |this, session, event: &SessionEvent, cx| {
                 let SessionEvent::Changed(change) = event else {
                     return;
                 };
@@ -207,6 +207,12 @@ impl SidebarView {
                     Change::Typing(_) | Change::Members(_) | Change::MemberList(_) => false,
                     // Only the DM list shows statuses.
                     Change::Presences => this.selection.guild.is_none(),
+                    // Unread marks and mention counts of the listed channels.
+                    Change::Messages(channel) | Change::ReadState(channel) => {
+                        let store = &session.read(cx).store;
+                        store.channels.get(channel).map(|c| c.guild_id)
+                            == Some(this.selection.guild)
+                    }
                     _ => true,
                 };
                 if relevant {
