@@ -88,6 +88,9 @@ impl ForumView {
                 match result {
                     Ok(page) => {
                         this.has_more = page.has_more;
+                        this.session.update(cx, |session, _| {
+                            session.store.remember_users(&page.first_messages)
+                        });
                         for message in page.first_messages {
                             this.first_messages.insert(message.channel_id, message);
                         }
@@ -166,10 +169,13 @@ impl ForumView {
         let id = thread.id;
         let first = self.first_messages.get(&id);
         let guild = thread.guild_id;
-        let author = thread
-            .owner_id
-            .map(|owner| store.display_name(guild, owner))
-            .unwrap_or_default();
+        let author = match first {
+            Some(message) => store.author_name(message),
+            None => thread
+                .owner_id
+                .map(|owner| store.display_name(guild, owner))
+                .unwrap_or_default(),
+        };
         let preview: String = first
             .map(|m| {
                 m.content
