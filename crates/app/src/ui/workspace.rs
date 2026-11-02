@@ -608,6 +608,8 @@ impl Workspace {
             self.session.update(cx, |s, cx| s.join_voice(channel, cx));
         }
         if self.current_channel(cx) == Some(channel) {
+            // Still redraw: this may be leaving the Friends page for it.
+            cx.notify();
             return;
         }
         self.last_channel.insert(guild, channel);
