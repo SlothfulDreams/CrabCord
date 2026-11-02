@@ -116,7 +116,9 @@ pub struct ChatView {
     /// Waiting for the newest page, to scroll to it once it lands.
     returning_to_present: bool,
     _subscriptions: Vec<Subscription>,
-    _typing_refresh: Option<Task<()>>,
+    /// The message rows, drawn as their own view.
+    messages: Entity<MessageList>,
+    typing: Entity<TypingIndicator>,
 }
 
 impl ChatView {
@@ -167,6 +169,8 @@ impl ChatView {
         });
 
         let subscriptions = vec![
+            // Anything that redraws the chat may change its rows.
+            cx.observe_self(|this, cx| this.messages.update(cx, |_, cx| cx.notify())),
             cx.subscribe_in(&composer, window, Self::on_composer_event),
             cx.subscribe(&search, |_, search, event: &InputEvent, cx| {
                 if let InputEvent::PressEnter { .. } = event {
@@ -204,7 +208,6 @@ impl ChatView {
                                 this.mark_read(cx);
                             }
                         }
-                        Change::Typing(id) if *id == this.channel => this.watch_typing(cx),
                         // Newly loaded members change author names and colours.
                         // Names, colours, roles, permissions and DM titles.
                         Change::Members(guild) | Change::Guild(guild)
@@ -216,7 +219,6 @@ impl ChatView {
                         | Change::Channels(_)
                         | Change::User
                         | Change::Relationships => cx.notify(),
-                        Change::ReadState(id) if *id == this.channel => cx.notify(),
                         Change::Ready => this.rebuild_rows(cx),
                         _ => {}
                     }
@@ -232,6 +234,12 @@ impl ChatView {
             .is_unread(channel)
             .then(|| store.read_states.get(&channel)?.last_message_id)
             .flatten();
+        let messages = {
+            let chat = cx.weak_entity();
+            let list = list.clone();
+            cx.new(|_| MessageList { chat, list })
+        };
+        let typing = cx.new(|cx| TypingIndicator::new(session.clone(), channel, cx));
         let mut this = Self {
             session,
             channel,
@@ -253,7 +261,8 @@ impl ChatView {
             unread_after,
             returning_to_present: false,
             _subscriptions: subscriptions,
-            _typing_refresh: None,
+            messages,
+            typing,
         };
         this.rebuild_rows(cx);
         this.mark_read(cx);
@@ -366,30 +375,6 @@ impl ChatView {
         self.rows
             .iter()
             .position(|row| matches!(row, Row::Message { id, .. } if *id == message))
-    }
-
-    fn watch_typing(&mut self, cx: &mut Context<Self>) {
-        cx.notify();
-        // Re-render while anyone is typing so the dots step and the
-        // indicator expires.
-        if self._typing_refresh.is_some() {
-            return;
-        }
-        self._typing_refresh = Some(cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(TYPING_REFRESH).await;
-                let still_typing = this
-                    .update(cx, |this, cx| {
-                        cx.notify();
-                        !this.store(cx).typing_users(this.channel).is_empty()
-                    })
-                    .unwrap_or(false);
-                if !still_typing {
-                    break;
-                }
-            }
-            this.update(cx, |this, _| this._typing_refresh = None).ok();
-        }));
     }
 
     fn on_composer_event(
@@ -1264,6 +1249,7 @@ impl ChatView {
         let text = state.value().to_string();
         let cursor = state.cursor();
         let previous = self.completion.take();
+        let had_completion = previous.is_some();
         self.completion = complete(self.store(cx), self.channel, &text, cursor).map(|mut c| {
             // Keep the highlighted row while the list stays the same length.
             if let Some(previous) = previous
@@ -1273,7 +1259,9 @@ impl ChatView {
             }
             c
         });
-        cx.notify();
+        if had_completion || self.completion.is_some() {
+            cx.notify();
+        }
     }
 
     fn accept_completion(
@@ -2376,13 +2364,103 @@ fn typing_text(store: &Store, guild: Option<Snowflake>, typing: &[Snowflake]) ->
     }
 }
 
+/// The message rows as their own cached view, so redraws of the header,
+/// composer or typing line don't rebuild every visible message. The chat
+/// keeps the rows' state and notifies this view whenever it changes.
+pub struct MessageList {
+    chat: WeakEntity<ChatView>,
+    list: ListState,
+}
+
+impl Render for MessageList {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let chat = self.chat.clone();
+        list(self.list.clone(), move |index, window, cx| {
+            chat.update(cx, |chat, cx| chat.render_row(index, window, cx))
+                .unwrap_or_else(|_| div().into_any_element())
+        })
+        .size_full()
+        .pb_2()
+    }
+}
+
+/// "Someone is typing…" under the composer, as its own view so its stepping
+/// dots don't redraw the chat.
+pub struct TypingIndicator {
+    session: Entity<Session>,
+    channel: Snowflake,
+    _refresh: Option<Task<()>>,
+    _subscription: Subscription,
+}
+
+impl TypingIndicator {
+    fn new(session: Entity<Session>, channel: Snowflake, cx: &mut Context<Self>) -> Self {
+        let subscription = cx.subscribe(&session, |this, _, event: &SessionEvent, cx| {
+            if let SessionEvent::Changed(Change::Typing(id)) = event
+                && *id == this.channel
+            {
+                this.watch(cx);
+            }
+        });
+        let mut this = Self {
+            session,
+            channel,
+            _refresh: None,
+            _subscription: subscription,
+        };
+        if !this.session.read(cx).store.typing_users(channel).is_empty() {
+            this.watch(cx);
+        }
+        this
+    }
+
+    /// Redraws while anyone is typing so the dots step and the indicator
+    /// expires.
+    fn watch(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+        if self._refresh.is_some() {
+            return;
+        }
+        self._refresh = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(TYPING_REFRESH).await;
+                let still_typing = this
+                    .update(cx, |this, cx| {
+                        cx.notify();
+                        let store = &this.session.read(cx).store;
+                        !store.typing_users(this.channel).is_empty()
+                    })
+                    .unwrap_or(false);
+                if !still_typing {
+                    break;
+                }
+            }
+            this.update(cx, |this, _| this._refresh = None).ok();
+        }));
+    }
+}
+
+impl Render for TypingIndicator {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = palette();
+        let store = &self.session.read(cx).store;
+        let guild = store.channels.get(&self.channel).and_then(|c| c.guild_id);
+        let text = typing_text(store, guild, &store.typing_users(self.channel));
+        div()
+            .h(px(24.))
+            .text_xs()
+            .text_color(palette.text_muted)
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .when(text.is_some(), |s| s.child(typing_dots()))
+            .children(text)
+    }
+}
+
 impl Render for ChatView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = palette();
-        let store = self.store(cx);
-        let guild = store.channels.get(&self.channel).and_then(|c| c.guild_id);
-        let typing_text = typing_text(store, guild, &store.typing_users(self.channel));
-
         div()
             .size_full()
             .flex()
@@ -2411,9 +2489,9 @@ impl Render for ChatView {
                 cx,
             ))
             .child(
-                list(self.list.clone(), cx.processor(Self::render_row))
-                    .flex_1()
-                    .pb_2(),
+                self.messages
+                    .clone()
+                    .cached(StyleRefinement::default().flex_1().min_h_0().w_full()),
             )
             .children(self.render_present_bar(cx))
             .child(
@@ -2421,17 +2499,7 @@ impl Render for ChatView {
                     .flex_none()
                     .px_4()
                     .child(self.render_composer(cx))
-                    .child(
-                        div()
-                            .h(px(24.))
-                            .text_xs()
-                            .text_color(palette.text_muted)
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .when(typing_text.is_some(), |s| s.child(typing_dots()))
-                            .children(typing_text),
-                    ),
+                    .child(self.typing.clone()),
             )
     }
 }
