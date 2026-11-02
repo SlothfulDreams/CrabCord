@@ -534,13 +534,25 @@ impl Session {
             let result =
                 on_tokio(async move { client.create_message(channel, request).await }).await;
             this.update(cx, |this, cx| {
-                if Self::report(result, cx).is_none() {
-                    let cache = this.store.messages_mut(channel);
-                    if let Some(pending) = cache.pending.iter_mut().find(|p| p.nonce == nonce) {
-                        pending.failed = true;
+                match Self::report(result, cx) {
+                    // Settle the send from the reply rather than waiting for
+                    // the gateway echo, which a reconnect can lose; the echo
+                    // is then a duplicate and ignored.
+                    Some(message) => {
+                        this.store
+                            .messages_mut(channel)
+                            .pending
+                            .retain(|p| p.nonce != nonce);
+                        this.store.apply(Event::MessageCreate(Box::new(message)));
                     }
-                    cx.emit(SessionEvent::Changed(Change::Messages(channel)));
+                    None => {
+                        let cache = this.store.messages_mut(channel);
+                        if let Some(pending) = cache.pending.iter_mut().find(|p| p.nonce == nonce) {
+                            pending.failed = true;
+                        }
+                    }
                 }
+                cx.emit(SessionEvent::Changed(Change::Messages(channel)));
             })
             .ok();
         })
