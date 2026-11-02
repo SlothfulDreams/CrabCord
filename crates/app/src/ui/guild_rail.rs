@@ -152,6 +152,12 @@ pub fn render_rail(
                     continue;
                 }
                 let folder_color = color.map(hex).unwrap_or(palette.accent);
+                // Uncoloured folders get a neutral backing, which reads in
+                // both themes; tinting it with the accent turns pink in light.
+                let (closed_bg, open_bg) = match color {
+                    Some(_) => (folder_color.opacity(0.3), folder_color.opacity(0.15)),
+                    None => (palette.input, palette.input.opacity(0.6)),
+                };
                 let is_expanded = expanded.contains(id);
                 let unread = items.iter().any(|i| i.unread);
                 let mentions = items.iter().map(|i| i.mentions).sum();
@@ -186,7 +192,7 @@ pub fn render_rail(
                     div()
                         .size_full()
                         .p(px(6.))
-                        .bg(folder_color.opacity(0.3))
+                        .bg(closed_bg)
                         .flex()
                         .flex_wrap()
                         .gap(px(4.))
@@ -217,7 +223,7 @@ pub fn render_rail(
                             .w(px(56.))
                             .py_1()
                             .rounded(px(16.))
-                            .bg(folder_color.opacity(0.15))
+                            .bg(open_bg)
                             .flex()
                             .flex_col()
                             .items_center()
