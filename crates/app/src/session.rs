@@ -728,8 +728,8 @@ impl Session {
     }
 
     pub fn toggle_mute(&mut self, cx: &mut Context<Self>) {
+        let muted = !self.voice_settings.muted();
         let control = &self.voice_settings.control;
-        let muted = !control.muted.load(Ordering::Relaxed);
         control.muted.store(muted, Ordering::Relaxed);
         // Unmuting while deafened also undeafens, as users expect.
         if !muted {

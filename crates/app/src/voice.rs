@@ -186,8 +186,9 @@ impl VoiceSettings {
         }
     }
 
+    /// Whether the mic is off, which deafening implies.
     pub fn muted(&self) -> bool {
-        self.control.muted.load(Ordering::Relaxed)
+        self.control.muted.load(Ordering::Relaxed) || self.deafened()
     }
 
     pub fn deafened(&self) -> bool {
