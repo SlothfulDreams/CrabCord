@@ -46,10 +46,16 @@ gpui_kit::assets::icon_assets!(
     ]
 );
 
+/// The CrabCord glyph (the app icon without its tile), tinted like an icon.
+pub const LOGO: &str = "icons/crabcord.svg";
+
 pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if path == LOGO {
+            return Ok(Some(Cow::Borrowed(include_bytes!("../icons/crabcord.svg"))));
+        }
         if let Some(bytes) = AppIcons.load(path)? {
             return Ok(Some(bytes));
         }

@@ -97,11 +97,13 @@ pub fn render_rail(
             } else {
                 palette.input
             })
-            .child(
-                Icon::new(IconName::MessageCircle)
-                    .size_6()
-                    .text_color(palette.text),
-            ),
+            .child(svg().path(crate::assets::LOGO).size(px(28.)).text_color(
+                if selected.is_none() {
+                    gpui_kit::white()
+                } else {
+                    palette.text
+                },
+            )),
         {
             let on_select = on_select.clone();
             move |window, cx| on_select(None, window, cx)
