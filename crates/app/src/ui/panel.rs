@@ -38,9 +38,19 @@ enum State {
     Loaded {
         messages: Vec<Message>,
         total: Option<u32>,
+        /// Whether another page can be requested.
+        more: bool,
+        loading_more: bool,
     },
     Failed(String),
 }
+
+/// A page of results, the total count search reports, and whether the
+/// page was full.
+type Page = (Vec<Message>, Option<u32>, bool);
+
+/// Results per page for search and mentions.
+const PAGE_SIZE: usize = 25;
 
 pub struct MessagePanel {
     session: Entity<Session>,
@@ -104,34 +114,77 @@ impl MessagePanel {
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
+        self.state = State::Loading;
+        self.fetch(Vec::new(), cx);
+    }
+
+    fn load_more(&mut self, cx: &mut Context<Self>) {
+        let State::Loaded {
+            messages,
+            loading_more,
+            ..
+        } = &mut self.state
+        else {
+            return;
+        };
+        if *loading_more {
+            return;
+        }
+        *loading_more = true;
+        let loaded = messages.clone();
+        self.fetch(loaded, cx);
+    }
+
+    /// Requests the page after `loaded` and appends it.
+    fn fetch(&mut self, loaded: Vec<Message>, cx: &mut Context<Self>) {
         let client = self.session.read(cx).client.clone();
         let kind = self.kind.clone();
-        self.state = State::Loading;
+        let offset = loaded.len();
+        let before = loaded.last().map(|m| m.id);
         self._load = Some(cx.spawn(async move |this, cx| {
-            let result = on_tokio(async move {
+            let result: crabcord_api::Result<Page> = on_tokio(async move {
                 match kind {
-                    PanelKind::Pins(channel) => {
-                        client.pinned_messages(channel).await.map(|m| (m, None))
-                    }
-                    PanelKind::Mentions => client.recent_mentions(None).await.map(|m| (m, None)),
-                    PanelKind::Search { scope, query } => {
+                    PanelKind::Pins(channel) => client
+                        .pinned_messages(channel)
+                        .await
+                        .map(|m| (m, None, false)),
+                    PanelKind::Mentions => client.recent_mentions(before).await.map(|m| {
+                        let full = m.len() == PAGE_SIZE;
+                        (m, None, full)
+                    }),
+                    PanelKind::Search { scope, mut query } => {
+                        query.offset = offset as u32;
                         client.search_messages(scope, &query).await.map(|results| {
                             let total = results.total_results;
-                            (
-                                results.messages.into_iter().flatten().collect(),
-                                Some(total),
-                            )
+                            let page: Vec<Message> =
+                                results.messages.into_iter().flatten().collect();
+                            let more = !page.is_empty() && offset + page.len() < total as usize;
+                            (page, Some(total), more)
                         })
                     }
                 }
             })
             .await;
             this.update(cx, |this, cx| {
+                // A failed extra page leaves the loaded ones, retryable.
+                if let (Err(err), State::Loaded { loading_more, .. }) = (&result, &mut this.state) {
+                    tracing::warn!("loading more results failed: {err}");
+                    *loading_more = false;
+                    cx.notify();
+                    return;
+                }
                 this.state = match result {
-                    Ok((messages, total)) => {
+                    Ok((page, total, more)) => {
                         this.session
-                            .update(cx, |session, _| session.store.remember_users(&messages));
-                        State::Loaded { messages, total }
+                            .update(cx, |session, _| session.store.remember_users(&page));
+                        let mut messages = loaded;
+                        messages.extend(page);
+                        State::Loaded {
+                            messages,
+                            total,
+                            more,
+                            loading_more: false,
+                        }
                     }
                     Err(err) => State::Failed(err.to_string()),
                 };
@@ -147,6 +200,9 @@ impl MessagePanel {
             PanelKind::Pins(_) => "Pinned Messages".to_owned(),
             PanelKind::Mentions => "Mentions".to_owned(),
             PanelKind::Search { query, .. } => match &self.state {
+                // Discord can count hits it then doesn't return.
+                State::Loaded { messages, .. } if messages.is_empty() => "No Results".to_owned(),
+                State::Loaded { total: Some(1), .. } => "1 Result".to_owned(),
                 State::Loaded {
                     total: Some(total), ..
                 } => format!("{total} Results"),
@@ -272,10 +328,39 @@ impl Render for MessagePanel {
                     PanelKind::Search { .. } => "No results found.",
                 })
                 .into_any_element(),
-            State::Loaded { messages, .. } => div()
+            State::Loaded {
+                messages,
+                more,
+                loading_more,
+                ..
+            } => div()
                 .flex()
                 .flex_col()
                 .children(messages.iter().map(|m| self.render_result(store, m, cx)))
+                .when(*more, |s| {
+                    s.child(
+                        div()
+                            .id("load-more")
+                            .m_2()
+                            .p_2()
+                            .rounded_md()
+                            .flex()
+                            .justify_center()
+                            .text_sm()
+                            .text_color(palette.text_muted)
+                            .bg(palette.hover)
+                            .when(!*loading_more, |s| {
+                                s.cursor_pointer()
+                                    .hover(|s| s.text_color(palette.text))
+                                    .on_click(cx.listener(|this, _, _, cx| this.load_more(cx)))
+                            })
+                            .child(if *loading_more {
+                                "Loading…"
+                            } else {
+                                "Load more"
+                            }),
+                    )
+                })
                 .into_any_element(),
         };
         div()
