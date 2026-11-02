@@ -1,12 +1,15 @@
 //! The quick switcher (Ctrl/Cmd+K): jump to any channel, DM or server.
 
 use crabcord_api::Snowflake;
-use crabcord_api::models::ChannelType;
+use crabcord_api::models::{Channel, ChannelType};
 use crabcord_store::Store;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use super::sidebar::{channel_icon, private_channel_avatar};
 use crate::session::Session;
 use crate::theme::palette;
 
@@ -18,13 +21,25 @@ pub enum Target {
     Guild(Snowflake),
 }
 
+/// What's drawn before an entry's name.
+#[derive(Debug, Clone)]
+enum Glyph {
+    /// A DM's avatar or a server's icon.
+    Image(String),
+    Icon(IconName),
+}
+
 #[derive(Debug, Clone)]
 struct Entry {
     target: Target,
     label: String,
     detail: Option<String>,
-    prefix: &'static str,
+    glyph: Glyph,
     score: i32,
+}
+
+fn dm_glyph(store: &Store, channel: &Channel) -> Glyph {
+    Glyph::Image(private_channel_avatar(store, channel).0)
 }
 
 pub enum SwitcherEvent {
@@ -81,7 +96,7 @@ fn candidates(store: &Store, query: &str) -> Vec<Entry> {
                 target: Target::Channel(channel.id),
                 label: store.private_channel_name(channel),
                 detail: None,
-                prefix: "@",
+                glyph: dm_glyph(store, channel),
                 score: 0,
             })
             .collect();
@@ -97,7 +112,7 @@ fn candidates(store: &Store, query: &str) -> Vec<Entry> {
                 target: Target::Channel(*id),
                 label,
                 detail: None,
-                prefix: "@",
+                glyph: dm_glyph(store, channel),
                 score: score + 2,
             });
         }
@@ -109,7 +124,10 @@ fn candidates(store: &Store, query: &str) -> Vec<Entry> {
                 target: Target::Guild(guild.id()),
                 label: guild_name.clone(),
                 detail: None,
-                prefix: "*",
+                glyph: match guild.properties.icon_url(64) {
+                    Some(url) => Glyph::Image(url),
+                    None => Glyph::Icon(IconName::Users),
+                },
                 score,
             });
         }
@@ -127,7 +145,7 @@ fn candidates(store: &Store, query: &str) -> Vec<Entry> {
                     target: Target::Channel(*id),
                     label: name,
                     detail: Some(guild_name.clone()),
-                    prefix: if channel.kind.is_voice() { "🔊" } else { "#" },
+                    glyph: Glyph::Icon(channel_icon(channel.kind)),
                     score: score + unread_bonus,
                 });
             }
@@ -216,12 +234,17 @@ impl Render for QuickSwitcher {
                     .cursor_pointer()
                     .when(index == self.selected, |s| s.bg(palette.selected))
                     .hover(|s| s.bg(palette.hover))
-                    .child(
-                        div()
-                            .w(px(20.))
+                    .child(match &entry.glyph {
+                        Glyph::Image(url) => img(url.clone())
+                            .flex_none()
+                            .size(px(20.))
+                            .rounded_full()
+                            .into_any_element(),
+                        Glyph::Icon(icon) => Icon::new(*icon)
+                            .size_5()
                             .text_color(palette.text_faint)
-                            .child(entry.prefix),
-                    )
+                            .into_any_element(),
+                    })
                     .child(div().flex_1().truncate().child(entry.label.clone()))
                     .children(
                         entry
