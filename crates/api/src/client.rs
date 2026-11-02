@@ -107,6 +107,11 @@ impl Client {
 
     async fn request_raw(&self, method: Method, path: &str, body: Body) -> Result<Vec<u8>> {
         let route = route_key(&method, path);
+        // A POST that failed after reaching Discord may still have been
+        // applied (a message or forum post created), so only requests that
+        // are safe to repeat are retried then. Connection failures and rate
+        // limits mean nothing was done and are always retried.
+        let repeatable = method != Method::POST;
         let mut attempt = 0;
         loop {
             attempt += 1;
@@ -131,7 +136,10 @@ impl Client {
 
             let response = match builder.send().await {
                 Ok(response) => response,
-                Err(err) if attempt < MAX_ATTEMPTS && (err.is_connect() || err.is_timeout()) => {
+                Err(err)
+                    if attempt < MAX_ATTEMPTS
+                        && (err.is_connect() || repeatable && err.is_timeout()) =>
+                {
                     tokio::time::sleep(backoff(attempt)).await;
                     continue;
                 }
@@ -162,7 +170,7 @@ impl Client {
                     continue;
                 }
             }
-            if status.is_server_error() && attempt < MAX_ATTEMPTS {
+            if status.is_server_error() && repeatable && attempt < MAX_ATTEMPTS {
                 tokio::time::sleep(backoff(attempt)).await;
                 continue;
             }
