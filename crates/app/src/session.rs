@@ -322,6 +322,7 @@ impl Session {
 
     /// Loads the newest page of a channel if it has never been loaded.
     pub fn ensure_messages(&mut self, channel: Snowflake, cx: &mut Context<Self>) {
+        self.store.touch_channel(channel);
         if self.store.messages(channel).is_some_and(|c| c.loaded) {
             return;
         }

@@ -367,3 +367,16 @@ fn dm_permissions_exclude_moderation() {
             .contains(Permissions::SEND_MESSAGES)
     );
 }
+
+#[test]
+fn only_recent_channels_keep_history() {
+    let mut store = Store::new();
+    for id in 0..=MAX_CACHED_CHANNELS as u64 {
+        store.messages_mut(Snowflake(id)).loaded = true;
+        store.touch_channel(Snowflake(id));
+    }
+    // The first channel opened is now the least recent and was dropped.
+    assert!(store.messages(Snowflake(0)).is_none());
+    assert!(store.messages(Snowflake(1)).is_some());
+    assert_eq!(store.messages.len(), MAX_CACHED_CHANNELS);
+}

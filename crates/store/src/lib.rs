@@ -77,6 +77,9 @@ pub enum Change {
     None,
 }
 
+/// How many recently opened channels keep their message history in memory.
+pub const MAX_CACHED_CHANNELS: usize = 20;
+
 #[derive(Debug, Default)]
 pub struct Store {
     pub me: Option<CurrentUser>,
@@ -93,6 +96,9 @@ pub struct Store {
     /// Keyed by guild; `None` holds the DM settings.
     pub guild_settings: HashMap<Option<Snowflake>, UserGuildSettings>,
     pub messages: HashMap<Snowflake, MessageCache>,
+    /// Channels by when they were last opened, most recent first; only the
+    /// first [`MAX_CACHED_CHANNELS`] keep their history.
+    recent_channels: std::collections::VecDeque<Snowflake>,
     /// Channel → (user, started at).
     pub typing: HashMap<Snowflake, Vec<(Snowflake, DateTime<Utc>)>>,
     /// Voice states for DM calls, keyed by user.
@@ -1259,6 +1265,25 @@ impl Store {
 
     pub fn messages(&self, channel: Snowflake) -> Option<&MessageCache> {
         self.messages.get(&channel)
+    }
+
+    /// Records that a channel was opened, and frees the history of channels
+    /// left long ago. Channels with messages still sending keep theirs.
+    pub fn touch_channel(&mut self, channel: Snowflake) {
+        self.recent_channels.retain(|c| *c != channel);
+        self.recent_channels.push_front(channel);
+        while self.recent_channels.len() > MAX_CACHED_CHANNELS {
+            let Some(oldest) = self.recent_channels.pop_back() else {
+                break;
+            };
+            if self
+                .messages
+                .get(&oldest)
+                .is_some_and(|c| c.pending.is_empty())
+            {
+                self.messages.remove(&oldest);
+            }
+        }
     }
 
     pub fn messages_mut(&mut self, channel: Snowflake) -> &mut MessageCache {
