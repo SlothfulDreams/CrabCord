@@ -24,7 +24,9 @@ pub fn activity_text(store: &Store, user: Snowflake) -> Option<String> {
         .activities
         .iter()
         .find(|a| a.kind == ActivityType::Custom)
-        .and_then(|a| a.state.clone());
+        .and_then(|a| a.state.as_deref())
+        // Shown on one line, like Discord, even when it has several.
+        .map(|state| state.split_whitespace().collect::<Vec<_>>().join(" "));
     if custom.is_some() {
         return custom;
     }
