@@ -255,7 +255,7 @@ impl ForumView {
         };
         let preview: String = first
             .map(|m| {
-                m.content
+                crabcord_markdown::plain_text(&m.content)
                     .lines()
                     .next()
                     .unwrap_or_default()
@@ -277,7 +277,11 @@ impl ForumView {
         let replies = thread.message_count.unwrap_or(0);
         let unread = store.is_unread(id);
         let thumbnail = first
-            .and_then(|m| m.attachments.iter().find(|a| a.is_image()))
+            .and_then(|m| {
+                m.attachments
+                    .iter()
+                    .find(|a| a.is_image() && !a.is_spoiler())
+            })
             .map(|a| crabcord_api::cdn::resized(&a.proxy_url, 96, 96));
 
         div()

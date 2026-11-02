@@ -102,6 +102,25 @@ impl Inline {
     }
 }
 
+/// A message as plain text, one line per text block, with spoilers hidden;
+/// used for previews and notifications.
+pub fn plain_text(source: &str) -> String {
+    parse(source)
+        .iter()
+        .map(|block| match block {
+            Block::Paragraph(inlines)
+            | Block::Heading {
+                content: inlines, ..
+            }
+            | Block::Subtext(inlines) => Inline::plain_text(inlines),
+            Block::CodeBlock { code, .. } => code.clone(),
+            _ => String::new(),
+        })
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Parses a whole message.
 pub fn parse(source: &str) -> Vec<Block> {
     let lines: Vec<&str> = source.split('\n').collect();
@@ -330,6 +349,11 @@ fn parse_code_block(first: &str, rest: &[&str]) -> Option<(Block, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plain_text_hides_spoilers() {
+        assert_eq!(plain_text("the end: ||he wins|| bye"), "the end: ▮▮▮ bye");
+    }
 
     fn text(s: &str) -> Inline {
         Inline::Text(s.to_owned())

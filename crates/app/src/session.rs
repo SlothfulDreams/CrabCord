@@ -311,22 +311,7 @@ impl Session {
             }
             _ => author,
         };
-        let mut body = crabcord_markdown::parse(&message.content)
-            .iter()
-            .map(|block| match block {
-                crabcord_markdown::Block::Paragraph(inlines)
-                | crabcord_markdown::Block::Heading {
-                    content: inlines, ..
-                }
-                | crabcord_markdown::Block::Subtext(inlines) => {
-                    crabcord_markdown::Inline::plain_text(inlines)
-                }
-                crabcord_markdown::Block::CodeBlock { code, .. } => code.clone(),
-                _ => String::new(),
-            })
-            .filter(|line| !line.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n");
+        let mut body = crabcord_markdown::plain_text(&message.content);
         if body.is_empty() {
             body = match message.attachments.len() {
                 0 if !message.sticker_items.is_empty() => "Sent a sticker".to_owned(),
