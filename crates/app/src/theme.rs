@@ -22,20 +22,21 @@ const BLANK_FONT: &str = "CrabCord Blank";
 
 pub const BLANK_FONT_DATA: &[u8] = include_bytes!("../fonts/blank.ttf");
 
-/// Fonts tried, in order, for characters the UI font lacks. The text system
-/// otherwise searches every installed font for such characters, loading
-/// each one: a frame-long stall and hundreds of megabytes on systems with
-/// thousands of fonts. This mirrors its usual order and adds the families it
-/// misses ("Noto Sans Symbols 2" is spelt without the space there). Missing
-/// families are skipped.
+/// Fonts tried, in order, for characters the UI font lacks, ahead of the
+/// text system's own fallback. That one searches every installed font for a
+/// character none of its presets cover, loading each: a frame-long stall and
+/// hundreds of megabytes on systems with thousands of fonts. The list mirrors
+/// its presets, which come first anyway, and adds the locale's CJK font and
+/// the blank font. GPUI drops entries without a Latin `m`, so symbol and
+/// script-only fonts can't be listed; missing families are skipped.
 pub fn font_fallbacks() -> FontFallbacks {
     static FALLBACKS: LazyLock<FontFallbacks> = LazyLock::new(|| {
         FontFallbacks::from_fonts(
             [
                 "Noto Sans",
+                "DejaVu Sans",
+                "FreeSans",
                 "Noto Sans Symbols",
-                "Noto Color Emoji",
-                "Noto Sans Symbols 2",
                 "Noto Sans Math",
                 cjk_font(&crabcord_api::properties::system_locale()),
                 BLANK_FONT,
