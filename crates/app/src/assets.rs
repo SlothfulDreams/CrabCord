@@ -8,6 +8,7 @@ gpui_kit::assets::icon_assets!(
     AppIcons,
     [
         AtSign,
+        ExternalLink,
         Bell,
         CirclePlus,
         Copy,

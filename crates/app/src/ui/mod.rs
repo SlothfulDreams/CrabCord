@@ -2,6 +2,7 @@ mod autocomplete;
 mod avatar;
 mod call;
 mod chat;
+mod components;
 mod embeds;
 mod emoji_picker;
 mod forum;

@@ -22,6 +22,7 @@ use gpui_kit::*;
 
 use super::autocomplete::{Completion, complete, render_suggestions};
 use super::avatar::avatar;
+use super::components::render_components;
 use super::embeds::render_embed;
 use super::emoji_picker::{EmojiPicker, PickerEvent};
 use super::markdown::{LinkTarget, MarkdownContext, OnLink, render_markdown};
@@ -755,6 +756,7 @@ impl ChatView {
                         .map(|(index, embed)| render_embed(embed, index, &markdown, cx)),
                 )
             })
+            .children(render_components(&message.components, &markdown, cx))
             .when(!message.reactions.is_empty(), |s| {
                 s.child(div().flex().flex_wrap().gap_1().children(reactions))
             })
