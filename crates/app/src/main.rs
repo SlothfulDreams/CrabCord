@@ -1,6 +1,7 @@
 mod accounts;
 mod actions;
 mod assets;
+mod media_cache;
 mod media_http;
 mod session;
 mod settings;

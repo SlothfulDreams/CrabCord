@@ -14,6 +14,7 @@ pub struct MediaHttpClient {
 
 impl MediaHttpClient {
     pub fn new() -> Self {
+        std::thread::spawn(crate::media_cache::trim);
         Self {
             client: crabcord_api::http::media_client(),
             user_agent: HeaderValue::from_str(&crabcord_api::properties::user_agent())
@@ -36,6 +37,10 @@ impl HttpClient for MediaHttpClient {
         request: http::Request<AsyncBody>,
     ) -> futures::future::BoxFuture<'static, anyhow::Result<http::Response<AsyncBody>>> {
         let (parts, body) = request.into_parts();
+        let cache_path = (parts.method == http::Method::GET)
+            .then(|| Url::parse(&parts.uri.to_string()).ok())
+            .flatten()
+            .and_then(|url| crate::media_cache::path_for(&url));
         let mut builder = self
             .client
             .request(parts.method, parts.uri.to_string())
@@ -67,12 +72,29 @@ impl HttpClient for MediaHttpClient {
                 builder = builder.body(body);
             }
             crate::session::on_tokio(async move {
+                if let Some(path) = cache_path.clone() {
+                    let cached =
+                        tokio::task::spawn_blocking(move || crate::media_cache::read(&path))
+                            .await
+                            .ok()
+                            .flatten();
+                    if let Some(bytes) = cached {
+                        return Ok(http::Response::builder()
+                            .status(200)
+                            .body(AsyncBody::from_bytes(bytes.into()))?);
+                    }
+                }
                 let response = builder.send().await?;
+                let status = response.status();
                 let mut converted = http::Response::builder()
-                    .status(response.status().as_u16())
+                    .status(status.as_u16())
                     .version(response.version());
                 *converted.headers_mut().expect("fresh builder") = response.headers().clone();
                 let bytes = response.bytes().await?;
+                if let Some(path) = cache_path.filter(|_| status == wreq::StatusCode::OK) {
+                    let body = bytes.clone();
+                    tokio::task::spawn_blocking(move || crate::media_cache::write(&path, &body));
+                }
                 Ok(converted.body(AsyncBody::from_bytes(bytes))?)
             })
             .await
