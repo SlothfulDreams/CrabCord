@@ -13,7 +13,21 @@ use std::sync::Arc;
 
 use gpui_kit::*;
 
+/// glibc raises its mmap threshold each time a large block is freed, after
+/// which decoded images come from the heap and are never handed back. A
+/// fixed threshold keeps them mmapped, so evicted images return their memory.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn tune_allocator() {
+    // SAFETY: mallopt only adjusts allocator settings; called before any
+    // threads start allocating concurrently.
+    unsafe {
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 128 * 1024);
+    }
+}
+
 fn main() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    tune_allocator();
     // The same binary doubles as the login webview helper process.
     if std::env::args().any(|arg| arg == crabcord_login::HELPER_FLAG) {
         crabcord_login::run_helper();

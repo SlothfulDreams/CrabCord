@@ -1773,6 +1773,7 @@ dependencies = [
  "gpui-kit",
  "image",
  "keyring",
+ "libc",
  "serde",
  "serde_json",
  "tokio",
