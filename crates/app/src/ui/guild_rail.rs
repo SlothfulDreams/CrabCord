@@ -81,9 +81,12 @@ pub fn render_rail(
     let home = rail_button(
         "home",
         "Direct Messages".into(),
-        selected.is_none(),
-        false,
-        rail.home_mentions,
+        RailState {
+            selected: selected.is_none(),
+            radius: icon_radius(selected.is_none()),
+            unread: false,
+            mentions: rail.home_mentions,
+        },
         div()
             .size_full()
             .flex()
@@ -108,13 +111,18 @@ pub fn render_rail(
     let guild_button = |item: &RailItem| {
         let id = item.id;
         let on_select = on_select.clone();
+        let is_selected = selected == Some(id);
+        let radius = icon_radius(is_selected);
         rail_button(
             ElementId::Integer(id.0),
             item.name.clone(),
-            selected == Some(id),
-            item.unread,
-            item.mentions,
-            guild_face(item, selected == Some(id)),
+            RailState {
+                selected: is_selected,
+                radius,
+                unread: item.unread,
+                mentions: item.mentions,
+            },
+            guild_face(item, is_selected, radius),
             move |window, cx| on_select(Some(id), window, cx),
         )
         .context_menu({
@@ -183,19 +191,23 @@ pub fn render_rail(
                         .flex_wrap()
                         .gap(px(4.))
                         .children(items.iter().take(4).map(|item| {
-                            guild_face(item, false)
+                            guild_face(item, false, px(8.))
                                 .size(px(16.))
                                 .rounded_full()
                                 .overflow_hidden()
                                 .text_xs()
                         }))
                 };
+                // Folders are always rounded squares, like Discord's.
                 let header = rail_button(
                     ElementId::Name(format!("folder-{folder_id}").into()),
                     label,
-                    contains_selected && !is_expanded,
-                    unread && !is_expanded,
-                    if is_expanded { 0 } else { mentions },
+                    RailState {
+                        selected: contains_selected && !is_expanded,
+                        radius: px(16.),
+                        unread: unread && !is_expanded,
+                        mentions: if is_expanded { 0 } else { mentions },
+                    },
                     face,
                     move |window, cx| toggle(folder_id, window, cx),
                 );
@@ -244,12 +256,26 @@ pub fn render_rail(
         .children(children)
 }
 
-fn guild_face(item: &RailItem, selected: bool) -> Div {
+/// Icons are circles that become rounded squares when selected.
+fn icon_radius(selected: bool) -> Pixels {
+    if selected {
+        px(16.)
+    } else {
+        px(ICON_SIZE / 2.)
+    }
+}
+
+/// A server's icon, or its acronym when it has none. Images need their own
+/// rounding: a parent's `overflow_hidden` only clips to a rectangle.
+fn guild_face(item: &RailItem, selected: bool, radius: Pixels) -> Div {
     let palette = palette();
     match item.icon_url.clone() {
-        Some(url) => div()
-            .size_full()
-            .child(img(url).size_full().object_fit(ObjectFit::Cover)),
+        Some(url) => div().size_full().child(
+            img(url)
+                .size_full()
+                .rounded(radius)
+                .object_fit(ObjectFit::Cover),
+        ),
         None => div()
             .size_full()
             .flex()
@@ -266,21 +292,28 @@ fn guild_face(item: &RailItem, selected: bool) -> Div {
     }
 }
 
+/// How a rail button looks: its shape and the indicators around it.
+struct RailState {
+    selected: bool,
+    radius: Pixels,
+    unread: bool,
+    mentions: u32,
+}
+
 fn rail_button(
     id: impl Into<ElementId>,
     name: SharedString,
-    selected: bool,
-    unread: bool,
-    mentions: u32,
+    state: RailState,
     face: Div,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let palette = palette();
-    let radius = if selected {
-        px(16.)
-    } else {
-        px(ICON_SIZE / 2.)
-    };
+    let RailState {
+        selected,
+        radius,
+        unread,
+        mentions,
+    } = state;
     let pill_height = if selected {
         Some(px(40.))
     } else if unread {
