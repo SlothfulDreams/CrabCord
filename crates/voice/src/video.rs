@@ -109,7 +109,11 @@ impl Depacketizer {
         }
         let packets = std::mem::take(&mut self.pending);
         self.timestamp = None;
-        Self::assemble(packets.into_values())
+        // Order by distance back from the marker, which ends the frame, so a
+        // frame spanning the sequence rollover (65535, 0, ...) stays in order.
+        let mut packets: Vec<_> = packets.into_iter().collect();
+        packets.sort_by_key(|(seq, _)| seq.wrapping_sub(sequence) as i16);
+        Self::assemble(packets.into_iter().map(|(_, packet)| packet))
     }
 
     fn assemble(packets: impl Iterator<Item = Vec<u8>>) -> Option<Vec<u8>> {
@@ -272,6 +276,23 @@ mod tests {
         let mut frame = None;
         for (index, packet) in packets.iter().enumerate() {
             frame = depacketizer.push(index as u16, 3000, index == last, packet);
+        }
+        assert_eq!(frame.unwrap(), access_unit);
+    }
+
+    #[test]
+    fn reassembles_across_sequence_rollover() {
+        let mut access_unit = vec![0, 0, 0, 1, 0x65];
+        access_unit.extend(std::iter::repeat_n(3u8, 4000));
+        let packets = packetize(&access_unit);
+        assert!(packets.len() > 2);
+
+        let mut depacketizer = Depacketizer::default();
+        let last = packets.len() - 1;
+        let mut frame = None;
+        for (index, packet) in packets.iter().enumerate() {
+            let sequence = u16::MAX.wrapping_add(index as u16);
+            frame = depacketizer.push(sequence, 3000, index == last, packet);
         }
         assert_eq!(frame.unwrap(), access_unit);
     }
