@@ -689,7 +689,26 @@ impl ChatView {
             });
 
         if grouped {
-            return row.child(div().w(px(40.)).flex_none()).child(body);
+            // Follow-ups show their time in the gutter on hover.
+            let time = message
+                .timestamp
+                .with_timezone(&Local)
+                .format("%-I:%M %p")
+                .to_string();
+            return row
+                .child(
+                    div()
+                        .w(px(40.))
+                        .flex_none()
+                        .pt(px(4.))
+                        .text_size(px(10.))
+                        .text_color(palette.text_faint)
+                        .whitespace_nowrap()
+                        .invisible()
+                        .group_hover("message", |s| s.visible())
+                        .child(time),
+                )
+                .child(body);
         }
 
         let reply = match message.referenced_message.as_deref() {
@@ -763,12 +782,21 @@ impl ChatView {
                     ),
             )
             .when(message.author.bot, |s| s.child(app_tag()))
-            .child(
+            .child({
+                let full = message
+                    .timestamp
+                    .with_timezone(&Local)
+                    .format("%A, %B %-d, %Y at %-I:%M %p")
+                    .to_string();
                 div()
+                    .id(ElementId::Name(format!("time-{}", message.id).into()))
                     .text_xs()
                     .text_color(palette.text_faint)
-                    .child(format_timestamp(message.timestamp)),
-            )
+                    .tooltip(move |window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(full.clone()).build(window, cx)
+                    })
+                    .child(format_timestamp(message.timestamp))
+            })
     }
 
     /// The message text, attachments, stickers, embeds and reactions.
