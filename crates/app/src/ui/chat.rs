@@ -59,6 +59,12 @@ enum Row {
     Pending {
         nonce: String,
     },
+    /// Consecutive messages from blocked users, collapsed as in Discord.
+    /// `first` names the run so it can be shown.
+    Blocked {
+        first: Snowflake,
+        count: usize,
+    },
     /// Spacer shown while older history is loading or available.
     HistoryStart {
         more: bool,
@@ -114,6 +120,8 @@ pub struct ChatView {
     hovered: Option<Snowflake>,
     /// Whether the call stage for this channel is up.
     showing_call: bool,
+    /// Runs of blocked users' messages the user chose to see.
+    shown_blocked: HashSet<Snowflake>,
     /// Messages (by id and edit) already scanned for invite links.
     invites_checked: HashSet<(Snowflake, Option<DateTime<Utc>>)>,
     /// The last message read before opening, if newer ones were unread.
@@ -218,10 +226,11 @@ impl ChatView {
                         {
                             this.invalidate_rows(cx)
                         }
-                        Change::Guilds
-                        | Change::Channels(_)
-                        | Change::User
-                        | Change::Relationships => this.invalidate_rows(cx),
+                        // Blocking someone collapses their messages.
+                        Change::Relationships => this.rebuild_rows(cx),
+                        Change::Guilds | Change::Channels(_) | Change::User => {
+                            this.invalidate_rows(cx)
+                        }
                         // A fresh session empties the history; hidden chats
                         // reload theirs when they're reopened.
                         Change::Ready => {
@@ -272,6 +281,7 @@ impl ChatView {
             hovered: None,
             showing_call: false,
             invites_checked: HashSet::new(),
+            shown_blocked: HashSet::new(),
             unread_after,
             returning_to_present: false,
             _subscriptions: subscriptions,
@@ -354,7 +364,12 @@ impl ChatView {
     /// Recomputes the row model and updates the list with the smallest splice
     /// so the scroll position survives history loads and new messages.
     fn rebuild_rows(&mut self, cx: &mut Context<Self>) {
-        let rows = build_rows(self.store(cx), self.channel, self.unread_after);
+        let rows = build_rows(
+            self.store(cx),
+            self.channel,
+            self.unread_after,
+            &self.shown_blocked,
+        );
         let old = &self.rows;
         if rows == *old {
             self.invalidate_rows(cx);
@@ -502,6 +517,7 @@ impl ChatView {
         let channel = self.channel;
         match row {
             Row::Day(date) => day_divider(date).into_any_element(),
+            Row::Blocked { first, count } => blocked_row(first, count, cx),
             Row::NewMessages => new_messages_divider().into_any_element(),
             Row::HistoryStart { more } => history_start(store, channel, more).into_any_element(),
             Row::Message { id, grouped } => {
@@ -566,7 +582,12 @@ impl ChatView {
 
 /// `unread_after` is the last message read before the channel was opened;
 /// the "NEW" line goes above the first message after it.
-fn build_rows(store: &Store, channel: Snowflake, unread_after: Option<Snowflake>) -> Vec<Row> {
+fn build_rows(
+    store: &Store,
+    channel: Snowflake,
+    unread_after: Option<Snowflake>,
+    shown_blocked: &HashSet<Snowflake>,
+) -> Vec<Row> {
     // Until the first page arrives, show that it's loading rather than an
     // empty channel.
     let Some(cache) = store.messages(channel).filter(|c| c.loaded) else {
@@ -577,7 +598,22 @@ fn build_rows(store: &Store, channel: Snowflake, unread_after: Option<Snowflake>
         more: cache.has_more_before,
     });
     let mut previous: Option<&Message> = None;
+    // The first message of the current run from blocked users.
+    let mut blocked_run: Option<Snowflake> = None;
     for message in cache.iter() {
+        if !store.is_blocked(message.author.id) {
+            blocked_run = None;
+        } else {
+            let first = *blocked_run.get_or_insert(message.id);
+            if !shown_blocked.contains(&first) {
+                match rows.last_mut() {
+                    Some(Row::Blocked { first: last, count }) if *last == first => *count += 1,
+                    _ => rows.push(Row::Blocked { first, count: 1 }),
+                }
+                previous = Some(message);
+                continue;
+            }
+        }
         let date = message.timestamp.with_timezone(&Local).date_naive();
         let new_day =
             previous.is_none_or(|p| p.timestamp.with_timezone(&Local).date_naive() != date);
@@ -763,6 +799,41 @@ fn day_divider(date: chrono::NaiveDate) -> impl IntoElement {
                 .child(date.format("%B %-d, %Y").to_string()),
         )
         .child(div().flex_1().h(px(1.)).bg(palette.divider))
+}
+
+fn blocked_row(first: Snowflake, count: usize, cx: &mut Context<ChatView>) -> AnyElement {
+    let palette = palette();
+    let (label, action) = if count == 1 {
+        ("1 blocked message".to_owned(), "Show message")
+    } else {
+        (format!("{count} blocked messages"), "Show messages")
+    };
+    div()
+        .mx_4()
+        .my_1()
+        .px_3()
+        .py_2()
+        .flex()
+        .items_center()
+        .gap_2()
+        .text_sm()
+        .text_color(palette.text_muted)
+        .child(Icon::new(IconName::CircleX).size_4())
+        .child(label)
+        .child("—")
+        .child(
+            div()
+                .id(ElementId::Name(format!("show-blocked-{first}").into()))
+                .text_color(palette.accent)
+                .cursor_pointer()
+                .hover(|s| s.underline())
+                .child(action)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.shown_blocked.insert(first);
+                    this.rebuild_rows(cx);
+                })),
+        )
+        .into_any_element()
 }
 
 fn new_messages_divider() -> impl IntoElement {
@@ -1224,6 +1295,12 @@ impl ChatView {
         let palette = palette();
         let channel = self.channel;
         let target = reply.id;
+        if store.is_blocked(reply.author.id) {
+            return reply_line()
+                .id(ElementId::Name(format!("reply-{target}").into()))
+                .italic()
+                .child("Blocked message");
+        }
         let name_color = guild
             .and_then(|g| store.member_color(g, reply.author.id))
             .map(crate::theme::hex)

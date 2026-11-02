@@ -811,11 +811,7 @@ impl Store {
         if status == "dnd" {
             return false;
         }
-        if self
-            .relationships
-            .get(&message.author.id)
-            .is_some_and(|r| r.kind == RelationshipType::Blocked)
-        {
+        if self.is_blocked(message.author.id) {
             return false;
         }
         let Some(channel) = self.channels.get(&message.channel_id) else {
@@ -1218,6 +1214,12 @@ impl Store {
                     && self.can_view(c.id)
             })
         })
+    }
+
+    pub fn is_blocked(&self, user: Snowflake) -> bool {
+        self.relationships
+            .get(&user)
+            .is_some_and(|r| r.kind == RelationshipType::Blocked)
     }
 
     pub fn guild_mentions(&self, guild_id: Snowflake) -> u32 {
