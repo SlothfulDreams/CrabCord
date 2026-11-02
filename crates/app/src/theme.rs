@@ -1,5 +1,6 @@
 //! CrabCord's own palette, layered over the gpui-kit theme.
 
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui_kit::*;
@@ -28,18 +29,35 @@ pub const BLANK_FONT_DATA: &[u8] = include_bytes!("../fonts/blank.ttf");
 /// misses ("Noto Sans Symbols 2" is spelt without the space there). Missing
 /// families are skipped.
 pub fn font_fallbacks() -> FontFallbacks {
-    FontFallbacks::from_fonts(
-        [
-            "Noto Sans",
-            "Noto Sans Symbols",
-            "Noto Color Emoji",
-            "Noto Sans Symbols 2",
-            "Noto Sans Math",
-            BLANK_FONT,
-        ]
-        .map(String::from)
-        .to_vec(),
-    )
+    static FALLBACKS: LazyLock<FontFallbacks> = LazyLock::new(|| {
+        FontFallbacks::from_fonts(
+            [
+                "Noto Sans",
+                "Noto Sans Symbols",
+                "Noto Color Emoji",
+                "Noto Sans Symbols 2",
+                "Noto Sans Math",
+                cjk_font(&crabcord_api::properties::system_locale()),
+                BLANK_FONT,
+            ]
+            .map(String::from)
+            .to_vec(),
+        )
+    });
+    FALLBACKS.clone()
+}
+
+/// The CJK family for the locale, as the text system would pick it. Besides
+/// Chinese, Japanese and Korean text it covers the full-width punctuation
+/// (`｜`, `・`) common in server and channel names.
+fn cjk_font(locale: &str) -> &'static str {
+    match locale {
+        l if l.starts_with("ja") => "Noto Sans CJK JP",
+        l if l.starts_with("ko") => "Noto Sans CJK KR",
+        "zh-HK" | "zh_HK" => "Noto Sans CJK HK",
+        "zh-TW" | "zh_TW" => "Noto Sans CJK TC",
+        _ => "Noto Sans CJK SC",
+    }
 }
 
 #[derive(Clone, Copy)]

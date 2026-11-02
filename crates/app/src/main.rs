@@ -68,9 +68,17 @@ fn main() {
                 }),
                 ..Default::default()
             };
-            gpui_kit::open_window(options, cx, |window, cx| {
+            let (window, _) = gpui_kit::open_window(options, cx, |window, cx| {
                 cx.new(|cx| ui::CrabCordApp::new(window, cx))
             })
             .expect("failed to open main window");
+            // On the root so menus, tooltips and dialogs get them too.
+            window
+                .update(cx, |_, window, cx| {
+                    gpui_kit::base::Root::update(window, cx, |root, _, _| {
+                        root.text_style().font_fallbacks = Some(theme::font_fallbacks());
+                    })
+                })
+                .ok();
         });
 }
