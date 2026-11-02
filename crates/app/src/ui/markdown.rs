@@ -1,5 +1,8 @@
 //! Renders parsed Discord markdown into GPUI elements.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -60,8 +63,33 @@ pub struct MarkdownContext<'a> {
 /// Emoji-only messages with at most this many emoji are shown large.
 const JUMBO_LIMIT: usize = 30;
 
+/// Parsed messages by their source text. Every redraw (hover, typing,
+/// new messages) renders the visible messages again; this saves re-parsing
+/// text that hasn't changed.
+fn parsed(source: &str) -> Rc<Vec<Block>> {
+    /// Entries kept before the cache starts over.
+    const CAPACITY: usize = 4096;
+    thread_local! {
+        static CACHE: RefCell<HashMap<u64, Rc<Vec<Block>>>> = RefCell::new(HashMap::new());
+    }
+    let mut hasher = DefaultHasher::new();
+    source.hash(&mut hasher);
+    let key = hasher.finish();
+    CACHE.with_borrow_mut(|cache| {
+        if let Some(blocks) = cache.get(&key) {
+            return blocks.clone();
+        }
+        if cache.len() >= CAPACITY {
+            cache.clear();
+        }
+        let blocks = Rc::new(crabcord_markdown::parse(source));
+        cache.insert(key, blocks.clone());
+        blocks
+    })
+}
+
 pub fn render_markdown(source: &str, cx: &MarkdownContext, app: &App) -> AnyElement {
-    let blocks = crabcord_markdown::parse(source);
+    let blocks = parsed(source);
     let jumbo = is_jumbo(&blocks);
     let mut counter = 0;
     div()
