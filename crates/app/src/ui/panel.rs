@@ -139,6 +139,18 @@ impl MessagePanel {
 
     /// Requests the page after `loaded` and appends it.
     fn fetch(&mut self, loaded: Vec<Message>, cx: &mut Context<Self>) {
+        if let PanelKind::Pins(channel) = self.kind
+            && let Some(pins) = self.session.read(cx).cached_pins(channel)
+        {
+            self.state = State::Loaded {
+                messages: pins,
+                total: None,
+                more: false,
+                loading_more: false,
+            };
+            cx.notify();
+            return;
+        }
         let client = self.session.read(cx).client.clone();
         let kind = self.kind.clone();
         let offset = loaded.len();
@@ -177,8 +189,16 @@ impl MessagePanel {
                 }
                 this.state = match result {
                     Ok((page, total, more)) => {
-                        this.session
-                            .update(cx, |session, _| session.store.remember_users(&page));
+                        let pins = match this.kind {
+                            PanelKind::Pins(channel) => Some(channel),
+                            _ => None,
+                        };
+                        this.session.update(cx, |session, _| {
+                            session.store.remember_users(&page);
+                            if let Some(channel) = pins {
+                                session.remember_pins(channel, page.clone());
+                            }
+                        });
                         let mut messages = loaded;
                         messages.extend(page);
                         State::Loaded {

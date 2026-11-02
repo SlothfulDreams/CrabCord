@@ -7,6 +7,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use chrono::{DateTime, Utc};
 use crabcord_api::models::{
     Activity, ActivityType, Invite, Message, PartialEmoji, Status, UserProfile,
 };
@@ -119,6 +120,9 @@ pub struct Session {
     last_game_presence: Option<Instant>,
     /// Invite previews by code, so each code is fetched once.
     invites: HashMap<String, InvitePreview>,
+    /// Each channel's pinned messages, with the pin timestamp they were
+    /// fetched at; a newer pin (or unpin) makes them stale.
+    pins: HashMap<Snowflake, (Option<DateTime<Utc>>, Vec<Message>)>,
     /// Profiles fetched recently, by user and the server they were viewed in.
     profiles: HashMap<(Snowflake, Option<Snowflake>), (Instant, UserProfile)>,
     game_presence_flush: Option<Task<()>>,
@@ -197,6 +201,7 @@ impl Session {
             last_game_presence: None,
             invites: HashMap::new(),
             profiles: HashMap::new(),
+            pins: HashMap::new(),
             game_presence_flush: None,
             rpc_events: None,
             _pump: pump,
@@ -515,6 +520,23 @@ impl Session {
             .ok();
         })
         .detach();
+    }
+
+    /// The channel's pins, if nothing was pinned or unpinned since they were
+    /// fetched.
+    pub fn cached_pins(&self, channel: Snowflake) -> Option<Vec<Message>> {
+        let current = self.store.channels.get(&channel)?.last_pin_timestamp;
+        let (fetched_at, pins) = self.pins.get(&channel)?;
+        (*fetched_at == current).then(|| pins.clone())
+    }
+
+    pub fn remember_pins(&mut self, channel: Snowflake, pins: Vec<Message>) {
+        let stamp = self
+            .store
+            .channels
+            .get(&channel)
+            .and_then(|c| c.last_pin_timestamp);
+        self.pins.insert(channel, (stamp, pins));
     }
 
     /// A profile fetched within the last few minutes, so reopening a card
