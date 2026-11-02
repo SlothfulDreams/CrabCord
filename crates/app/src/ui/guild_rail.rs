@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crabcord_api::Snowflake;
-use crabcord_store::{RailEntry, Store};
+use crabcord_store::{Change, RailEntry, Store};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::component::tooltip::Tooltip;
@@ -469,7 +469,18 @@ impl RailView {
         cx: &mut Context<Self>,
     ) -> Self {
         let subscription = cx.subscribe(&session, |this, session, event: &SessionEvent, cx| {
-            if let SessionEvent::Changed(_) = event {
+            // Presence, typing and member updates never change the rail and
+            // arrive far more often than anything else.
+            if let SessionEvent::Changed(change) = event
+                && !matches!(
+                    change,
+                    Change::Presences
+                        | Change::Typing(_)
+                        | Change::Members(_)
+                        | Change::MemberList(_)
+                        | Change::VoiceStates(_)
+                )
+            {
                 let rail = Rail::from_store(&session.read(cx).store);
                 if rail != this.rail {
                     this.rail = rail;
