@@ -21,6 +21,7 @@ use gpui_kit::component::{Icon, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use super::app_tag;
 use super::autocomplete::{Completion, complete, render_suggestions};
 use super::avatar::{avatar, avatar_on};
 use super::components::render_components;
@@ -674,18 +675,7 @@ impl ChatView {
                         cx.listener(move |_, _, _, cx| cx.emit(ChatEvent::OpenProfile(author_id))),
                     ),
             )
-            .when(message.author.bot, |s| {
-                s.child(
-                    div()
-                        .px_1()
-                        .rounded_sm()
-                        .bg(palette.accent)
-                        .text_xs()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(gpui_kit::white())
-                        .child("APP"),
-                )
-            })
+            .when(message.author.bot, |s| s.child(app_tag()))
             .child(
                 div()
                     .text_xs()

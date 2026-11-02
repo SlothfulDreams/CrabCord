@@ -107,18 +107,7 @@ fn member_row(
                                 .text_color(name_color)
                                 .child(store.display_name(guild, user)),
                         )
-                        .when(is_bot, |s| {
-                            s.child(
-                                div()
-                                    .px_1()
-                                    .rounded_sm()
-                                    .bg(palette.accent)
-                                    .text_xs()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(gpui_kit::white())
-                                    .child("APP"),
-                            )
-                        }),
+                        .when(is_bot, |s| s.child(super::app_tag())),
                 )
                 .when_some(activity.filter(|_| !offline), |s, activity| {
                     s.child(

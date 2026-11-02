@@ -168,3 +168,15 @@ impl Render for CrabCordApp {
             .child(content)
     }
 }
+
+/// The "APP" tag after a bot's name.
+fn app_tag() -> Div {
+    div()
+        .px_1()
+        .rounded_sm()
+        .bg(palette().accent)
+        .text_xs()
+        .font_weight(FontWeight::BOLD)
+        .text_color(gpui_kit::white())
+        .child("APP")
+}
