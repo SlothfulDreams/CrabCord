@@ -232,12 +232,12 @@ impl MessagePanel {
                     .child(render_markdown(&message.content, &markdown, cx)),
             )
             .when(!message.attachments.is_empty(), |s| {
-                s.child(
-                    div()
-                        .text_xs()
-                        .text_color(palette.text_muted)
-                        .child(format!("{} attachment(s)", message.attachments.len())),
-                )
+                s.child(div().text_xs().text_color(palette.text_muted).child(
+                    match message.attachments.len() {
+                        1 => "1 attachment".to_owned(),
+                        count => format!("{count} attachments"),
+                    },
+                ))
             })
             .on_click(cx.listener(move |_, _, _, cx| {
                 cx.emit(PanelEvent::Jump {
