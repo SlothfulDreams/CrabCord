@@ -1,5 +1,7 @@
 //! The full-window user settings screen.
 
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::*;
@@ -430,22 +432,37 @@ impl Render for SettingsView {
                     ),
             )
             .child(
-                div().pt_16().pr_6().bg(palette.chat).child(
-                    div()
-                        .id("close-settings")
-                        .size(px(36.))
-                        .rounded_full()
-                        .border_2()
-                        .border_color(palette.text_faint)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .text_color(palette.text_muted)
-                        .hover(|s| s.text_color(palette.text).border_color(palette.text))
-                        .child("✕")
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Close))),
-                ),
+                div()
+                    .pt_16()
+                    .pr_6()
+                    .bg(palette.chat)
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .id("close-settings")
+                            .size(px(36.))
+                            .rounded_full()
+                            .border_2()
+                            .border_color(palette.text_faint)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .text_color(palette.text_muted)
+                            .hover(|s| s.text_color(palette.text).border_color(palette.text))
+                            .child(Icon::new(IconName::Close).size_4())
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Close))),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(palette.text_faint)
+                            .child("ESC"),
+                    ),
             )
     }
 }
