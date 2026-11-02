@@ -1,5 +1,5 @@
 //! The account strip at the bottom of the sidebar: avatar, status menu,
-//! custom status and logout.
+//! custom status, mute, deafen and settings.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -25,12 +25,16 @@ fn icon_button(id: &'static str, icon: IconName, color: Hsla, hover_color: Hsla)
     let palette = palette();
     div()
         .id(id)
-        .p_1p5()
+        .flex_none()
+        .size(px(32.))
+        .flex()
+        .items_center()
+        .justify_center()
         .rounded_md()
         .cursor_pointer()
         .text_color(color)
         .hover(move |s| s.bg(palette.hover).text_color(hover_color))
-        .child(Icon::new(icon).size_4())
+        .child(Icon::new(icon).size_5())
 }
 
 pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
@@ -62,6 +66,7 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
     let menu_session = session.clone();
     let status_button = Button::new("status-menu")
         .ghost()
+        .px_1()
         .child(
             div()
                 .flex()
@@ -70,7 +75,7 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
                 .child(avatar(user.avatar_url(64), px(32.), Some(status)))
                 .child(
                     div()
-                        .w(px(96.))
+                        .w(px(76.))
                         .flex()
                         .flex_col()
                         .items_start()
@@ -157,16 +162,15 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
         Session::toggle_deafen,
     );
 
-    let logout_session = session.clone();
     let strip = div()
         .flex_none()
         .h(px(56.))
         .px_2()
         .flex()
         .items_center()
-        .justify_between()
         .bg(palette.rail.opacity(0.6))
         .child(status_button)
+        .child(div().flex_1())
         .child(mute_button)
         .child(deafen_button)
         .child(
@@ -179,10 +183,6 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
             .on_click(|_, window, cx| {
                 window.dispatch_action(Box::new(crate::actions::OpenSettings), cx)
             }),
-        )
-        .child(
-            icon_button("logout", IconName::LogOut, palette.text_muted, palette.text)
-                .on_click(move |_, _, cx| logout_session.update(cx, |s, cx| s.logout(cx))),
         );
 
     div()
