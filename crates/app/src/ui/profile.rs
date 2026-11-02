@@ -28,25 +28,35 @@ impl ProfileCard {
         guild: Option<Snowflake>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let client = session.read(cx).client.clone();
-        let fetch = cx.spawn(async move |this, cx| {
-            let result = on_tokio(async move { client.user_profile(user, guild).await }).await;
-            match result {
-                Ok(profile) => {
-                    this.update(cx, |this, cx| {
-                        this.profile = Some(profile);
-                        cx.notify();
-                    })
-                    .ok();
-                }
-                Err(err) => tracing::debug!("profile fetch failed: {err}"),
+        let cached = session.read(cx).cached_profile(user, guild);
+        let fetch = match cached {
+            Some(_) => Task::ready(()),
+            None => {
+                let client = session.read(cx).client.clone();
+                cx.spawn(async move |this, cx| {
+                    let result =
+                        on_tokio(async move { client.user_profile(user, guild).await }).await;
+                    match result {
+                        Ok(profile) => {
+                            this.update(cx, |this, cx| {
+                                this.session.update(cx, |session, _| {
+                                    session.remember_profile(user, guild, profile.clone())
+                                });
+                                this.profile = Some(profile);
+                                cx.notify();
+                            })
+                            .ok();
+                        }
+                        Err(err) => tracing::debug!("profile fetch failed: {err}"),
+                    }
+                })
             }
-        });
+        };
         Self {
             session,
             user,
             guild,
-            profile: None,
+            profile: cached,
             _fetch: fetch,
         }
     }

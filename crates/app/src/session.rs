@@ -7,7 +7,9 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crabcord_api::models::{Activity, ActivityType, Invite, Message, PartialEmoji, Status};
+use crabcord_api::models::{
+    Activity, ActivityType, Invite, Message, PartialEmoji, Status, UserProfile,
+};
 use crabcord_api::{Anchor, Client, CreateMessage, MessagesQuery, Snowflake};
 use crabcord_gateway::{Command, Event, Gateway, GatewayEvent, GuildSubscription};
 use crabcord_store::{Change, PendingMessage, Store};
@@ -77,6 +79,9 @@ pub enum RelationshipAction {
     Block(Snowflake),
 }
 
+/// How long a fetched profile is reused.
+const PROFILE_TTL: Duration = Duration::from_secs(5 * 60);
+
 /// An invite linked in a message, as far as it's known.
 pub enum InvitePreview {
     /// Not loaded (yet, or after a failed request).
@@ -114,6 +119,8 @@ pub struct Session {
     last_game_presence: Option<Instant>,
     /// Invite previews by code, so each code is fetched once.
     invites: HashMap<String, InvitePreview>,
+    /// Profiles fetched recently, by user and the server they were viewed in.
+    profiles: HashMap<(Snowflake, Option<Snowflake>), (Instant, UserProfile)>,
     game_presence_flush: Option<Task<()>>,
     rpc_events: Option<Task<()>>,
     _pump: Task<()>,
@@ -189,6 +196,7 @@ impl Session {
             assets: Default::default(),
             last_game_presence: None,
             invites: HashMap::new(),
+            profiles: HashMap::new(),
             game_presence_flush: None,
             rpc_events: None,
             _pump: pump,
@@ -507,6 +515,25 @@ impl Session {
             .ok();
         })
         .detach();
+    }
+
+    /// A profile fetched within the last few minutes, so reopening a card
+    /// doesn't ask Discord again.
+    pub fn cached_profile(&self, user: Snowflake, guild: Option<Snowflake>) -> Option<UserProfile> {
+        let (fetched, profile) = self.profiles.get(&(user, guild))?;
+        (fetched.elapsed() < PROFILE_TTL).then(|| profile.clone())
+    }
+
+    pub fn remember_profile(
+        &mut self,
+        user: Snowflake,
+        guild: Option<Snowflake>,
+        profile: UserProfile,
+    ) {
+        self.profiles
+            .retain(|_, (fetched, _)| fetched.elapsed() < PROFILE_TTL);
+        self.profiles
+            .insert((user, guild), (Instant::now(), profile));
     }
 
     /// What [`Self::fetch_invite`] has found out about an invite so far.
