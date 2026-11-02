@@ -106,6 +106,8 @@ pub struct ChatView {
     completion: Option<Completion>,
     /// A message to reveal once a jump's history page arrives.
     pending_jump: Option<Snowflake>,
+    /// The message under the pointer; only it gets the hover toolbar.
+    hovered: Option<Snowflake>,
     /// The last message read before opening, if newer ones were unread.
     unread_after: Option<Snowflake>,
     /// Waiting for the newest page, to scroll to it once it lands.
@@ -230,6 +232,7 @@ impl ChatView {
             picker: None,
             completion: None,
             pending_jump: None,
+            hovered: None,
             unread_after,
             returning_to_present: false,
             _subscriptions: subscriptions,
@@ -473,11 +476,20 @@ impl ChatView {
                 let Some(message) = store.messages(channel).and_then(|c| c.find(id)) else {
                     return div().into_any_element();
                 };
-                let menu = self.message_menu(store, message, cx);
                 div()
                     .id(ElementId::Name(format!("message-{id}").into()))
                     .child(self.render_message(store, message, grouped, false, false, cx))
-                    .context_menu(menu)
+                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                        if *hovered {
+                            this.hovered = Some(id);
+                        } else if this.hovered == Some(id) {
+                            this.hovered = None;
+                        } else {
+                            return;
+                        }
+                        cx.notify();
+                    }))
+                    .context_menu(self.message_menu(id, cx))
                     .into_any_element()
             }
             Row::Pending { nonce } => {
@@ -816,6 +828,7 @@ impl ChatView {
         let me = store.my_id();
         let mentioned = author_id != me && (message.mentions_user(me) || message.mention_everyone);
         let highlighted = self.reply_to == Some(message.id) || self.editing == Some(message.id);
+        let hovered = !pending && self.hovered == Some(message.id);
 
         let body = self.render_message_body(store, message, guild, pending, failed, cx);
         let row = div()
@@ -832,19 +845,20 @@ impl ChatView {
                     .border_color(palette.idle)
             })
             .when(highlighted, |s| s.bg(palette.mention_bg.opacity(0.4)))
-            .hover(|s| s.bg(palette.hover.opacity(0.5)))
-            .group("message")
-            .when(!pending, |s| {
-                s.child(self.render_toolbar(store, message, cx))
+            .when(hovered, |s| {
+                s.bg(palette.hover.opacity(0.5))
+                    .child(self.render_toolbar(store, message, cx))
             });
 
         if grouped {
             // Follow-ups show their time in the gutter on hover.
-            let time = message
-                .timestamp
-                .with_timezone(&Local)
-                .format("%-I:%M %p")
-                .to_string();
+            let time = hovered.then(|| {
+                message
+                    .timestamp
+                    .with_timezone(&Local)
+                    .format("%-I:%M %p")
+                    .to_string()
+            });
             return row
                 .child(
                     div()
@@ -854,9 +868,7 @@ impl ChatView {
                         .text_size(px(10.))
                         .text_color(palette.text_faint)
                         .whitespace_nowrap()
-                        .invisible()
-                        .group_hover("message", |s| s.visible())
-                        .child(time),
+                        .children(time),
                 )
                 .child(body);
         }
@@ -1108,8 +1120,6 @@ impl ChatView {
             .bg(palette.sidebar)
             .border_1()
             .border_color(palette.divider)
-            .invisible()
-            .group_hover("message", |s| s.visible())
             .when(can_react, |s| {
                 s.child(
                     button("react", IconName::FaceSlightlySmilingPlus)
@@ -1152,10 +1162,7 @@ impl ChatView {
                     .ghost()
                     .icon(Icon::new(IconName::Ellipsis).size_5())
                     .tooltip("More")
-                    .dropdown_menu_with_anchor(
-                        Anchor::TopRight,
-                        self.message_menu(store, message, cx),
-                    ),
+                    .dropdown_menu_with_anchor(Anchor::TopRight, self.message_menu(id, cx)),
             )
     }
 
@@ -1429,32 +1436,39 @@ impl ChatView {
     }
 
     /// Builds the right-click menu for a message.
+    /// Built when the menu opens, so rows don't work it out every frame.
     fn message_menu(
         &self,
-        store: &Store,
-        message: &Message,
+        id: Snowflake,
         cx: &Context<Self>,
     ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
         let this = cx.weak_entity();
-        let channel = self.channel;
-        let id = message.id;
-        let content = message.content.clone();
-        let guild = store.channels.get(&channel).and_then(|c| c.guild_id);
-        let link = format!(
-            "https://discord.com/channels/{}/{channel}/{id}",
-            guild.map_or_else(|| "@me".to_owned(), |g| g.to_string())
-        );
-        let own = message.author.id == store.my_id();
-        let permissions = store.permissions_in(channel);
-        let can_delete = own || permissions.contains(Permissions::MANAGE_MESSAGES);
-        let can_pin = permissions.contains(Permissions::PIN_MESSAGES)
-            || permissions.contains(Permissions::MANAGE_MESSAGES)
-            || guild.is_none();
-        let pinned = message.pinned;
-        let editable = own && message.kind.is_regular();
-        let developer = AppSettings::get(cx).developer_mode;
+        move |menu, _, cx| {
+            let Some(view) = this.upgrade() else {
+                return menu;
+            };
+            let view = view.read(cx);
+            let channel = view.channel;
+            let store = view.store(cx);
+            let Some(message) = store.messages(channel).and_then(|c| c.find(id)) else {
+                return menu;
+            };
+            let content = message.content.clone();
+            let guild = store.channels.get(&channel).and_then(|c| c.guild_id);
+            let link = format!(
+                "https://discord.com/channels/{}/{channel}/{id}",
+                guild.map_or_else(|| "@me".to_owned(), |g| g.to_string())
+            );
+            let own = message.author.id == store.my_id();
+            let permissions = store.permissions_in(channel);
+            let can_delete = own || permissions.contains(Permissions::MANAGE_MESSAGES);
+            let can_pin = permissions.contains(Permissions::PIN_MESSAGES)
+                || permissions.contains(Permissions::MANAGE_MESSAGES)
+                || guild.is_none();
+            let pinned = message.pinned;
+            let editable = own && message.kind.is_regular();
+            let developer = AppSettings::get(cx).developer_mode;
 
-        move |menu, _, _| {
             let action = |label: &'static str, f: fn(&mut ChatView, &mut Window, &mut Context<ChatView>, Snowflake)| {
                 let this = this.clone();
                 PopupMenuItem::new(label).on_click(move |_, window, cx| {
