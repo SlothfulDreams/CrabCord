@@ -943,7 +943,13 @@ impl Session {
                 }
             },
             Event::VoiceServerUpdate(server) => {
-                let Some(endpoint) = server.endpoint.clone() else {
+                // A late assignment for a call that was since left or swapped
+                // must not reconnect this one. DM calls name their channel.
+                let ours = match call.guild_id {
+                    Some(guild) => server.guild_id == Some(guild),
+                    None => server.channel_id == Some(call.channel_id),
+                };
+                let Some(endpoint) = server.endpoint.clone().filter(|_| ours) else {
                     return;
                 };
                 call.set_server(endpoint, server.token.clone());
