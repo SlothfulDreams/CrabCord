@@ -117,14 +117,37 @@ pub fn output_devices() -> Vec<String> {
     device_names(cpal::default_host().output_devices())
 }
 
+/// Names of the devices a person would pick, without duplicates.
 fn device_names<I: Iterator<Item = cpal::Device>>(devices: Result<I, cpal::Error>) -> Vec<String> {
-    devices
-        .map(|devices| {
-            devices
-                .filter_map(|d| d.description().ok().map(|d| d.name().to_owned()))
-                .collect()
-        })
-        .unwrap_or_default()
+    let mut names: Vec<String> = Vec::new();
+    for description in devices
+        .into_iter()
+        .flatten()
+        .filter_map(|d| d.description().ok())
+    {
+        let name = description.name();
+        if is_selectable(description.driver()) && !names.iter().any(|n| n == name) {
+            names.push(name.to_owned());
+        }
+    }
+    names
+}
+
+/// ALSA lists every software plugin (resamplers, `null`, JACK, OSS...) and
+/// several PCMs per sound card (`hw:`, `plughw:`, `surround51:`...). Only
+/// the sound servers and one entry per card output are real choices.
+#[cfg(target_os = "linux")]
+fn is_selectable(alsa_pcm: Option<&str>) -> bool {
+    const SOUND_SERVERS: [&str; 2] = ["pipewire", "pulse"];
+    const CARD_PCMS: [&str; 3] = ["sysdefault:", "front:", "hdmi:"];
+    alsa_pcm.is_some_and(|pcm| {
+        SOUND_SERVERS.contains(&pcm) || CARD_PCMS.iter().any(|prefix| pcm.starts_with(prefix))
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn is_selectable(_: Option<&str>) -> bool {
+    true
 }
 
 fn find_device(input: bool, name: Option<&str>) -> Option<cpal::Device> {
@@ -135,10 +158,10 @@ fn find_device(input: bool, name: Option<&str>) -> Option<cpal::Device> {
         } else {
             host.output_devices()
         };
-        if let Some(device) = devices
-            .ok()?
-            .find(|d| d.description().is_ok_and(|desc| desc.name() == name))
-        {
+        if let Some(device) = devices.ok()?.find(|d| {
+            d.description()
+                .is_ok_and(|desc| desc.name() == name && is_selectable(desc.driver()))
+        }) {
             return Some(device);
         }
     }
