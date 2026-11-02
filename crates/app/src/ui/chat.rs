@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, Utc};
+use crabcord_api::models::invite_codes;
 use crabcord_api::models::{
     Attachment, Message, MessageReference, MessageType, Reaction, StickerItem,
 };
@@ -25,6 +26,7 @@ use super::avatar::{avatar, avatar_on};
 use super::components::render_components;
 use super::embeds::render_embed;
 use super::emoji_picker::{EmojiPicker, PickerEvent};
+use super::invites::render_invite;
 use super::markdown::{LinkTarget, MarkdownContext, OnLink, render_markdown};
 use super::menus::copy_item;
 use super::sidebar::channel_icon;
@@ -367,6 +369,9 @@ impl ChatView {
         let Some(row) = self.rows.get(index).cloned() else {
             return div().into_any_element();
         };
+        if let Row::Message { id, .. } = row {
+            self.fetch_invites(id, cx);
+        }
         let session = self.session.read(cx);
         let store = &session.store;
         let channel = self.channel;
@@ -395,6 +400,25 @@ impl ChatView {
                     .into_any_element()
             }
         }
+    }
+}
+
+impl ChatView {
+    /// Starts loading previews for the invites a message links to.
+    fn fetch_invites(&self, id: Snowflake, cx: &mut Context<Self>) {
+        let channel = self.channel;
+        self.session.update(cx, |session, cx| {
+            let Some(message) = session.store.messages(channel).and_then(|c| c.find(id)) else {
+                return;
+            };
+            let codes: Vec<String> = invite_codes(&message.content)
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+            for code in codes {
+                session.fetch_invite(&code, cx);
+            }
+        });
     }
 }
 
@@ -757,6 +781,14 @@ impl ChatView {
                 )
             })
             .children(render_components(&message.components, &markdown, cx))
+            .children(
+                invite_codes(&message.content)
+                    .into_iter()
+                    .filter_map(|code| {
+                        let invite = self.session.read(cx).invite(code)?;
+                        Some(render_invite(store, invite, cx))
+                    }),
+            )
             .when(!message.reactions.is_empty(), |s| {
                 s.child(div().flex().flex_wrap().gap_1().children(reactions))
             })

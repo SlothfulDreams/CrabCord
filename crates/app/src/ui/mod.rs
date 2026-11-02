@@ -8,6 +8,7 @@ mod emoji_picker;
 mod forum;
 mod friends;
 mod guild_rail;
+mod invites;
 mod login;
 mod markdown;
 mod members;

@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crabcord_api::models::{Activity, ActivityType, Message, PartialEmoji, Status};
+use crabcord_api::models::{Activity, ActivityType, Invite, Message, PartialEmoji, Status};
 use crabcord_api::{Anchor, Client, CreateMessage, MessagesQuery, Snowflake};
 use crabcord_gateway::{Command, Event, Gateway, GatewayEvent, GuildSubscription};
 use crabcord_store::{Change, PendingMessage, Store};
@@ -101,6 +101,9 @@ pub struct Session {
     /// Rich Presence image lookups, so repeated updates don't hit the API.
     assets: Arc<Mutex<AssetCache>>,
     last_game_presence: Option<Instant>,
+    /// Invite previews by code; `None` while loading or when the invite is
+    /// invalid, so each code is fetched once.
+    invites: HashMap<String, Option<Invite>>,
     game_presence_flush: Option<Task<()>>,
     rpc_events: Option<Task<()>>,
     _pump: Task<()>,
@@ -174,6 +177,7 @@ impl Session {
             game_activity: None,
             assets: Default::default(),
             last_game_presence: None,
+            invites: HashMap::new(),
             game_presence_flush: None,
             rpc_events: None,
             _pump: pump,
@@ -465,6 +469,34 @@ impl Session {
                     }
                     cx.emit(SessionEvent::Changed(Change::Messages(channel)));
                 }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The preview of an invite, once [`Self::fetch_invite`] has loaded it.
+    pub fn invite(&self, code: &str) -> Option<&Invite> {
+        self.invites.get(code)?.as_ref()
+    }
+
+    /// Loads an invite's preview unless it was already asked for.
+    pub fn fetch_invite(&mut self, code: &str, cx: &mut Context<Self>) {
+        if self.invites.contains_key(code) {
+            return;
+        }
+        self.invites.insert(code.to_owned(), None);
+        let client = self.client.clone();
+        let code = code.to_owned();
+        cx.spawn(async move |this, cx| {
+            let fetch = code.clone();
+            let result = on_tokio(async move { client.invite(&fetch).await }).await;
+            if let Err(err) = &result {
+                tracing::debug!(%code, "invite preview failed: {err}");
+            }
+            this.update(cx, |this, cx| {
+                this.invites.insert(code, result.ok());
+                cx.notify();
             })
             .ok();
         })

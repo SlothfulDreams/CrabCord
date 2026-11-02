@@ -308,6 +308,14 @@ impl Client {
         .await
     }
 
+    /// Previews an invite: its server or group, and member counts.
+    pub async fn invite(&self, code: &str) -> Result<Invite> {
+        self.get(&format!(
+            "/invites/{code}?with_counts=true&with_expiration=true"
+        ))
+        .await
+    }
+
     // --- Messages ----------------------------------------------------------
 
     pub async fn messages(&self, channel: Snowflake, query: MessagesQuery) -> Result<Vec<Message>> {
