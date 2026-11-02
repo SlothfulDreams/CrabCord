@@ -135,6 +135,12 @@ impl Workspace {
                 }
             }),
             cx.subscribe_in(&session, window, Self::on_session_event),
+            // The push-to-talk key's release goes to whichever app has focus.
+            cx.observe_window_activation(window, |this, window, cx| {
+                if !window.is_window_active() {
+                    this.session.read(cx).voice_settings.control.release_ptt();
+                }
+            }),
         ];
         let member_list = {
             let this = cx.weak_entity();

@@ -233,10 +233,7 @@ impl Render for VoiceSettingsView {
                     let control = control.clone();
                     AppSettings::update(cx, move |s| {
                         s.input_mode = mode;
-                        control.push_to_talk.store(
-                            mode == InputMode::PushToTalk,
-                            std::sync::atomic::Ordering::Relaxed,
-                        );
+                        control.set_push_to_talk(mode == InputMode::PushToTalk);
                     })
                 })
         };

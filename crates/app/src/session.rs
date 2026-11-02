@@ -850,6 +850,7 @@ impl Session {
         let Some(mut call) = self.voice.take() else {
             return;
         };
+        self.voice_settings.control.release_ptt();
         for (_, image) in call.videos.drain() {
             cx.drop_image(image, None);
         }
@@ -916,6 +917,7 @@ impl Session {
                 None => {
                     // Disconnected elsewhere.
                     self.voice = None;
+                    self.voice_settings.control.release_ptt();
                     self._voice_events = None;
                     cx.notify();
                     return;
@@ -945,10 +947,7 @@ impl Session {
         control.set_input_volume(settings.input_volume);
         control.set_output_volume(settings.output_volume);
         control.set_vad_threshold(settings.vad_threshold_db);
-        control.push_to_talk.store(
-            settings.input_mode == crate::settings::InputMode::PushToTalk,
-            Ordering::Relaxed,
-        );
+        control.set_push_to_talk(settings.input_mode == crate::settings::InputMode::PushToTalk);
         let me = self.store.my_id();
         let Some(call) = &mut self.voice else {
             return;

@@ -70,6 +70,18 @@ fn store(value: &AtomicU32, v: f32) {
 }
 
 impl AudioControl {
+    /// Switches push-to-talk on or off; either way the key counts as up.
+    pub fn set_push_to_talk(&self, on: bool) {
+        self.push_to_talk.store(on, Ordering::Relaxed);
+        self.release_ptt();
+    }
+
+    /// For when the key's release can't be seen: the window lost focus or
+    /// the call ended.
+    pub fn release_ptt(&self) {
+        self.ptt_active.store(false, Ordering::Relaxed);
+    }
+
     pub fn set_input_volume(&self, volume: f32) {
         store(&self.input_volume, volume.clamp(0.0, 2.0));
     }
