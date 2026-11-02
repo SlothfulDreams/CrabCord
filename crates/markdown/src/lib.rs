@@ -211,9 +211,15 @@ struct ListItem<'a> {
     indent: usize,
 }
 
+/// Leading spaces and tabs; other whitespace isn't indentation, and byte
+/// counts of it can't be used to slice.
+fn indentation(line: &str) -> usize {
+    line.len() - line.trim_start_matches([' ', '\t']).len()
+}
+
 fn list_item(line: &str) -> Option<ListItem<'_>> {
-    let trimmed = line.trim_start();
-    let indent = line.len() - trimmed.len();
+    let trimmed = line.trim_start_matches([' ', '\t']);
+    let indent = indentation(line);
     if indent > 1 {
         return None;
     }
@@ -259,7 +265,7 @@ fn parse_list(lines: &[&str], quote_depth: usize) -> Option<(Block, usize)> {
         let mut body = vec![item.text];
         index += 1;
         while let Some(next) = lines.get(index) {
-            let indent = next.len() - next.trim_start().len();
+            let indent = indentation(next);
             if indent < 2 || next.trim().is_empty() {
                 break;
             }
@@ -335,6 +341,8 @@ mod tests {
             "**😀 _é_ ~~ñ~~ ||ß||** `ç` [🦀](https://x.y) <@1> <a:x:2> <t:3:R> > q\n```rs\n😀\n```",
             "__*~~||`\\é😀*__",
             "- 😀\n  1. é\n>>> ü",
+            // A full-width space is whitespace but not indentation.
+            "- item\n\u{3000}text\n \u{3000} more",
         ];
         for sample in samples {
             for (index, _) in sample.char_indices() {
