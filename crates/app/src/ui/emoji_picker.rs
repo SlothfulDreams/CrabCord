@@ -1,6 +1,8 @@
 //! Emoji picker: the current server's emoji, other servers' emoji, then the
 //! unicode set, filtered by a search box.
 
+use std::ops::Range;
+
 use crabcord_api::Snowflake;
 use crabcord_api::models::PartialEmoji;
 use crabcord_store::Store;
@@ -19,6 +21,8 @@ pub struct PickerEmoji {
     pub emoji: PartialEmoji,
     /// Shortcode without colons.
     pub name: String,
+    /// The server it belongs to, or its unicode category.
+    pub section: SharedString,
 }
 
 impl PickerEmoji {
@@ -37,11 +41,18 @@ pub enum PickerEvent {
     Dismissed,
 }
 
+/// A row of the picker grid: a section title or up to `COLUMNS` emoji.
+enum PickerRow {
+    Header(SharedString),
+    Emoji(Range<usize>),
+}
+
 pub struct EmojiPicker {
     session: Entity<Session>,
     guild: Option<Snowflake>,
     search: Entity<InputState>,
     items: Vec<PickerEmoji>,
+    rows: Vec<PickerRow>,
     _subscription: Subscription,
 }
 
@@ -74,6 +85,7 @@ impl EmojiPicker {
             guild,
             search,
             items: Vec::new(),
+            rows: Vec::new(),
             _subscription: subscription,
         };
         this.refresh(cx);
@@ -83,7 +95,41 @@ impl EmojiPicker {
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let query = self.search.read(cx).value().trim().to_lowercase();
         self.items = search_emoji(&self.session.read(cx).store, self.guild, &query, usize::MAX);
+        self.rows = layout_rows(&self.items);
         cx.notify();
+    }
+}
+
+/// Groups consecutive emoji of the same section under a header.
+fn layout_rows(items: &[PickerEmoji]) -> Vec<PickerRow> {
+    let mut rows = Vec::new();
+    let mut start = 0;
+    while start < items.len() {
+        let section = &items[start].section;
+        let end = items[start..]
+            .iter()
+            .position(|item| &item.section != section)
+            .map_or(items.len(), |len| start + len);
+        rows.push(PickerRow::Header(section.clone()));
+        for row_start in (start..end).step_by(COLUMNS) {
+            rows.push(PickerRow::Emoji(row_start..(row_start + COLUMNS).min(end)));
+        }
+        start = end;
+    }
+    rows
+}
+
+fn group_name(group: emojis::Group) -> &'static str {
+    match group {
+        emojis::Group::SmileysAndEmotion => "Smileys & Emotion",
+        emojis::Group::PeopleAndBody => "People & Body",
+        emojis::Group::AnimalsAndNature => "Animals & Nature",
+        emojis::Group::FoodAndDrink => "Food & Drink",
+        emojis::Group::TravelAndPlaces => "Travel & Places",
+        emojis::Group::Activities => "Activities",
+        emojis::Group::Objects => "Objects",
+        emojis::Group::Symbols => "Symbols",
+        emojis::Group::Flags => "Flags",
     }
 }
 
@@ -107,16 +153,20 @@ pub fn search_emoji(
     if premium {
         guilds.extend(store.guilds_in_order().filter(|g| Some(g.id()) != guild));
     }
-    let custom = guilds
-        .into_iter()
-        .flat_map(|g| g.emojis.iter())
-        .filter(|e| e.available || e.id.is_none());
+    let custom = guilds.into_iter().flat_map(|g| {
+        let section = SharedString::from(g.properties.name.clone());
+        g.emojis
+            .iter()
+            .filter(|e| e.available || e.id.is_none())
+            .map(move |e| (section.clone(), e))
+    });
     let mut items: Vec<PickerEmoji> = custom
-        .filter_map(|emoji| {
+        .filter_map(|(section, emoji)| {
             let name = emoji.name.clone()?;
             matches(&name).then(|| PickerEmoji {
                 emoji: emoji.into(),
                 name,
+                section,
             })
         })
         .take(limit)
@@ -140,6 +190,7 @@ pub fn search_emoji(
             items.push(PickerEmoji {
                 emoji: PartialEmoji::unicode(emoji.as_str()),
                 name: code.to_owned(),
+                section: group_name(emoji.group()).into(),
             });
         }
     }
@@ -149,15 +200,27 @@ pub fn search_emoji(
 impl Render for EmojiPicker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = palette();
-        let rows = self.items.len().div_ceil(COLUMNS);
         let list = uniform_list(
             "emoji-grid",
-            rows,
-            cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+            self.rows.len(),
+            cx.processor(|this, range: Range<usize>, _, cx| {
                 range
                     .map(|row| {
-                        let start = row * COLUMNS;
-                        let end = (start + COLUMNS).min(this.items.len());
+                        let (start, end) = match &this.rows[row] {
+                            PickerRow::Header(title) => {
+                                return div()
+                                    .h(px(CELL))
+                                    .px_1()
+                                    .pb_1()
+                                    .flex()
+                                    .items_end()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(palette.text_muted)
+                                    .child(title.to_uppercase());
+                            }
+                            PickerRow::Emoji(range) => (range.start, range.end),
+                        };
                         div().flex().children(
                             this.items[start..end].iter().cloned().enumerate().map(
                                 |(offset, item)| {
