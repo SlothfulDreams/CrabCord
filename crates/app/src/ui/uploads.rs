@@ -7,6 +7,7 @@ use gpui_kit::component::{Icon, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use super::image_cache::with_image_cache;
 use crate::theme::palette;
 
 /// Discord's per-file limit without Nitro.
@@ -133,28 +134,33 @@ pub fn open_image_viewer(
     let max_w = (f32::from(viewport.width) * 0.8) as u32;
     let max_h = (f32::from(viewport.height) * 0.75) as u32;
     let (w, h) = super::chat::fit(width, height, max_w, max_h);
-    window.open_dialog(cx, move |dialog, _, _| {
+    window.open_dialog(cx, move |dialog, _, cx| {
         let original = original.clone();
-        dialog.w(px(w as f32 + 32.)).close_button(true).child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(
-                    img(url.clone())
-                        .w(px(w as f32))
-                        .h(px(h as f32))
-                        .object_fit(ObjectFit::Contain),
-                )
-                .child(
-                    div()
-                        .id("open-original")
-                        .text_sm()
-                        .text_color(palette().link)
-                        .cursor_pointer()
-                        .child("Open original")
-                        .on_click(move |_, _, cx| cx.open_url(&original)),
-                ),
-        )
+        // Dialogs render outside the window's image cache scope.
+        dialog
+            .w(px(w as f32 + 32.))
+            .close_button(true)
+            .child(with_image_cache(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        img(url.clone())
+                            .w(px(w as f32))
+                            .h(px(h as f32))
+                            .object_fit(ObjectFit::Contain),
+                    )
+                    .child(
+                        div()
+                            .id("open-original")
+                            .text_sm()
+                            .text_color(palette().link)
+                            .cursor_pointer()
+                            .child("Open original")
+                            .on_click(move |_, _, cx| cx.open_url(&original)),
+                    ),
+                cx,
+            ))
     });
 }

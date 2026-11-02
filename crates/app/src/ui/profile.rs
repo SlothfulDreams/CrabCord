@@ -9,6 +9,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::avatar::avatar;
+use super::image_cache::with_image_cache;
 use super::markdown::{LinkTarget, MarkdownContext, render_markdown};
 use crate::session::{Session, on_tokio};
 use crate::theme::{hex, palette};
@@ -70,12 +71,12 @@ pub fn open_profile(
     cx: &mut App,
 ) {
     let card = cx.new(|cx| ProfileCard::new(session, user, guild, cx));
-    window.open_dialog(cx, move |dialog, _, _| {
+    window.open_dialog(cx, move |dialog, _, cx| {
         dialog
             .w(px(360.))
             .close_button(false)
             .p_0()
-            .child(card.clone())
+            .child(with_image_cache(card.clone(), cx))
     });
 }
 

@@ -8,7 +8,7 @@ mod emoji_picker;
 mod forum;
 mod friends;
 mod guild_rail;
-mod image_cache;
+pub(crate) mod image_cache;
 mod invites;
 mod login;
 mod markdown;
@@ -54,7 +54,11 @@ impl CrabCordApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
             screen: Screen::Starting,
-            images: image_cache::LruImageCache::new(cx),
+            images: {
+                let images = image_cache::LruImageCache::new(cx);
+                cx.set_global(image_cache::SharedImageCache(images.clone()));
+                images
+            },
             _subscriptions: Vec::new(),
         };
         match Accounts::load().active_token() {

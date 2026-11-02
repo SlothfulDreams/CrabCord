@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::sync::Arc;
 
+use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 /// Decoded pixels kept around, in bytes.
@@ -23,6 +24,25 @@ struct Entry {
     last_used: u64,
     /// Decoded size, once loaded.
     bytes: Option<usize>,
+}
+
+/// The app-wide cache, reachable from places that render outside the root's
+/// image cache scope.
+pub struct SharedImageCache(pub Entity<LruImageCache>);
+
+impl Global for SharedImageCache {}
+
+/// Wraps rows of a `list` or `uniform_list` in the shared cache. Those lists
+/// lay their rows out after the root's cache scope has closed, so without
+/// this their images would land in GPUI's never-evicted global cache.
+pub fn with_image_cache(row: impl IntoElement, cx: &App) -> AnyElement {
+    match cx.try_global::<SharedImageCache>() {
+        Some(cache) => image_cache(cache.0.clone())
+            .w_full()
+            .child(row)
+            .into_any_element(),
+        None => row.into_any_element(),
+    }
 }
 
 pub struct LruImageCache {

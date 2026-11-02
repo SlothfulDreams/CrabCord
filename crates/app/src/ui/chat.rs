@@ -27,6 +27,7 @@ use super::avatar::{avatar, avatar_on};
 use super::components::render_components;
 use super::embeds::render_embed;
 use super::emoji_picker::{EmojiPicker, PickerEvent};
+use super::image_cache::with_image_cache;
 use super::invites::render_invite;
 use super::markdown::{LinkTarget, MarkdownContext, OnLink, render_markdown};
 use super::menus::copy_item;
@@ -427,7 +428,22 @@ impl ChatView {
         self.list.scroll_to_end();
     }
 
-    fn render_row(&mut self, index: usize, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_row(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let row = self.render_row_contents(index, window, cx);
+        with_image_cache(row, cx)
+    }
+
+    fn render_row_contents(
+        &mut self,
+        index: usize,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(row) = self.rows.get(index).cloned() else {
             return div().into_any_element();
         };

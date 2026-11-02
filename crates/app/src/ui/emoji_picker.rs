@@ -10,6 +10,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use super::image_cache::with_image_cache;
 use crate::session::Session;
 use crate::theme::{EMOJI_FONT, palette};
 
@@ -235,11 +236,12 @@ impl Render for EmojiPicker {
                                     .text_xs()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(palette.text_muted)
-                                    .child(title.to_uppercase());
+                                    .child(title.to_uppercase())
+                                    .into_any_element();
                             }
                             PickerRow::Emoji(range) => (range.start, range.end),
                         };
-                        div().flex().children(
+                        let row = div().flex().children(
                             this.items[start..end].iter().cloned().enumerate().map(
                                 |(offset, item)| {
                                     let index = start + offset;
@@ -266,9 +268,10 @@ impl Render for EmojiPicker {
                                         }))
                                 },
                             ),
-                        )
+                        );
+                        with_image_cache(row, cx)
                     })
-                    .collect()
+                    .collect::<Vec<_>>()
             }),
         )
         .track_scroll(&self.scroll)
