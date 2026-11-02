@@ -39,6 +39,12 @@ pub enum ConnectionState {
     Reconnecting,
 }
 
+/// A history jump waiting for the page being loaded.
+enum Jump {
+    To(Snowflake),
+    Present,
+}
+
 /// Media reconnects tried before a dropped call is left to the user.
 const MAX_VOICE_RECONNECTS: u32 = 4;
 
@@ -105,7 +111,7 @@ pub struct Session {
     /// Channels with a history request in flight.
     loading: HashSet<Snowflake>,
     /// Jumps asked for while the channel's history was already loading.
-    queued_jumps: HashMap<Snowflake, Snowflake>,
+    queued_jumps: HashMap<Snowflake, Jump>,
     /// Channels whose last history request failed, and when.
     failed_loads: HashMap<Snowflake, Instant>,
     pub voice: Option<VoiceCall>,
@@ -400,10 +406,17 @@ impl Session {
             return;
         }
         if !self.loading.insert(channel) {
-            // Opening a channel to jump into it starts by loading the newest
-            // page; the jump follows once that lands.
-            if let Some(Anchor::Around(message)) = anchor {
-                self.queued_jumps.insert(channel, message);
+            // A jump asked for while another page loads (opening a channel
+            // to jump into it, or Jump To Present while paging back) follows
+            // once that page lands.
+            match anchor {
+                Some(Anchor::Around(message)) => {
+                    self.queued_jumps.insert(channel, Jump::To(message));
+                }
+                None => {
+                    self.queued_jumps.insert(channel, Jump::Present);
+                }
+                _ => {}
             }
             return;
         }
@@ -443,14 +456,15 @@ impl Session {
                 }
                 cx.emit(SessionEvent::Changed(Change::Messages(channel)));
                 cx.notify();
-                if let Some(message) = this.queued_jumps.remove(&channel)
-                    && this
-                        .store
-                        .messages(channel)
-                        .and_then(|c| c.find(message))
-                        .is_none()
-                {
-                    this.fetch_messages(channel, Some(Anchor::Around(message)), cx);
+                let cache = this.store.messages(channel);
+                match this.queued_jumps.remove(&channel) {
+                    Some(Jump::To(message)) if cache.and_then(|c| c.find(message)).is_none() => {
+                        this.fetch_messages(channel, Some(Anchor::Around(message)), cx);
+                    }
+                    Some(Jump::Present) if cache.is_some_and(|c| c.has_more_after) => {
+                        this.fetch_messages(channel, None, cx);
+                    }
+                    _ => {}
                 }
             })
             .ok();
