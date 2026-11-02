@@ -111,6 +111,8 @@ pub struct ChatView {
     hovered: Option<Snowflake>,
     /// Whether the call stage for this channel is up.
     showing_call: bool,
+    /// Messages (by id and edit) already scanned for invite links.
+    invites_checked: HashSet<(Snowflake, Option<DateTime<Utc>>)>,
     /// The last message read before opening, if newer ones were unread.
     unread_after: Option<Snowflake>,
     /// Waiting for the newest page, to scroll to it once it lands.
@@ -169,8 +171,6 @@ impl ChatView {
         });
 
         let subscriptions = vec![
-            // Anything that redraws the chat may change its rows.
-            cx.observe_self(|this, cx| this.messages.update(cx, |_, cx| cx.notify())),
             cx.subscribe_in(&composer, window, Self::on_composer_event),
             cx.subscribe(&search, |_, search, event: &InputEvent, cx| {
                 if let InputEvent::PressEnter { .. } = event {
@@ -213,17 +213,17 @@ impl ChatView {
                         Change::Members(guild) | Change::Guild(guild)
                             if this.guild(cx) == Some(*guild) =>
                         {
-                            cx.notify()
+                            this.invalidate_rows(cx)
                         }
                         Change::Guilds
                         | Change::Channels(_)
                         | Change::User
-                        | Change::Relationships => cx.notify(),
+                        | Change::Relationships => this.invalidate_rows(cx),
                         Change::Ready => this.rebuild_rows(cx),
                         _ => {}
                     }
                 } else if let SessionEvent::InvitesResolved = event {
-                    cx.notify();
+                    this.invalidate_rows(cx);
                 }
             }),
         ];
@@ -258,6 +258,7 @@ impl ChatView {
             pending_jump: None,
             hovered: None,
             showing_call: false,
+            invites_checked: HashSet::new(),
             unread_after,
             returning_to_present: false,
             _subscriptions: subscriptions,
@@ -291,6 +292,12 @@ impl ChatView {
 
     pub fn channel(&self) -> Snowflake {
         self.channel
+    }
+
+    /// Redraws the message rows (and with them the chat). Anything else
+    /// the chat shows needs only `cx.notify()`.
+    fn invalidate_rows(&self, cx: &mut Context<Self>) {
+        self.messages.update(cx, |_, cx| cx.notify());
     }
 
     fn guild(&self, cx: &App) -> Option<Snowflake> {
@@ -327,7 +334,7 @@ impl ChatView {
         let rows = build_rows(self.store(cx), self.channel, self.unread_after);
         let old = &self.rows;
         if rows == *old {
-            cx.notify();
+            self.invalidate_rows(cx);
             return;
         }
         let common_prefix = old.iter().zip(&rows).take_while(|(a, b)| a == b).count();
@@ -358,7 +365,7 @@ impl ChatView {
             self.pending_jump = None;
             self.reveal_row(index);
         }
-        cx.notify();
+        self.invalidate_rows(cx);
     }
 
     /// Scrolls a jumped-to message near the top. Unlike
@@ -425,7 +432,7 @@ impl ChatView {
             self.session.update(cx, |session, cx| {
                 session.edit_message(channel, message, content, cx)
             });
-            cx.notify();
+            self.invalidate_rows(cx);
             return;
         }
         let mut request = CreateMessage::text(content);
@@ -489,7 +496,7 @@ impl ChatView {
                         } else {
                             return;
                         }
-                        cx.notify();
+                        this.invalidate_rows(cx);
                     }))
                     .context_menu(self.message_menu(id, cx))
                     .into_any_element()
@@ -509,17 +516,24 @@ impl ChatView {
 }
 
 impl ChatView {
-    /// Starts loading previews for the invites a message links to.
-    fn fetch_invites(&self, id: Snowflake, cx: &mut Context<Self>) {
-        let channel = self.channel;
+    /// Starts loading previews for the invites a message links to, once
+    /// per version of the message.
+    fn fetch_invites(&mut self, id: Snowflake, cx: &mut Context<Self>) {
+        let store = self.store(cx);
+        let Some(message) = store.messages(self.channel).and_then(|c| c.find(id)) else {
+            return;
+        };
+        if !self.invites_checked.insert((id, message.edited_timestamp)) {
+            return;
+        }
+        let codes: Vec<String> = invite_codes(&message.content)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        if codes.is_empty() {
+            return;
+        }
         self.session.update(cx, |session, cx| {
-            let Some(message) = session.store.messages(channel).and_then(|c| c.find(id)) else {
-                return;
-            };
-            let codes: Vec<String> = invite_codes(&message.content)
-                .into_iter()
-                .map(str::to_owned)
-                .collect();
             for code in codes {
                 session.fetch_invite(&code, cx);
             }
@@ -1546,7 +1560,7 @@ impl ChatView {
             LinkTarget::RevealSpoilers => {
                 this.update(cx, |this, cx| {
                     this.revealed_spoilers.insert(message);
-                    cx.notify();
+                    this.invalidate_rows(cx);
                 })
                 .ok();
             }
@@ -1580,7 +1594,7 @@ impl ChatView {
         self.editing = None;
         self.reply_to = Some(message);
         self.focus_composer(window, cx);
-        cx.notify();
+        self.invalidate_rows(cx);
     }
 
     fn start_edit(&mut self, message: Snowflake, window: &mut Window, cx: &mut Context<Self>) {
@@ -1597,7 +1611,7 @@ impl ChatView {
         self.composer
             .update(cx, |state, cx| state.set_value(content, window, cx));
         self.focus_composer(window, cx);
-        cx.notify();
+        self.invalidate_rows(cx);
     }
 
     fn cancel_compose_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1606,7 +1620,7 @@ impl ChatView {
                 .update(cx, |state, cx| state.set_value("", window, cx));
         }
         self.reply_to = None;
-        cx.notify();
+        self.invalidate_rows(cx);
     }
 
     fn confirm_delete(&mut self, message: Snowflake, window: &mut Window, cx: &mut Context<Self>) {
