@@ -857,6 +857,7 @@ impl ChatView {
             .collect();
         div()
             .id(ElementId::Name(format!("reply-{target}").into()))
+            .relative()
             .mt_4()
             .pl(px(72.))
             .pr_4()
@@ -867,6 +868,19 @@ impl ChatView {
             .text_color(palette.text_muted)
             .cursor_pointer()
             .hover(|s| s.text_color(palette.text))
+            // The spine linking the avatar below to the quoted message.
+            .child(
+                div()
+                    .absolute()
+                    .left(px(36.))
+                    .top(px(10.))
+                    .w(px(30.))
+                    .h(px(14.))
+                    .border_l_2()
+                    .border_t_2()
+                    .rounded_tl(px(6.))
+                    .border_color(palette.text_faint.opacity(0.5)),
+            )
             .child(avatar(reply.author.avatar_url(32), px(16.), None))
             .child(
                 div()
