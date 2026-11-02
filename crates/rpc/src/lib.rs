@@ -36,7 +36,8 @@ pub enum RpcEvent {
 }
 
 /// Starts listening on the first free IPC endpoint. `user` is the partial
-/// user object sent to games in the READY dispatch.
+/// user object sent to games in the READY dispatch. The server and its
+/// connections stop once the returned receiver is dropped.
 pub fn spawn(runtime: &tokio::runtime::Handle, user: Value) -> mpsc::UnboundedReceiver<RpcEvent> {
     let (events, receiver) = mpsc::unbounded_channel();
     runtime.spawn(async move {
@@ -268,9 +269,15 @@ mod platform {
         user: Value,
     ) -> std::io::Result<()> {
         let listener = bind().await?;
+        // Connections end with the listener, which ends with the session.
+        let mut connections = tokio::task::JoinSet::new();
         loop {
-            let (stream, _) = listener.accept().await?;
-            tokio::spawn(serve(stream, events.clone(), user.clone()));
+            let (stream, _) = tokio::select! {
+                _ = events.closed() => return Ok(()),
+                accepted = listener.accept() => accepted?,
+            };
+            while connections.try_join_next().is_some() {}
+            connections.spawn(serve(stream, events.clone(), user.clone()));
         }
     }
 }
@@ -294,11 +301,17 @@ mod platform {
                 continue;
             };
             tracing::info!("rich presence listening on {name}");
+            // Connections end with the listener, which ends with the session.
+            let mut connections = tokio::task::JoinSet::new();
             loop {
-                server.connect().await?;
+                tokio::select! {
+                    _ = events.closed() => return Ok(()),
+                    connected = server.connect() => connected?,
+                }
                 let connected = server;
                 server = ServerOptions::new().create(&name)?;
-                tokio::spawn(serve(connected, events.clone(), user.clone()));
+                while connections.try_join_next().is_some() {}
+                connections.spawn(serve(connected, events.clone(), user.clone()));
             }
         }
         Err(std::io::Error::other("no free discord-ipc pipe"))
