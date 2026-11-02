@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{FromSample, SampleFormat, SizedSample};
 use tokio::sync::mpsc;
 
 pub const SAMPLE_RATE: u32 = 48_000;
@@ -350,34 +351,90 @@ fn open_streams(
         find_device(false, config.output_device.as_deref()).ok_or("no audio output found")?;
 
     let input_config = input.default_input_config().map_err(|e| e.to_string())?;
-    let input_rate = input_config.sample_rate();
-    let input_channels = input_config.channels() as usize;
-    let mut capture = Capture::new(input_rate, control.clone(), frames)?;
-    let input_stream = input
-        .build_input_stream::<f32, _, _>(
-            input_config.config(),
-            move |data, _| capture.push(data, input_channels),
-            |err| tracing::warn!("input stream error: {err}"),
-            None,
-        )
-        .map_err(|e| e.to_string())?;
+    let capture = Capture::new(input_config.sample_rate(), control.clone(), frames)?;
+    let input_stream = match input_config.sample_format() {
+        SampleFormat::F32 => input_stream::<f32>(&input, &input_config, capture),
+        SampleFormat::F64 => input_stream::<f64>(&input, &input_config, capture),
+        SampleFormat::I16 => input_stream::<i16>(&input, &input_config, capture),
+        SampleFormat::I32 => input_stream::<i32>(&input, &input_config, capture),
+        SampleFormat::I8 => input_stream::<i8>(&input, &input_config, capture),
+        SampleFormat::U16 => input_stream::<u16>(&input, &input_config, capture),
+        SampleFormat::U32 => input_stream::<u32>(&input, &input_config, capture),
+        SampleFormat::U8 => input_stream::<u8>(&input, &input_config, capture),
+        format => Err(format!("unsupported microphone sample format {format}")),
+    }?;
 
     let output_config = output.default_output_config().map_err(|e| e.to_string())?;
-    let output_rate = output_config.sample_rate();
-    let output_channels = output_config.channels() as usize;
-    let mut playback = Playback::new(output_rate, control, mixer);
-    let output_stream = output
-        .build_output_stream::<f32, _, _>(
-            output_config.config(),
-            move |data, _| playback.fill(data, output_channels),
-            |err| tracing::warn!("output stream error: {err}"),
-            None,
-        )
-        .map_err(|e| e.to_string())?;
+    let playback = Playback::new(output_config.sample_rate(), control, mixer);
+    let output_stream = match output_config.sample_format() {
+        SampleFormat::F32 => output_stream::<f32>(&output, &output_config, playback),
+        SampleFormat::F64 => output_stream::<f64>(&output, &output_config, playback),
+        SampleFormat::I16 => output_stream::<i16>(&output, &output_config, playback),
+        SampleFormat::I32 => output_stream::<i32>(&output, &output_config, playback),
+        SampleFormat::I8 => output_stream::<i8>(&output, &output_config, playback),
+        SampleFormat::U16 => output_stream::<u16>(&output, &output_config, playback),
+        SampleFormat::U32 => output_stream::<u32>(&output, &output_config, playback),
+        SampleFormat::U8 => output_stream::<u8>(&output, &output_config, playback),
+        format => Err(format!("unsupported speaker sample format {format}")),
+    }?;
 
     input_stream.play().map_err(|e| e.to_string())?;
     output_stream.play().map_err(|e| e.to_string())?;
     Ok((input_stream, output_stream))
+}
+
+/// Captures in the device's own sample format, converted to the `f32`
+/// the encoder takes.
+fn input_stream<T>(
+    device: &cpal::Device,
+    config: &cpal::SupportedStreamConfig,
+    mut capture: Capture,
+) -> Result<cpal::Stream, String>
+where
+    T: SizedSample,
+    f32: FromSample<T>,
+{
+    let channels = config.channels() as usize;
+    let mut samples: Vec<f32> = Vec::new();
+    device
+        .build_input_stream::<T, _, _>(
+            config.config(),
+            move |data: &[T], _| {
+                samples.clear();
+                samples.extend(data.iter().map(|s| s.to_sample::<f32>()));
+                capture.push(&samples, channels);
+            },
+            |err| tracing::warn!("input stream error: {err}"),
+            None,
+        )
+        .map_err(|e| e.to_string())
+}
+
+/// Mixes in `f32` and plays in the device's own sample format.
+fn output_stream<T>(
+    device: &cpal::Device,
+    config: &cpal::SupportedStreamConfig,
+    mut playback: Playback,
+) -> Result<cpal::Stream, String>
+where
+    T: SizedSample + FromSample<f32>,
+{
+    let channels = config.channels() as usize;
+    let mut samples: Vec<f32> = Vec::new();
+    device
+        .build_output_stream::<T, _, _>(
+            config.config(),
+            move |data: &mut [T], _| {
+                samples.resize(data.len(), 0.0);
+                playback.fill(&mut samples, channels);
+                for (out, sample) in data.iter_mut().zip(&samples) {
+                    *out = T::from_sample(*sample);
+                }
+            },
+            |err| tracing::warn!("output stream error: {err}"),
+            None,
+        )
+        .map_err(|e| e.to_string())
 }
 
 struct Capture {
