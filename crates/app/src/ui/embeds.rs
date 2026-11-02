@@ -193,4 +193,7 @@ pub fn render_media(media: &EmbedMedia, max_w: u32, max_h: u32) -> impl IntoElem
         .rounded_md()
         .bg(palette.input)
         .object_fit(ObjectFit::Cover)
+        // Embeds often point at images that are gone; show nothing rather
+        // than an empty placeholder.
+        .with_fallback(|| div().into_any_element())
 }
