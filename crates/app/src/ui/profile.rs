@@ -90,6 +90,7 @@ impl Render for ProfileCard {
                 self.profile
                     .as_ref()
                     .and_then(|p| p.user_profile.as_ref()?.bio.clone())
+                    .filter(|b| !b.is_empty())
             });
         let pronouns = self
             .profile
