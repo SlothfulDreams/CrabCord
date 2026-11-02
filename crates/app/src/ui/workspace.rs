@@ -593,6 +593,7 @@ impl Render for Workspace {
                         on_select,
                         on_toggle_category: on_toggle,
                         menu: channel_menu(self.session.clone()),
+                        guild_menu: guild_menu(self.session.clone()),
                     },
                     &session
                         .voice
@@ -758,7 +759,7 @@ impl Render for Workspace {
                         .child(
                             div()
                                 .flex_none()
-                                .w(px(240.))
+                                .w(super::sidebar::SIDEBAR_WIDTH)
                                 .h_full()
                                 .flex()
                                 .flex_col()

@@ -8,6 +8,9 @@ use crabcord_api::models::{Channel, ChannelType, Status};
 use crabcord_store::Store;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -31,6 +34,9 @@ pub fn channel_icon(kind: ChannelType) -> IconName {
     }
 }
 
+/// The channel list column's width.
+pub const SIDEBAR_WIDTH: Pixels = px(240.);
+
 /// The title strip above a channel list.
 fn sidebar_header(title: impl IntoElement) -> Div {
     let palette = palette();
@@ -51,6 +57,8 @@ pub struct ChannelListHandlers {
     pub on_select: SelectChannel,
     pub on_toggle_category: SelectChannel,
     pub menu: MenuFor,
+    /// The server menu, opened from the header.
+    pub guild_menu: MenuFor,
 }
 
 pub fn render_guild_sidebar(
@@ -65,12 +73,32 @@ pub fn render_guild_sidebar(
         on_select,
         on_toggle_category,
         menu,
+        guild_menu,
     } = handlers;
     let palette = palette();
     let Some(guild) = store.guilds.get(&guild_id) else {
         return div();
     };
-    let header = sidebar_header(div().truncate().child(guild.properties.name.clone()));
+    let header = div()
+        .flex_none()
+        .h(px(48.))
+        .px_2()
+        .flex()
+        .items_center()
+        .border_b_1()
+        .border_color(palette.rail)
+        .child(
+            Button::new("guild-menu")
+                .ghost()
+                .large()
+                // The dropdown wrapper doesn't stretch, so `w_full` can't
+                // reach the sidebar's width; fill it explicitly.
+                .w(SIDEBAR_WIDTH - px(16.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .label(guild.properties.name.clone())
+                .dropdown_caret(true)
+                .dropdown_menu(move |popup, window, cx| guild_menu(popup, guild_id, window, cx)),
+        );
 
     let mut rows: Vec<AnyElement> = Vec::new();
     for group in store.channel_groups(guild_id) {
