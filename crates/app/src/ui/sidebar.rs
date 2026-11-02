@@ -188,6 +188,8 @@ pub struct SidebarView {
     session: Entity<Session>,
     selection: SidebarSelection,
     speaking: HashSet<Snowflake>,
+    /// The DM recipients' statuses, as last drawn.
+    dm_statuses: Vec<Status>,
     handlers: SidebarHandlers,
     _subscriptions: [Subscription; 2],
 }
@@ -205,8 +207,15 @@ impl SidebarView {
                 };
                 let relevant = match change {
                     Change::Typing(_) | Change::Members(_) | Change::MemberList(_) => false,
-                    // Only the DM list shows statuses.
-                    Change::Presences => this.selection.guild.is_none(),
+                    // Only the DM list shows statuses, and presence updates
+                    // arrive for every server.
+                    Change::Presences if this.selection.guild.is_none() => {
+                        let statuses = dm_statuses(&session.read(cx).store);
+                        let changed = statuses != this.dm_statuses;
+                        this.dm_statuses = statuses;
+                        changed
+                    }
+                    Change::Presences => false,
                     // Unread marks and mention counts of the listed channels.
                     Change::Messages(channel) | Change::ReadState(channel) => {
                         let store = &session.read(cx).store;
@@ -232,6 +241,7 @@ impl SidebarView {
             session,
             selection: SidebarSelection::default(),
             speaking: HashSet::new(),
+            dm_statuses: Vec::new(),
             handlers,
             _subscriptions: subscriptions,
         }
@@ -590,6 +600,15 @@ pub fn render_dm_sidebar(
             )
             .children(rows),
     )
+}
+
+fn dm_statuses(store: &Store) -> Vec<Status> {
+    store
+        .private_channels
+        .iter()
+        .filter_map(|id| store.channels.get(id))
+        .filter_map(|channel| private_channel_avatar(store, channel).1)
+        .collect()
 }
 
 /// A DM's or group DM's icon, and the recipient's presence for a DM.

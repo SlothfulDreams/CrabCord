@@ -208,6 +208,8 @@ pub struct MemberListView {
     /// Built on each render; only the visible ones are drawn.
     rows: Vec<MemberRow>,
     hovered: Option<Snowflake>,
+    /// See [`Self::shown_presences`].
+    presences: Vec<(Status, Option<String>)>,
     scroll: UniformListScrollHandle,
     on_user: OnUser,
     on_message: OnUser,
@@ -221,10 +223,21 @@ impl MemberListView {
         on_message: OnUser,
         cx: &mut Context<Self>,
     ) -> Self {
-        let subscription = cx.subscribe(&session, |this, _, event: &SessionEvent, cx| {
-            if let SessionEvent::Changed(change) = event
-                && this.affected_by(change)
-            {
+        let subscription = cx.subscribe(&session, |this, session, event: &SessionEvent, cx| {
+            let SessionEvent::Changed(change) = event else {
+                return;
+            };
+            // Presence updates arrive for every server; redraw only when a
+            // listed member's status or activity changed.
+            let affected = if let Change::Presences = change {
+                let shown = this.shown_presences(&session.read(cx).store);
+                let changed = shown != this.presences;
+                this.presences = shown;
+                changed
+            } else {
+                this.affected_by(change)
+            };
+            if affected {
                 cx.notify();
             }
         });
@@ -233,6 +246,7 @@ impl MemberListView {
             source: None,
             rows: Vec::new(),
             hovered: None,
+            presences: Vec::new(),
             scroll: UniformListScrollHandle::new(),
             on_user,
             on_message,
@@ -248,13 +262,24 @@ impl MemberListView {
         }
     }
 
+    /// The status and activity of each listed member, as last drawn.
+    fn shown_presences(&self, store: &Store) -> Vec<(Status, Option<String>)> {
+        self.rows
+            .iter()
+            .filter_map(|row| match row {
+                MemberRow::Member(user) => Some((store.status(*user), activity_text(store, *user))),
+                MemberRow::Header(_) => None,
+            })
+            .collect()
+    }
+
     fn affected_by(&self, change: &Change) -> bool {
         let guild = match self.source {
             Some(MemberSource::Guild(guild)) => Some(guild),
             _ => None,
         };
         match change {
-            Change::Ready | Change::Guilds | Change::Presences | Change::User => true,
+            Change::Ready | Change::Guilds | Change::User => true,
             Change::Guild(g) | Change::Members(g) | Change::MemberList(g) => Some(*g) == guild,
             Change::Channels(_) => matches!(self.source, Some(MemberSource::Group(_))),
             _ => false,
@@ -271,6 +296,7 @@ impl Render for MemberListView {
             Some(MemberSource::Group(channel)) => group_rows(store, channel),
             None => Vec::new(),
         };
+        self.presences = self.shown_presences(store);
         let list = uniform_list(
             "members",
             self.rows.len(),
