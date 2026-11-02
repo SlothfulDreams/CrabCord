@@ -847,6 +847,15 @@ impl ChatView {
                     format!("reaction-{message_id}-{}", emoji.reaction_key()).into(),
                 ))
                 .cursor_pointer()
+                .tooltip({
+                    let name = match (emoji.id, emoji.name.clone()) {
+                        (Some(_), Some(name)) => format!(":{name}:"),
+                        (_, name) => name.unwrap_or_default(),
+                    };
+                    move |window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(name.clone()).build(window, cx)
+                    }
+                })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let emoji = emoji.clone();
                     this.session.update(cx, |session, cx| {
