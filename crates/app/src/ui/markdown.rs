@@ -583,6 +583,11 @@ fn flatten(inlines: &[Inline], style: Style, cx: &MarkdownContext, flat: &mut Fl
             }
             Inline::Everyone => push_text(flat, "@everyone", style, cx, Some(mention_style())),
             Inline::Here => push_text(flat, "@here", style, cx, Some(mention_style())),
+            // Hidden inside an unrevealed spoiler: its name, covered like
+            // the text around it, gives the click to reveal somewhere to land.
+            Inline::CustomEmoji { name, .. } if style.spoiler && !cx.spoilers_revealed => {
+                push_text(flat, &format!(":{name}:"), style, cx, None);
+            }
             Inline::CustomEmoji { name, id, animated } => {
                 let url = crabcord_api::cdn::emoji(Snowflake(*id), *animated, 96);
                 flat.emoji.push((flat.text.len(), url, name.clone()));
@@ -636,7 +641,21 @@ fn push_text(
 ) {
     let palette = palette();
     let start = flat.text.len();
-    flat.text.push_str(text);
+    if style.spoiler && !cx.spoilers_revealed && !emoji_ranges(text).is_empty() {
+        // Colour emoji ignore the text colour that hides the rest, so
+        // unrevealed ones become blanks of about their width.
+        let mut hidden = String::with_capacity(text.len());
+        let mut last = 0;
+        for range in emoji_ranges(text) {
+            hidden.push_str(&text[last..range.start]);
+            hidden.push('\u{2003}');
+            last = range.end;
+        }
+        hidden.push_str(&text[last..]);
+        flat.text.push_str(&hidden);
+    } else {
+        flat.text.push_str(text);
+    }
     let range = start..flat.text.len();
     let mut highlight = extra.unwrap_or_default();
     if style.bold {
