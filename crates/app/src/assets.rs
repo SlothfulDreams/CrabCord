@@ -12,6 +12,7 @@ gpui_kit::assets::icon_assets!(
         Bell,
         CirclePlus,
         Copy,
+        Ellipsis,
         File,
         Folder,
         Forward,

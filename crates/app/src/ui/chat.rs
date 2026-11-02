@@ -15,9 +15,9 @@ use crabcord_store::{Change, Store};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::input::{self, Position};
 use gpui_kit::component::Sizable as _;
-use gpui_kit::component::button::ButtonVariant;
+use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Icon, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -758,7 +758,7 @@ impl ChatView {
             .hover(|s| s.bg(palette.hover.opacity(0.5)))
             .group("message")
             .when(!pending, |s| {
-                s.children(self.render_toolbar(store, message, cx))
+                s.child(self.render_toolbar(store, message, cx))
             });
 
         if grouped {
@@ -994,7 +994,7 @@ impl ChatView {
         store: &Store,
         message: &Message,
         cx: &Context<Self>,
-    ) -> Option<impl IntoElement> {
+    ) -> impl IntoElement {
         let palette = palette();
         let channel = self.channel;
         let id = message.id;
@@ -1005,9 +1005,6 @@ impl ChatView {
         let can_reply =
             permissions.contains(Permissions::SEND_MESSAGES) && message.kind.is_regular();
         let can_edit = own && message.kind.is_regular();
-        if !(can_delete || can_react || can_reply || can_edit) {
-            return None;
-        }
 
         let button = |name: &'static str, icon: IconName| {
             div()
@@ -1023,7 +1020,7 @@ impl ChatView {
                 .child(Icon::new(icon).size_5())
         };
 
-        let toolbar = div()
+        div()
             .absolute()
             .top(-px(14.))
             .right_4()
@@ -1071,8 +1068,18 @@ impl ChatView {
                             this.confirm_delete(id, window, cx);
                         })),
                 )
-            });
-        Some(toolbar)
+            })
+            // Everything else from the right-click menu.
+            .child(
+                Button::new(SharedString::from(format!("more-{id}")))
+                    .ghost()
+                    .icon(Icon::new(IconName::Ellipsis).size_5())
+                    .tooltip("More")
+                    .dropdown_menu_with_anchor(
+                        Anchor::TopRight,
+                        self.message_menu(store, message, cx),
+                    ),
+            )
     }
 
     fn render_reply_preview(
