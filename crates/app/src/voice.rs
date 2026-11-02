@@ -102,6 +102,11 @@ impl VoiceCall {
         };
         let (connection, events) =
             VoiceConnection::connect(crate::session::runtime().handle(), info, audio, control);
+        // Video picked while the call was still finding its server; the
+        // connection runs queued commands once its handshake is done.
+        if self.video_source.is_some() {
+            connection.set_video(self.video_source.clone());
+        }
         self.connection = Some(connection);
         self.status = VoiceStatus::Connecting;
         Some(events)
