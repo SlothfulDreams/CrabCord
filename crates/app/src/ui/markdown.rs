@@ -19,7 +19,31 @@ pub enum LinkTarget {
     Url(String),
     User(Snowflake),
     Channel(Snowflake),
+    Message {
+        channel: Snowflake,
+        message: Snowflake,
+    },
     RevealSpoilers,
+}
+
+/// The channel and message a `discord.com/channels/…` link points at.
+fn discord_link(url: &str) -> Option<(Snowflake, Option<Snowflake>)> {
+    let rest = url.strip_prefix("https://")?;
+    let rest = rest
+        .strip_prefix("ptb.")
+        .or_else(|| rest.strip_prefix("canary."))
+        .unwrap_or(rest);
+    let path = rest
+        .strip_prefix("discord.com/channels/")
+        .or_else(|| rest.strip_prefix("discordapp.com/channels/"))?;
+    let mut parts = path.split('/');
+    let _guild = parts.next()?;
+    let channel = parts.next()?.parse().ok().map(Snowflake)?;
+    let message = match parts.next() {
+        Some(id) => Some(id.parse().ok().map(Snowflake)?),
+        None => None,
+    };
+    parts.next().is_none().then_some((channel, message))
 }
 
 pub type OnLink = Rc<dyn Fn(LinkTarget, &mut Window, &mut App)>;
@@ -462,9 +486,31 @@ fn flatten(inlines: &[Inline], style: Style, cx: &MarkdownContext, flat: &mut Fl
             }
             Inline::Url(url) => {
                 let start = flat.text.len();
-                push_text(flat, url, style, cx, Some(color(palette.link)));
-                flat.links
-                    .push((start..flat.text.len(), LinkTarget::Url(url.clone())));
+                // Links to channels we can see read like Discord's
+                // "#channel › 💬" pills and open in place.
+                let known = discord_link(url).and_then(|(channel, message)| {
+                    let name = cx.store.channels.get(&channel)?.name.clone()?;
+                    Some((channel, message, name))
+                });
+                match known {
+                    Some((channel, message, name)) => {
+                        let label = match message {
+                            Some(_) => format!("#{name} › 💬"),
+                            None => format!("#{name}"),
+                        };
+                        push_text(flat, &label, style, cx, Some(mention_style()));
+                        let target = match message {
+                            Some(message) => LinkTarget::Message { channel, message },
+                            None => LinkTarget::Channel(channel),
+                        };
+                        flat.links.push((start..flat.text.len(), target));
+                    }
+                    None => {
+                        push_text(flat, url, style, cx, Some(color(palette.link)));
+                        flat.links
+                            .push((start..flat.text.len(), LinkTarget::Url(url.clone())));
+                    }
+                }
             }
             Inline::UserMention(id) => {
                 let id = Snowflake(*id);
@@ -634,6 +680,23 @@ fn relative(time: DateTime<Utc>, now: DateTime<Utc>) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::discord_link;
+    use crabcord_api::Snowflake;
+
+    #[test]
+    fn parses_discord_links() {
+        assert_eq!(
+            discord_link("https://discord.com/channels/1/2/3"),
+            Some((Snowflake(2), Some(Snowflake(3))))
+        );
+        assert_eq!(
+            discord_link("https://canary.discord.com/channels/@me/2"),
+            Some((Snowflake(2), None))
+        );
+        assert_eq!(discord_link("https://discord.com/channels/1/x"), None);
+        assert_eq!(discord_link("https://example.com/channels/1/2"), None);
+    }
+
     use super::{emoji_ranges, is_jumbo, relative, split_at_emoji};
     use chrono::{Duration, Utc};
     use gpui_kit::{FontWeight, HighlightStyle};

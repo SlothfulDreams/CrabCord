@@ -365,11 +365,7 @@ impl Workspace {
                     cx.notify();
                 }
                 PanelEvent::Jump { channel, message } => {
-                    let (channel, message) = (*channel, *message);
-                    this.open_channel_anywhere(channel, window, cx);
-                    if let Some(chat) = &this.chat {
-                        chat.update(cx, |chat, cx| chat.jump_to(channel, message, cx));
-                    }
+                    this.jump_to_message(*channel, *message, window, cx)
                 }
             },
         ));
@@ -465,6 +461,9 @@ impl Workspace {
             window,
             move |this, _, event: &ChatEvent, window, cx| match event {
                 ChatEvent::OpenChannel(channel) => this.open_channel_anywhere(*channel, window, cx),
+                ChatEvent::Jump { channel, message } => {
+                    this.jump_to_message(*channel, *message, window, cx)
+                }
                 ChatEvent::OpenProfile(user) => {
                     open_profile(this.session.clone(), *user, guild, window, cx);
                 }
@@ -494,6 +493,20 @@ impl Workspace {
         ));
         self.chat = Some(chat);
         cx.notify();
+    }
+
+    /// Opens a channel anywhere and scrolls to one of its messages.
+    fn jump_to_message(
+        &mut self,
+        channel: Snowflake,
+        message: Snowflake,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_channel_anywhere(channel, window, cx);
+        if let Some(chat) = &self.chat {
+            chat.update(cx, |chat, cx| chat.jump_to(channel, message, cx));
+        }
     }
 
     /// Opens a channel from a link, switching guilds if needed.

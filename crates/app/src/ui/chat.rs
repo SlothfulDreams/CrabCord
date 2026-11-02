@@ -71,6 +71,11 @@ enum PickerTarget {
 
 pub enum ChatEvent {
     OpenChannel(Snowflake),
+    /// Open a channel at a message (from a message link).
+    Jump {
+        channel: Snowflake,
+        message: Snowflake,
+    },
     OpenProfile(Snowflake),
     ToggleMembers,
     Notify(SharedString),
@@ -1434,6 +1439,10 @@ impl ChatView {
             }
             LinkTarget::User(user) => {
                 this.update(cx, |_, cx| cx.emit(ChatEvent::OpenProfile(user)))
+                    .ok();
+            }
+            LinkTarget::Message { channel, message } => {
+                this.update(cx, |_, cx| cx.emit(ChatEvent::Jump { channel, message }))
                     .ok();
             }
         })
