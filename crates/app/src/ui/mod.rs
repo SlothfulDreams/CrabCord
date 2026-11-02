@@ -26,7 +26,7 @@ mod user_panel;
 mod voice_settings;
 mod workspace;
 
-use crabcord_api::Client;
+use crabcord_api::{Client, ClientProperties};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -62,10 +62,34 @@ impl CrabCordApp {
             _subscriptions: Vec::new(),
         };
         match Accounts::load().active_token() {
-            Some(token) => this.start_session(token, window, cx),
+            Some(token) => match crate::build_number::load() {
+                Some(build) => this.resume_session(token, build, window, cx),
+                None => this.start_session(token, window, cx),
+            },
             None => this.show_login(None, window, cx),
         }
         this
+    }
+
+    /// Opens the workspace for a saved token right away, connecting with
+    /// the build number seen last time; the gateway reports a token that
+    /// stopped working, which logs out. The page is still loaded alongside,
+    /// as the web app would, and its build number kept for next launch.
+    fn resume_session(
+        &mut self,
+        token: String,
+        build: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = Client::new(token, ClientProperties::new(build));
+        let refresh = client.clone();
+        crate::session::runtime().spawn(async move {
+            if let Some(build) = refresh.fetch_build_number().await {
+                crate::build_number::save(build);
+            }
+        });
+        self.show_workspace(client, window, cx);
     }
 
     fn show_login(
@@ -103,6 +127,7 @@ impl CrabCordApp {
             .await;
             this.update_in(cx, |this, window, cx| match result {
                 Ok((client, user, token)) => {
+                    crate::build_number::save(client.properties().client_build_number);
                     let mut accounts = Accounts::load();
                     let account = Account {
                         id: user.user.id,

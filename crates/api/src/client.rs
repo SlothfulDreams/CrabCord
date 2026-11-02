@@ -71,6 +71,12 @@ impl Client {
         Self::with_http(http, token, ClientProperties::new(build))
     }
 
+    /// Loads the web app's page, as opening it would (picking up its
+    /// cookies), and returns the build number it currently serves.
+    pub async fn fetch_build_number(&self) -> Option<u32> {
+        properties::fetch_build_number(&self.inner.http).await
+    }
+
     pub fn properties(&self) -> &ClientProperties {
         &self.inner.properties
     }
