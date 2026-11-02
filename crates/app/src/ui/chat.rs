@@ -593,7 +593,7 @@ fn interaction_line(store: &Store, guild: Option<Snowflake>, message: &Message) 
         .map(|command| format!("/{command}"));
     Some(
         reply_line()
-            .child(avatar(user.avatar_url(32), px(16.), None))
+            .child(avatar(user.avatar_url(80), px(16.), None))
             .child(
                 div()
                     .text_color(name_color)
@@ -1138,7 +1138,7 @@ impl ChatView {
             .id(ElementId::Name(format!("reply-{target}").into()))
             .cursor_pointer()
             .hover(|s| s.text_color(palette.text))
-            .child(avatar(reply.author.avatar_url(32), px(16.), None))
+            .child(avatar(reply.author.avatar_url(80), px(16.), None))
             .child(
                 div()
                     .text_color(name_color)
@@ -1850,7 +1850,7 @@ fn render_sticker(sticker: &StickerItem) -> AnyElement {
 
 fn render_reaction(reaction: &Reaction) -> Div {
     let palette = palette();
-    let emoji: AnyElement = match reaction.emoji.url(48) {
+    let emoji: AnyElement = match reaction.emoji.url(64) {
         Some(url) => img(url).size(px(16.)).into_any_element(),
         None => div()
             .font_family(EMOJI_FONT)

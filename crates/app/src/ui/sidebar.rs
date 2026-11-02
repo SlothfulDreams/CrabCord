@@ -243,7 +243,7 @@ fn voice_member_row(
     let deafened = state.self_deaf || state.deaf;
     let url = store
         .user(user)
-        .map(|u| u.avatar_url(64))
+        .map(|u| u.avatar_url(80))
         .unwrap_or_default();
     div()
         .ml_8()
@@ -484,7 +484,7 @@ pub fn private_channel_avatar(store: &Store, channel: &Channel) -> (String, Opti
     let recipient = channel.recipient_ids.first().copied().unwrap_or_default();
     let url = store
         .user(recipient)
-        .map(|u| u.avatar_url(64))
+        .map(|u| u.avatar_url(80))
         .unwrap_or_default();
     (url, Some(store.status(recipient)))
 }

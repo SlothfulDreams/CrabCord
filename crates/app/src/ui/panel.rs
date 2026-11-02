@@ -290,7 +290,7 @@ impl MessagePanel {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(avatar(message.author.avatar_url(48), px(24.), None))
+                    .child(avatar(message.author.avatar_url(80), px(24.), None))
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)

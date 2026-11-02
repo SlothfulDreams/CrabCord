@@ -186,7 +186,7 @@ impl FriendsView {
         let profile = store.user(user);
         let tag = profile.map(|u| u.username.clone()).unwrap_or_default();
         let name = store.display_name(None, user);
-        let url = profile.map(|u| u.avatar_url(64)).unwrap_or_default();
+        let url = profile.map(|u| u.avatar_url(80)).unwrap_or_default();
 
         let action = |name: &'static str, tooltip: &'static str, icon: IconName, danger: bool| {
             div()

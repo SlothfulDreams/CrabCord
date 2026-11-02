@@ -57,7 +57,7 @@ pub fn complete(
                 .map(|item| Suggestion {
                     label: format!(":{}:", item.name),
                     detail: None,
-                    image: item.emoji.url(48),
+                    image: item.emoji.url(64),
                     glyph: item
                         .emoji
                         .id
@@ -116,7 +116,7 @@ fn mention_suggestions(
                 Suggestion {
                     label: display,
                     detail: Some(user.tag()),
-                    image: Some(user.avatar_url(48)),
+                    image: Some(user.avatar_url(80)),
                     glyph: None,
                     replacement: format!("<@{id}>"),
                 },

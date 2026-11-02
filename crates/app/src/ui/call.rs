@@ -52,7 +52,7 @@ pub fn render_call_stage(
                 .child(avatar(
                     store
                         .user(user)
-                        .map(|u| u.avatar_url(128))
+                        .map(|u| u.avatar_url(160))
                         .unwrap_or_default(),
                     px(64.),
                     None,

@@ -73,7 +73,7 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(avatar(user.avatar_url(64), px(32.), Some(status)))
+                .child(avatar(user.avatar_url(80), px(32.), Some(status)))
                 .child(
                     div()
                         .w(px(76.))

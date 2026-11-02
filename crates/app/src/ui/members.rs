@@ -72,7 +72,7 @@ fn member_row(
         .unwrap_or(palette.text_muted);
     let url = store
         .user(user)
-        .map(|u| u.avatar_url(64))
+        .map(|u| u.avatar_url(80))
         .unwrap_or_default();
     let tag = store.user(user).and_then(super::author_tag);
     let activity = activity_text(store, user);
