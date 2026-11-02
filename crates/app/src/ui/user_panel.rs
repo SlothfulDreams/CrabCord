@@ -94,18 +94,24 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
         )
         .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
             let mut menu = menu;
-            for (label, value) in [
-                ("Online", Status::Online),
-                ("Idle", Status::Idle),
-                ("Do Not Disturb", Status::Dnd),
-                ("Invisible", Status::Invisible),
+            for (label, value, color) in [
+                ("Online", Status::Online, palette.online),
+                ("Idle", Status::Idle, palette.idle),
+                ("Do Not Disturb", Status::Dnd, palette.dnd),
+                ("Invisible", Status::Invisible, palette.text_faint),
             ] {
                 let session = menu_session.clone();
-                menu = menu.item(PopupMenuItem::new(label).checked(value == status).on_click(
-                    move |_, _, cx| {
-                        session.update(cx, |session, cx| session.set_status(value, None, cx));
-                    },
-                ));
+                let item = PopupMenuItem::element(move |_, _| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().size(px(10.)).rounded_full().bg(color))
+                        .child(label)
+                });
+                menu = menu.item(item.checked(value == status).on_click(move |_, _, cx| {
+                    session.update(cx, |session, cx| session.set_status(value, None, cx));
+                }));
             }
             let session = menu_session.clone();
             menu.separator()
