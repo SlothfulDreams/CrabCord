@@ -181,7 +181,8 @@ impl CrabCordApp {
 }
 
 impl Render for CrabCordApp {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        chat::set_image_scale(window.scale_factor());
         let palette = palette();
         let content = match &self.screen {
             Screen::Starting => div()

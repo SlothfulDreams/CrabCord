@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, Utc};
@@ -1979,14 +1980,23 @@ pub fn fit(w: u32, h: u32, max_w: u32, max_h: u32) -> (u32, u32) {
     )
 }
 
-/// The media proxy URL for an image shown at `(w, h)` logical pixels. It
-/// asks for twice that, for HiDPI screens, but never more than the original.
+/// The window's scale factor, rounded up, which proxied images are fetched
+/// at so they're sharp without decoding more pixels than the screen shows.
+static IMAGE_SCALE: AtomicU32 = AtomicU32::new(2);
+
+pub fn set_image_scale(scale: f32) {
+    IMAGE_SCALE.store(scale.ceil().clamp(1., 4.) as u32, Ordering::Relaxed);
+}
+
+/// The media proxy URL for an image shown at `(w, h)` logical pixels, in
+/// device pixels but never more than the original.
 pub fn proxied_image(
     proxy_url: &str,
     (w, h): (u32, u32),
     (original_w, original_h): (u32, u32),
 ) -> String {
-    let (w, h) = fit(w * 2, h * 2, original_w, original_h);
+    let scale = IMAGE_SCALE.load(Ordering::Relaxed);
+    let (w, h) = fit(w * scale, h * scale, original_w, original_h);
     crabcord_api::cdn::resized(proxy_url, w, h)
 }
 
