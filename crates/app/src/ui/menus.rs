@@ -46,10 +46,11 @@ pub fn channel_menu(session: Entity<Session>) -> MenuFor {
             )
             .separator()
             .item(
-                PopupMenuItem::new(if muted {
-                    "Unmute Channel"
-                } else {
-                    "Mute Channel"
+                PopupMenuItem::new(match (muted, channel.kind.is_private()) {
+                    (true, true) => "Unmute Conversation",
+                    (false, true) => "Mute Conversation",
+                    (true, false) => "Unmute Channel",
+                    (false, false) => "Mute Channel",
                 })
                 .on_click(move |_, _, cx| {
                     mute_session.update(cx, |s, cx| s.set_channel_muted(channel_id, !muted, cx));
