@@ -1736,7 +1736,7 @@ impl ChatView {
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ShowPins))),
             )
             .child(
-                header_button("inbox", IconName::AtSign)
+                header_button("inbox", IconName::Inbox)
                     .tooltip(tip("Mentions"))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ShowMentions))),
             )
