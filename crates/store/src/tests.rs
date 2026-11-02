@@ -350,3 +350,20 @@ fn updates_to_other_member_lists_keep_the_shown_one() {
     store.apply(event("GUILD_MEMBER_LIST_UPDATE", &sync("everyone")));
     assert_eq!(store.member_lists[&Snowflake(10)].id, "everyone");
 }
+
+#[test]
+fn dm_permissions_exclude_moderation() {
+    let mut store = ready_store();
+    let dm = Snowflake(20);
+    let permissions = store.permissions_in(dm);
+    assert!(permissions.contains(Permissions::SEND_MESSAGES));
+    assert!(!permissions.contains(Permissions::MANAGE_MESSAGES));
+
+    // Discord's system account can't be replied to.
+    store.users.get_mut(&Snowflake(2)).unwrap().system = true;
+    assert!(
+        !store
+            .permissions_in(dm)
+            .contains(Permissions::SEND_MESSAGES)
+    );
+}

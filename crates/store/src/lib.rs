@@ -1030,8 +1030,18 @@ impl Store {
             return Permissions::empty();
         };
         let Some(guild_id) = channel.guild_id else {
-            // DMs: everything that makes sense in a DM.
-            return Permissions::all() & !Permissions::MENTION_EVERYONE;
+            // DMs: everyone can talk and pin, nobody moderates the other
+            // side's messages, and Discord's own system DM is read-only.
+            let mut permissions = Permissions::all()
+                & !(Permissions::MENTION_EVERYONE | Permissions::MANAGE_MESSAGES);
+            let from_system = channel
+                .recipient_ids
+                .iter()
+                .any(|id| self.user(*id).is_some_and(|u| u.system));
+            if from_system {
+                permissions.remove(Permissions::SEND_MESSAGES | Permissions::ADD_REACTIONS);
+            }
+            return permissions;
         };
         // Threads inherit permissions from their parent channel.
         let source = if channel.kind.is_thread() {
