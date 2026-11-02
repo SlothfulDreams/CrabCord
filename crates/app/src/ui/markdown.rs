@@ -247,16 +247,13 @@ fn render_inlines(
     let mut start = 0;
     for (index, (offset, url, name)) in flat.emoji.iter().enumerate() {
         if *offset > start && !flat.text[start..*offset].trim().is_empty() {
-            children.push(
-                styled(
-                    &flat,
-                    start..*offset,
-                    &format!("{id}-{index}").into(),
-                    cx,
-                    app,
-                )
-                .into_any_element(),
-            );
+            children.push(text_run(styled(
+                &flat,
+                start..*offset,
+                &format!("{id}-{index}").into(),
+                cx,
+                app,
+            )));
         }
         children.push(
             img(url.clone())
@@ -275,16 +272,13 @@ fn render_inlines(
         start = *offset;
     }
     if start < flat.text.len() && !flat.text[start..].trim().is_empty() {
-        children.push(
-            styled(
-                &flat,
-                start..flat.text.len(),
-                &format!("{id}-tail").into(),
-                cx,
-                app,
-            )
-            .into_any_element(),
-        );
+        children.push(text_run(styled(
+            &flat,
+            start..flat.text.len(),
+            &format!("{id}-tail").into(),
+            cx,
+            app,
+        )));
     }
     div()
         .flex()
@@ -293,6 +287,12 @@ fn render_inlines(
         .gap_x_0p5()
         .children(children)
         .into_any_element()
+}
+
+/// Text between custom emoji. Capped at the line's width so a long run
+/// wraps instead of overflowing the row it shares with the emoji.
+fn text_run(text: InteractiveText) -> AnyElement {
+    div().max_w_full().child(text).into_any_element()
 }
 
 /// Builds the styled, clickable text for `range` of the flattened paragraph.
