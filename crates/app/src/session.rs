@@ -121,6 +121,9 @@ pub struct Session {
     ack_flush: Option<Task<()>>,
     /// The activity a game reported over local RPC, by connection.
     game_activity: Option<(u64, serde_json::Value)>,
+    /// Counts Rich Presence updates, so a slow asset lookup for one that has
+    /// since been replaced or cleared is dropped.
+    activity_updates: u64,
     /// Rich Presence image lookups, so repeated updates don't hit the API.
     assets: Arc<Mutex<AssetCache>>,
     last_game_presence: Option<Instant>,
@@ -204,6 +207,7 @@ impl Session {
             _voice_events: None,
             _voice_retry: None,
             game_activity: None,
+            activity_updates: 0,
             assets: Default::default(),
             last_game_presence: None,
             invites: HashMap::new(),
@@ -1187,6 +1191,8 @@ impl Session {
     }
 
     fn on_rpc_event(&mut self, event: crabcord_rpc::RpcEvent, cx: &mut Context<Self>) {
+        self.activity_updates += 1;
+        let update = self.activity_updates;
         match event {
             crabcord_rpc::RpcEvent::SetActivity {
                 connection,
@@ -1204,6 +1210,9 @@ impl Session {
                     })
                     .await;
                     this.update(cx, |this, cx| {
+                        if this.activity_updates != update {
+                            return;
+                        }
                         let unchanged = this
                             .game_activity
                             .as_ref()
