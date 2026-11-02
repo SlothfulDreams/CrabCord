@@ -1,7 +1,7 @@
 //! The right-hand panel listing messages from elsewhere: pinned messages,
 //! search results and the mentions inbox.
 
-use crabcord_api::models::Message;
+use crabcord_api::models::{Attachment, Message};
 use crabcord_api::{SearchQuery, SearchScope, Snowflake};
 use crabcord_store::Store;
 use gpui_kit::assets::IconName;
@@ -10,7 +10,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::avatar::avatar;
-use super::chat::{format_timestamp, render_forward};
+use super::chat::{format_timestamp, image_tile, render_forward};
+use super::format_count;
 use super::markdown::{LinkTarget, MarkdownContext, render_markdown};
 use super::poll::render_poll;
 use crate::session::{Session, on_tokio};
@@ -206,7 +207,7 @@ impl MessagePanel {
                 State::Loaded { total: Some(1), .. } => "1 Result".to_owned(),
                 State::Loaded {
                     total: Some(total), ..
-                } => format!("{total} Results"),
+                } => format!("{} Results", format_count(u64::from(*total))),
                 _ => format!("Searching “{}”", query.content),
             },
         }
@@ -240,6 +241,12 @@ impl MessagePanel {
             .and_then(|g| store.member_color(g, message.author.id))
             .map(hex)
             .unwrap_or(palette.text);
+        let pictures: Vec<&Attachment> = message
+            .attachments
+            .iter()
+            .filter(|a| a.is_image() && !a.is_spoiler())
+            .collect();
+        let other_files = message.attachments.len() - pictures.len();
         let markdown = MarkdownContext {
             store,
             guild,
@@ -303,13 +310,27 @@ impl MessagePanel {
                     .map(|snapshot| render_forward(&snapshot.message, &markdown, cx)),
             )
             .children(message.poll.as_ref().and_then(render_poll))
-            .when(!message.attachments.is_empty(), |s| {
-                s.child(div().text_xs().text_color(palette.text_muted).child(
-                    match message.attachments.len() {
-                        1 => "1 attachment".to_owned(),
-                        count => format!("{count} attachments"),
-                    },
-                ))
+            // Pictures show as thumbnails; anything else is counted.
+            .when(!pictures.is_empty(), |s| {
+                s.child(
+                    div().flex().gap_1().children(
+                        pictures
+                            .iter()
+                            .take(4)
+                            .map(|a| image_tile(a, (72, 72), true)),
+                    ),
+                )
+            })
+            .when(other_files > 0, |s| {
+                s.child(
+                    div()
+                        .text_xs()
+                        .text_color(palette.text_muted)
+                        .child(match other_files {
+                            1 => "1 attachment".to_owned(),
+                            count => format!("{count} attachments"),
+                        }),
+                )
             })
             .on_click(cx.listener(move |_, _, _, cx| {
                 cx.emit(PanelEvent::Jump {

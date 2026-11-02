@@ -963,7 +963,7 @@ impl ChatView {
                     .map(|snapshot| render_forward(&snapshot.message, &markdown, cx)),
             )
             .children(message.poll.as_ref().and_then(render_poll))
-            .children(message.attachments.iter().map(render_attachment))
+            .children(render_attachments(&message.attachments))
             .children(message.sticker_items.iter().map(render_sticker))
             .when(message.flags & Message::FLAG_SUPPRESS_EMBEDS == 0, |s| {
                 s.children(
@@ -1601,7 +1601,7 @@ pub(super) fn render_forward(
                 .when(!message.content.is_empty(), |s| {
                     s.child(render_markdown(&message.content, markdown, cx))
                 })
-                .children(message.attachments.iter().map(render_attachment))
+                .children(render_attachments(&message.attachments))
                 .children(message.sticker_items.iter().map(render_sticker))
                 .children(
                     message
@@ -1621,45 +1621,93 @@ pub(super) fn render_forward(
         )
 }
 
+/// Several pictures in one message share a grid, like Discord's mosaic;
+/// everything else is listed on its own.
+fn render_attachments(attachments: &[Attachment]) -> Vec<AnyElement> {
+    let is_tile = |a: &&Attachment| a.is_image() && !a.is_spoiler();
+    let tiles: Vec<&Attachment> = attachments.iter().filter(is_tile).collect();
+    if tiles.len() < 2 {
+        return attachments.iter().map(render_attachment).collect();
+    }
+    // Two pictures side by side, three or more in rows of three.
+    let columns = if tiles.len() == 2 { 2 } else { 3 };
+    let gap = 4;
+    let cell = (400 - gap * (columns - 1)) / columns;
+    let grid = div()
+        .w(px(400.))
+        .flex()
+        .flex_wrap()
+        .gap(px(gap as f32))
+        .children(tiles.iter().map(|a| image_tile(a, (cell, cell), true)))
+        .into_any_element();
+    std::iter::once(grid)
+        .chain(
+            attachments
+                .iter()
+                .filter(|a| !is_tile(a))
+                .map(render_attachment),
+        )
+        .collect()
+}
+
+/// A clickable picture that opens the image viewer. `cover` crops it to fill
+/// `size` (grid cells); otherwise `size` already matches its shape.
+pub(super) fn image_tile(
+    attachment: &Attachment,
+    (width, height): (u32, u32),
+    cover: bool,
+) -> AnyElement {
+    let palette = palette();
+    let original = (
+        attachment.width.unwrap_or(width),
+        attachment.height.unwrap_or(height),
+    );
+    let preview = img(proxied_image(
+        &attachment.proxy_url,
+        (width, height),
+        original,
+    ))
+    .w(px(width as f32))
+    .h(px(height as f32))
+    .rounded_md()
+    .bg(palette.input)
+    .when(cover, |s| s.object_fit(ObjectFit::Cover));
+
+    let url = attachment.proxy_url.clone();
+    let full = attachment.url.clone();
+    let full_width = attachment.width.unwrap_or(800);
+    let full_height = attachment.height.unwrap_or(600);
+    div()
+        .id(ElementId::Name(
+            format!("attachment-{}", attachment.id).into(),
+        ))
+        .cursor_pointer()
+        .child(preview)
+        .on_click(move |_, window, cx| {
+            // A search result around the picture would jump otherwise.
+            cx.stop_propagation();
+            open_image_viewer(
+                url.clone(),
+                full.clone(),
+                full_width,
+                full_height,
+                window,
+                cx,
+            )
+        })
+        .into_any_element()
+}
+
 fn render_attachment(attachment: &Attachment) -> AnyElement {
     let palette = palette();
     if attachment.is_image() && !attachment.is_spoiler() {
-        let original = (
+        let size = fit(
             attachment.width.unwrap_or(400),
             attachment.height.unwrap_or(300),
+            400,
+            300,
         );
-        let (width, height) = fit(original.0, original.1, 400, 300);
-        let preview = img(proxied_image(
-            &attachment.proxy_url,
-            (width, height),
-            original,
-        ))
-        .w(px(width as f32))
-        .h(px(height as f32))
-        .rounded_md()
-        .bg(palette.input);
-
-        let url = attachment.proxy_url.clone();
-        let original = attachment.url.clone();
-        let full_width = attachment.width.unwrap_or(800);
-        let full_height = attachment.height.unwrap_or(600);
-        return div()
-            .id(ElementId::Name(
-                format!("attachment-{}", attachment.id).into(),
-            ))
-            .cursor_pointer()
-            .child(preview)
-            .on_click(move |_, window, cx| {
-                open_image_viewer(
-                    url.clone(),
-                    original.clone(),
-                    full_width,
-                    full_height,
-                    window,
-                    cx,
-                )
-            })
-            .into_any_element();
+        return image_tile(attachment, size, false);
     }
     let url = attachment.url.clone();
     let id = ElementId::Name(format!("attachment-{}", attachment.id).into());
