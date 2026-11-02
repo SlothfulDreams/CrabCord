@@ -1305,8 +1305,8 @@ impl ChatView {
             .and_then(|g| store.member_color(g, reply.author.id))
             .map(crate::theme::hex)
             .unwrap_or(palette.text);
-        let snippet: String = reply
-            .content
+        let text = crabcord_markdown::plain_text(&reply.content);
+        let snippet: String = text
             .lines()
             .next()
             .unwrap_or("Click to see attachment")
