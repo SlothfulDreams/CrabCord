@@ -829,11 +829,12 @@ impl Store {
         if self.is_channel_muted(channel) {
             return false;
         }
-        let Some(guild_id) = channel.guild_id else {
-            // DMs and group DMs.
-            return !self.is_dm_muted();
+        let muted = match channel.guild_id {
+            Some(guild_id) => self.is_guild_muted(guild_id),
+            // DMs and group DMs, muted together.
+            None => self.is_dm_muted(),
         };
-        if self.is_guild_muted(guild_id) {
+        if muted {
             return false;
         }
         let level = self.notification_level(channel);

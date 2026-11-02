@@ -264,6 +264,17 @@ fn notification_rules() {
     let mut dm = message("20", "yo", false);
     dm.guild_id = None;
     assert!(store.should_notify(&dm));
+    // A conversation set to "nothing" stays quiet without being muted.
+    store.apply(event(
+        "USER_GUILD_SETTINGS_UPDATE",
+        r#"{"guild_id": null, "channel_overrides": [{"channel_id": "20", "message_notifications": 2}]}"#,
+    ));
+    assert!(!store.should_notify(&dm));
+    store.apply(event(
+        "USER_GUILD_SETTINGS_UPDATE",
+        r#"{"guild_id": null, "channel_overrides": []}"#,
+    ));
+    assert!(store.should_notify(&dm));
     store.settings.status = Some("dnd".into());
     assert!(!store.should_notify(&dm));
 }
