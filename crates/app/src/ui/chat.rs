@@ -48,6 +48,8 @@ const LOAD_MORE_THRESHOLD: usize = 10;
 #[derive(Debug, Clone, PartialEq)]
 enum Row {
     Day(chrono::NaiveDate),
+    /// The red "NEW" line above the first message that arrived unread.
+    NewMessages,
     Message {
         id: Snowflake,
         grouped: bool,
@@ -98,6 +100,8 @@ pub struct ChatView {
     completion: Option<Completion>,
     /// A message to reveal once a jump's history page arrives.
     pending_jump: Option<Snowflake>,
+    /// The last message read before opening, if newer ones were unread.
+    unread_after: Option<Snowflake>,
     _subscriptions: Vec<Subscription>,
     _typing_refresh: Option<Task<()>>,
 }
@@ -185,6 +189,11 @@ impl ChatView {
         ];
 
         session.update(cx, |session, cx| session.ensure_messages(channel, cx));
+        let store = &session.read(cx).store;
+        let unread_after = store
+            .is_unread(channel)
+            .then(|| store.read_states.get(&channel)?.last_message_id)
+            .flatten();
         let mut this = Self {
             session,
             channel,
@@ -201,6 +210,7 @@ impl ChatView {
             picker: None,
             completion: None,
             pending_jump: None,
+            unread_after,
             _subscriptions: subscriptions,
             _typing_refresh: None,
         };
@@ -245,7 +255,7 @@ impl ChatView {
     /// Recomputes the row model and updates the list with the smallest splice
     /// so the scroll position survives history loads and new messages.
     fn rebuild_rows(&mut self, cx: &mut Context<Self>) {
-        let rows = build_rows(self.store(cx), self.channel);
+        let rows = build_rows(self.store(cx), self.channel, self.unread_after);
         let old = &self.rows;
         if rows == *old {
             cx.notify();
@@ -353,6 +363,8 @@ impl ChatView {
         self.composer
             .update(cx, |state, cx| state.set_value("", window, cx));
         self.last_typing = None;
+        // Replying means the new messages have been seen.
+        self.unread_after = None;
         let channel = self.channel;
         if let Some(message) = self.editing.take() {
             self.session.update(cx, |session, cx| {
@@ -390,6 +402,7 @@ impl ChatView {
         let channel = self.channel;
         match row {
             Row::Day(date) => day_divider(date).into_any_element(),
+            Row::NewMessages => new_messages_divider().into_any_element(),
             Row::HistoryStart { more } => history_start(store, channel, more).into_any_element(),
             Row::Message { id, grouped } => {
                 let Some(message) = store.messages(channel).and_then(|c| c.find(id)) else {
@@ -435,7 +448,9 @@ impl ChatView {
     }
 }
 
-fn build_rows(store: &Store, channel: Snowflake) -> Vec<Row> {
+/// `unread_after` is the last message read before the channel was opened;
+/// the "NEW" line goes above the first message after it.
+fn build_rows(store: &Store, channel: Snowflake, unread_after: Option<Snowflake>) -> Vec<Row> {
     // Until the first page arrives, show that it's loading rather than an
     // empty channel.
     let Some(cache) = store.messages(channel).filter(|c| c.loaded) else {
@@ -453,7 +468,14 @@ fn build_rows(store: &Store, channel: Snowflake) -> Vec<Row> {
         if new_day && !(previous.is_none() && cache.has_more_before) {
             rows.push(Row::Day(date));
         }
+        // Only mark the boundary when the read message above it is loaded.
+        let first_unread = unread_after
+            .is_some_and(|read| message.id > read && previous.is_some_and(|p| p.id <= read));
+        if first_unread {
+            rows.push(Row::NewMessages);
+        }
         let grouped = !new_day
+            && !first_unread
             && previous.is_some_and(|p| {
                 p.author.id == message.author.id
                     && p.kind.is_regular()
@@ -596,6 +618,27 @@ fn day_divider(date: chrono::NaiveDate) -> impl IntoElement {
                 .child(date.format("%B %-d, %Y").to_string()),
         )
         .child(div().flex_1().h(px(1.)).bg(palette.divider))
+}
+
+fn new_messages_divider() -> impl IntoElement {
+    let palette = palette();
+    div()
+        .w_full()
+        .px_4()
+        .my_2()
+        .flex()
+        .items_center()
+        .child(div().flex_1().h(px(1.)).bg(palette.danger))
+        .child(
+            div()
+                .px_1()
+                .rounded_sm()
+                .bg(palette.danger)
+                .text_size(px(10.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(gpui_kit::white())
+                .child("NEW"),
+        )
 }
 
 fn history_start(store: &Store, channel: Snowflake, more: bool) -> impl IntoElement {
