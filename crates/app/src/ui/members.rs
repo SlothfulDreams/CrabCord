@@ -1,5 +1,6 @@
 //! The member list on the right of guild channels and group DMs.
 
+use std::ops::Range;
 use std::rc::Rc;
 
 use crabcord_api::Snowflake;
@@ -60,6 +61,8 @@ fn member_row(
     store: &Store,
     guild: Option<Snowflake>,
     user: Snowflake,
+    hovered: bool,
+    on_hover: impl Fn(&bool, &mut Window, &mut App) + 'static,
     on_user: &OnUser,
     menu: &MenuFor,
 ) -> AnyElement {
@@ -70,16 +73,23 @@ fn member_row(
         .and_then(|g| store.member_color(g, user))
         .map(hex)
         .unwrap_or(palette.text_muted);
+    // Animated avatars play while hovered, as in Discord.
     let url = store
         .user(user)
-        .map(|u| u.avatar_url(80))
+        .map(|u| {
+            if hovered {
+                u.animated_avatar_url(80)
+            } else {
+                u.avatar_url(80)
+            }
+        })
         .unwrap_or_default();
     let tag = store.user(user).and_then(super::author_tag);
     let activity = activity_text(store, user);
     let on_user = on_user.clone();
     div()
         .id(ElementId::Name(format!("member-{user}").into()))
-        .h(px(44.))
+        .h(px(ROW_HEIGHT))
         .px_2()
         .mx_2()
         .rounded_md()
@@ -120,6 +130,7 @@ fn member_row(
                     )
                 }),
         )
+        .on_hover(on_hover)
         .on_click(move |_, window, cx| on_user(user, window, cx))
         .context_menu({
             let menu = menu.clone();
@@ -130,8 +141,11 @@ fn member_row(
 
 fn header(label: String) -> AnyElement {
     let palette = palette();
+    // As tall as a member row, which the virtualised list relies on.
     div()
-        .pt_5()
+        .h(px(ROW_HEIGHT))
+        .flex()
+        .items_end()
         .pb_1()
         .px_4()
         .text_xs()
@@ -141,63 +155,39 @@ fn header(label: String) -> AnyElement {
         .into_any_element()
 }
 
-pub fn render_guild_members(
-    store: &Store,
-    guild: Snowflake,
-    on_user: OnUser,
-    menu: MenuFor,
-) -> AnyElement {
-    let rows: Vec<AnyElement> = match store.member_lists.get(&guild) {
-        Some(list) => list
-            .entries
-            .iter()
-            .filter_map(|entry| match entry.as_ref()? {
-                MemberListEntry::Group { id, count } => {
-                    Some(header(group_label(store, guild, id, *count)))
-                }
-                MemberListEntry::Member(user) => {
-                    Some(member_row(store, Some(guild), *user, &on_user, &menu))
-                }
-            })
-            .collect(),
-        None => Vec::new(),
-    };
-    container("guild-members", rows)
+/// Each row of the member list is this tall, headers included.
+const ROW_HEIGHT: f32 = 44.;
+
+enum MemberRow {
+    Header(String),
+    Member(Snowflake),
 }
 
-pub fn render_group_members(
-    store: &Store,
-    channel: Snowflake,
-    on_user: OnUser,
-    menu: MenuFor,
-) -> AnyElement {
+fn guild_rows(store: &Store, guild: Snowflake) -> Vec<MemberRow> {
+    let Some(list) = store.member_lists.get(&guild) else {
+        return Vec::new();
+    };
+    list.entries
+        .iter()
+        .filter_map(|entry| match entry.as_ref()? {
+            MemberListEntry::Group { id, count } => {
+                Some(MemberRow::Header(group_label(store, guild, id, *count)))
+            }
+            MemberListEntry::Member(user) => Some(MemberRow::Member(*user)),
+        })
+        .collect()
+}
+
+fn group_rows(store: &Store, channel: Snowflake) -> Vec<MemberRow> {
     let Some(channel) = store.channels.get(&channel) else {
-        return div().into_any_element();
+        return Vec::new();
     };
     let mut users: Vec<Snowflake> = channel.recipient_ids.clone();
     users.push(store.my_id());
     users.sort_by_key(|u| store.display_name(None, *u).to_lowercase());
-    let mut rows = vec![header(format!("MEMBERS — {}", users.len()))];
-    rows.extend(
-        users
-            .into_iter()
-            .map(|u| member_row(store, None, u, &on_user, &menu)),
-    );
-    container("group-members", rows)
-}
-
-fn container(id: &'static str, rows: Vec<AnyElement>) -> AnyElement {
-    let palette = palette();
-    div()
-        .id(id)
-        .flex_none()
-        .w(px(240.))
-        .h_full()
-        .bg(palette.sidebar)
-        .overflow_y_scroll()
-        .pb_4()
-        .children(rows)
-        .into_any_element()
+    let mut rows = vec![MemberRow::Header(format!("MEMBERS — {}", users.len()))];
+    rows.extend(users.into_iter().map(MemberRow::Member));
+    rows
 }
 
 /// Whose members the list shows.
@@ -213,6 +203,10 @@ pub enum MemberSource {
 pub struct MemberListView {
     session: Entity<Session>,
     source: Option<MemberSource>,
+    /// Built on each render; only the visible ones are drawn.
+    rows: Vec<MemberRow>,
+    hovered: Option<Snowflake>,
+    scroll: UniformListScrollHandle,
     on_user: OnUser,
     on_message: OnUser,
     _subscription: Subscription,
@@ -235,6 +229,9 @@ impl MemberListView {
         Self {
             session,
             source: None,
+            rows: Vec::new(),
+            hovered: None,
+            scroll: UniformListScrollHandle::new(),
             on_user,
             on_message,
             _subscription: subscription,
@@ -244,6 +241,7 @@ impl MemberListView {
     pub fn set_source(&mut self, source: MemberSource, cx: &mut Context<Self>) {
         if self.source != Some(source) {
             self.source = Some(source);
+            self.scroll = UniformListScrollHandle::new();
             cx.notify();
         }
     }
@@ -264,25 +262,66 @@ impl MemberListView {
 
 impl Render for MemberListView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = palette();
         let store = &self.session.read(cx).store;
-        let guild = match self.source {
-            Some(MemberSource::Guild(guild)) => Some(guild),
-            _ => None,
+        self.rows = match self.source {
+            Some(MemberSource::Guild(guild)) => guild_rows(store, guild),
+            Some(MemberSource::Group(channel)) => group_rows(store, channel),
+            None => Vec::new(),
         };
-        let menu = user_menu(
-            self.session.clone(),
-            guild,
-            self.on_user.clone(),
-            self.on_message.clone(),
-        );
-        match self.source {
-            Some(MemberSource::Guild(guild)) => {
-                render_guild_members(store, guild, self.on_user.clone(), menu)
-            }
-            Some(MemberSource::Group(channel)) => {
-                render_group_members(store, channel, self.on_user.clone(), menu)
-            }
-            None => div().into_any_element(),
-        }
+        let list = uniform_list(
+            "members",
+            self.rows.len(),
+            cx.processor(|this, range: Range<usize>, _, cx| {
+                let store = &this.session.read(cx).store;
+                let guild = match this.source {
+                    Some(MemberSource::Guild(guild)) => Some(guild),
+                    _ => None,
+                };
+                let menu = user_menu(
+                    this.session.clone(),
+                    guild,
+                    this.on_user.clone(),
+                    this.on_message.clone(),
+                );
+                this.rows[range]
+                    .iter()
+                    .map(|row| match row {
+                        MemberRow::Header(label) => header(label.clone()),
+                        MemberRow::Member(user) => {
+                            let user = *user;
+                            let on_hover = cx.listener(move |this, hovered: &bool, _, cx| {
+                                if *hovered {
+                                    this.hovered = Some(user);
+                                } else if this.hovered == Some(user) {
+                                    this.hovered = None;
+                                } else {
+                                    return;
+                                }
+                                cx.notify();
+                            });
+                            member_row(
+                                store,
+                                guild,
+                                user,
+                                this.hovered == Some(user),
+                                on_hover,
+                                &this.on_user,
+                                &menu,
+                            )
+                        }
+                    })
+                    .collect()
+            }),
+        )
+        .track_scroll(&self.scroll)
+        .size_full()
+        .pb_4();
+        div()
+            .flex_none()
+            .w(px(240.))
+            .h_full()
+            .bg(palette.sidebar)
+            .child(list)
     }
 }
