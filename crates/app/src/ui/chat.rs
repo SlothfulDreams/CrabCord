@@ -869,8 +869,8 @@ impl ChatView {
                 invite_codes(&message.content)
                     .into_iter()
                     .filter_map(|code| {
-                        let invite = self.session.read(cx).invite(code)?;
-                        Some(render_invite(store, invite, cx))
+                        let preview = self.session.read(cx).invite(code)?;
+                        render_invite(store, preview, cx)
                     }),
             )
             .when(!message.reactions.is_empty(), |s| {

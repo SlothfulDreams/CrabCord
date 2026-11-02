@@ -3,20 +3,95 @@
 //! "Join" opens the invite in the browser rather than accepting it here:
 //! joining usually asks for a captcha, which CrabCord doesn't show.
 
-use crabcord_api::models::Invite;
+use crabcord_api::models::{GuildProperties, Invite};
 use crabcord_store::Store;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::chat::{ChatEvent, ChatView};
 use super::{format_count, tip};
+use crate::session::InvitePreview;
 use crate::theme::palette;
 
-pub fn render_invite(store: &Store, invite: &Invite, cx: &Context<ChatView>) -> AnyElement {
+pub fn render_invite(
+    store: &Store,
+    preview: &InvitePreview,
+    cx: &Context<ChatView>,
+) -> Option<AnyElement> {
+    match preview {
+        InvitePreview::Loading => None,
+        InvitePreview::Invalid => Some(invalid_invite()),
+        InvitePreview::Valid(invite) => {
+            let guild = invite.guild.as_ref()?;
+            Some(guild_invite(store, invite, guild, cx))
+        }
+    }
+}
+
+/// The card's frame and its "YOU'VE BEEN INVITED…" heading.
+fn card(heading: &'static str) -> Div {
     let palette = palette();
-    let Some(guild) = &invite.guild else {
-        return div().into_any_element();
-    };
+    div()
+        .max_w(px(432.))
+        .p_4()
+        .rounded_lg()
+        .bg(palette.sidebar)
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::BOLD)
+                .text_color(palette.text_muted)
+                .child(heading),
+        )
+}
+
+fn invalid_invite() -> AnyElement {
+    let palette = palette();
+    card("YOU RECEIVED AN INVITE, BUT...")
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_4()
+                .child(
+                    div()
+                        .flex_none()
+                        .size(px(50.))
+                        .rounded_xl()
+                        .bg(palette.input),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(palette.danger)
+                                .child("Invalid Invite"),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(palette.text_muted)
+                                .child("Try sending a new invite!"),
+                        ),
+                ),
+        )
+        .into_any_element()
+}
+
+fn guild_invite(
+    store: &Store,
+    invite: &Invite,
+    guild: &GuildProperties,
+    cx: &Context<ChatView>,
+) -> AnyElement {
+    let palette = palette();
     let joined = store.guilds.contains_key(&guild.id);
     let channel = invite
         .channel
@@ -80,21 +155,7 @@ pub fn render_invite(store: &Store, invite: &Invite, cx: &Context<ChatView>) -> 
             .on_click(move |_, _, cx| cx.open_url(&url))
     };
 
-    div()
-        .max_w(px(432.))
-        .p_4()
-        .rounded_lg()
-        .bg(palette.sidebar)
-        .flex()
-        .flex_col()
-        .gap_3()
-        .child(
-            div()
-                .text_xs()
-                .font_weight(FontWeight::BOLD)
-                .text_color(palette.text_muted)
-                .child("YOU'VE BEEN INVITED TO JOIN A SERVER"),
-        )
+    card("YOU'VE BEEN INVITED TO JOIN A SERVER")
         .child(
             div()
                 .flex()

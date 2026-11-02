@@ -77,6 +77,15 @@ pub enum RelationshipAction {
     Block(Snowflake),
 }
 
+/// An invite linked in a message, as far as it's known.
+pub enum InvitePreview {
+    /// Not loaded (yet, or after a failed request).
+    Loading,
+    Valid(Box<Invite>),
+    /// Expired, revoked or never existed.
+    Invalid,
+}
+
 pub struct Session {
     pub store: Store,
     pub client: Client,
@@ -103,9 +112,8 @@ pub struct Session {
     /// Rich Presence image lookups, so repeated updates don't hit the API.
     assets: Arc<Mutex<AssetCache>>,
     last_game_presence: Option<Instant>,
-    /// Invite previews by code; `None` while loading or when the invite is
-    /// invalid, so each code is fetched once.
-    invites: HashMap<String, Option<Invite>>,
+    /// Invite previews by code, so each code is fetched once.
+    invites: HashMap<String, InvitePreview>,
     game_presence_flush: Option<Task<()>>,
     rpc_events: Option<Task<()>>,
     _pump: Task<()>,
@@ -495,9 +503,9 @@ impl Session {
         .detach();
     }
 
-    /// The preview of an invite, once [`Self::fetch_invite`] has loaded it.
-    pub fn invite(&self, code: &str) -> Option<&Invite> {
-        self.invites.get(code)?.as_ref()
+    /// What [`Self::fetch_invite`] has found out about an invite so far.
+    pub fn invite(&self, code: &str) -> Option<&InvitePreview> {
+        self.invites.get(code)
     }
 
     /// Loads an invite's preview unless it was already asked for.
@@ -505,7 +513,7 @@ impl Session {
         if self.invites.contains_key(code) {
             return;
         }
-        self.invites.insert(code.to_owned(), None);
+        self.invites.insert(code.to_owned(), InvitePreview::Loading);
         let client = self.client.clone();
         let code = code.to_owned();
         cx.spawn(async move |this, cx| {
@@ -514,8 +522,14 @@ impl Session {
             if let Err(err) = &result {
                 tracing::debug!(%code, "invite preview failed: {err}");
             }
+            let preview = match result {
+                Ok(invite) => InvitePreview::Valid(Box::new(invite)),
+                Err(crabcord_api::Error::Api { status: 404, .. }) => InvitePreview::Invalid,
+                // A network or rate-limit error says nothing about the invite.
+                Err(_) => InvitePreview::Loading,
+            };
             this.update(cx, |this, cx| {
-                this.invites.insert(code, result.ok());
+                this.invites.insert(code, preview);
                 cx.notify();
             })
             .ok();
