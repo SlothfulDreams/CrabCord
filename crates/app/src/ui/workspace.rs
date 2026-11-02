@@ -12,7 +12,7 @@ use gpui_kit::*;
 use super::chat::{ChatEvent, ChatView};
 use super::forum::{ForumEvent, ForumView};
 use super::friends::{FriendsEvent, FriendsView};
-use super::guild_rail::{Rail, render_rail};
+use super::guild_rail::{OnOpenDm, OnSelectGuild, OnToggleFolder, RailView};
 use super::members::{MemberListView, MemberSource, OnUser};
 use super::menus::{channel_menu, guild_menu};
 use super::panel::{MessagePanel, PanelEvent, PanelKind, parse_search};
@@ -47,6 +47,7 @@ pub struct Workspace {
     expanded_folders: HashSet<i64>,
     show_members: bool,
     member_list: Entity<MemberListView>,
+    rail: Entity<RailView>,
     showing_friends: bool,
     /// Whether the channel from the last session has been reopened.
     restored: bool,
@@ -87,7 +88,38 @@ impl Workspace {
             let session = session.clone();
             cx.new(|cx| MemberListView::new(session, on_user, on_message, cx))
         };
+        let rail = {
+            let this = cx.weak_entity();
+            let on_select: OnSelectGuild = Rc::new({
+                let this = this.clone();
+                move |guild, window, cx| {
+                    this.update(cx, |this, cx| this.select_guild(guild, window, cx))
+                        .ok();
+                }
+            });
+            let on_toggle_folder: OnToggleFolder = Rc::new({
+                let this = this.clone();
+                move |folder, _, cx| {
+                    this.update(cx, |this, cx| {
+                        if !this.expanded_folders.remove(&folder) {
+                            this.expanded_folders.insert(folder);
+                        }
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            });
+            let on_open_dm: OnOpenDm = Rc::new(move |channel, window, cx| {
+                this.update(cx, |this, cx| {
+                    this.open_channel_anywhere(channel, window, cx)
+                })
+                .ok();
+            });
+            let session = session.clone();
+            cx.new(|cx| RailView::new(session, on_select, on_toggle_folder, on_open_dm, cx))
+        };
         let mut this = Self {
+            rail,
             member_list,
             session,
             selected_guild: None,
@@ -605,6 +637,9 @@ const MEMBER_LIST_MIN_WINDOW_WIDTH: f32 = 1100.;
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = palette();
+        let (selected_guild, expanded) = (self.selected_guild, self.expanded_folders.clone());
+        self.rail
+            .update(cx, |rail, cx| rail.sync(selected_guild, &expanded, cx));
         let member_source = self.member_source(window, cx);
         if let Some(source) = member_source {
             self.member_list
@@ -624,40 +659,10 @@ impl Render for Workspace {
         }
 
         let this = cx.weak_entity();
-        let rail = render_rail(
-            Rail::from_store(store),
-            self.selected_guild,
-            &self.expanded_folders,
-            Rc::new({
-                let this = this.clone();
-                move |guild, window, cx| {
-                    this.update(cx, |this, cx| this.select_guild(guild, window, cx))
-                        .ok();
-                }
-            }),
-            Rc::new({
-                let this = this.clone();
-                move |folder, _, cx| {
-                    this.update(cx, |this, cx| {
-                        if !this.expanded_folders.remove(&folder) {
-                            this.expanded_folders.insert(folder);
-                        }
-                        cx.notify();
-                    })
-                    .ok();
-                }
-            }),
-            Rc::new({
-                let this = this.clone();
-                move |channel, window, cx| {
-                    this.update(cx, |this, cx| {
-                        this.open_channel_anywhere(channel, window, cx)
-                    })
-                    .ok();
-                }
-            }),
-            guild_menu(self.session.clone()),
-        );
+        let rail = self
+            .rail
+            .clone()
+            .cached(StyleRefinement::default().flex_none().w(px(72.)).h_full());
 
         let on_friends_page = self.showing_friends && self.selected_guild.is_none();
         // The last chat stays alive behind the Friends page; it isn't shown.

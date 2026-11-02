@@ -12,6 +12,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::menus::MenuFor;
+use crate::session::{Session, SessionEvent};
 use crate::theme::{hex, palette};
 use gpui_kit::component::menu::ContextMenuExt as _;
 
@@ -19,7 +20,7 @@ const ICON_SIZE: f32 = 48.;
 /// Hover group for a rail button and the face inside it.
 const RAIL_GROUP: &str = "rail-item";
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct RailItem {
     pub id: Snowflake,
     pub name: SharedString,
@@ -29,6 +30,7 @@ pub struct RailItem {
     pub mentions: u32,
 }
 
+#[derive(PartialEq)]
 pub struct Rail {
     pub entries: Vec<RailEntry>,
     pub items: HashMap<Snowflake, RailItem>,
@@ -37,6 +39,7 @@ pub struct Rail {
     pub unread_dms: Vec<UnreadDm>,
 }
 
+#[derive(PartialEq)]
 pub struct UnreadDm {
     pub channel: Snowflake,
     pub name: SharedString,
@@ -99,7 +102,7 @@ pub type OnToggleFolder = Rc<dyn Fn(i64, &mut Window, &mut App)>;
 pub type OnOpenDm = Rc<dyn Fn(Snowflake, &mut Window, &mut App)>;
 
 pub fn render_rail(
-    rail: Rail,
+    rail: &Rail,
     selected: Option<Snowflake>,
     expanded: &HashSet<i64>,
     on_select: OnSelectGuild,
@@ -441,4 +444,78 @@ fn rail_button(
         )
         .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
         .on_click(move |_, window, cx| on_click(window, cx))
+}
+
+/// The rail as its own view. The window redraws the rail's last frame unless
+/// something it shows changed: new messages elsewhere usually don't move an
+/// unread dot or a mention count, so most updates skip it entirely.
+pub struct RailView {
+    rail: Rail,
+    selected: Option<Snowflake>,
+    expanded: HashSet<i64>,
+    on_select: OnSelectGuild,
+    on_toggle_folder: OnToggleFolder,
+    on_open_dm: OnOpenDm,
+    menu: MenuFor,
+    _subscription: Subscription,
+}
+
+impl RailView {
+    pub fn new(
+        session: Entity<Session>,
+        on_select: OnSelectGuild,
+        on_toggle_folder: OnToggleFolder,
+        on_open_dm: OnOpenDm,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let subscription = cx.subscribe(&session, |this, session, event: &SessionEvent, cx| {
+            if let SessionEvent::Changed(_) = event {
+                let rail = Rail::from_store(&session.read(cx).store);
+                if rail != this.rail {
+                    this.rail = rail;
+                    cx.notify();
+                }
+            }
+        });
+        let rail = Rail::from_store(&session.read(cx).store);
+        let menu = super::menus::guild_menu(session.clone());
+        Self {
+            rail,
+            selected: None,
+            expanded: HashSet::new(),
+            on_select,
+            on_toggle_folder,
+            on_open_dm,
+            menu,
+            _subscription: subscription,
+        }
+    }
+
+    /// Mirrors the workspace's selection and open folders.
+    pub fn sync(
+        &mut self,
+        selected: Option<Snowflake>,
+        expanded: &HashSet<i64>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selected != selected || &self.expanded != expanded {
+            self.selected = selected;
+            self.expanded = expanded.clone();
+            cx.notify();
+        }
+    }
+}
+
+impl Render for RailView {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        render_rail(
+            &self.rail,
+            self.selected,
+            &self.expanded,
+            self.on_select.clone(),
+            self.on_toggle_folder.clone(),
+            self.on_open_dm.clone(),
+            self.menu.clone(),
+        )
+    }
 }
