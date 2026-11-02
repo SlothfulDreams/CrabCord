@@ -11,7 +11,7 @@ use crabcord_api::http::{Message as WsMessage, WebSocket as Socket};
 use futures_util::StreamExt as _;
 use serde_json::{Value, json};
 use tokio::net::UdpSocket;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 use crate::audio::{AudioConfig, AudioControl, AudioEngine, Captured, FRAME_SAMPLES};
 use crate::capture::{self, Capture, VideoSource};
@@ -81,6 +81,8 @@ enum Command {
 pub struct VoiceConnection {
     pub control: Arc<AudioControl>,
     commands: mpsc::UnboundedSender<Command>,
+    /// Dropped with the handle, which ends a connection still setting up.
+    _alive: oneshot::Sender<()>,
 }
 
 impl VoiceConnection {
@@ -92,15 +94,31 @@ impl VoiceConnection {
     ) -> (Self, mpsc::UnboundedReceiver<VoiceEvent>) {
         let (events, receiver) = mpsc::unbounded_channel();
         let (commands, command_rx) = mpsc::unbounded_channel();
+        let (alive, dropped) = oneshot::channel();
         let task_control = control.clone();
         runtime.spawn(async move {
-            let reason = match run(info, audio, task_control, command_rx, events.clone()).await {
+            let run = run(
+                info,
+                audio,
+                task_control,
+                command_rx,
+                dropped,
+                events.clone(),
+            );
+            let reason = match run.await {
                 Ok(()) => "disconnected".to_owned(),
                 Err(err) => err,
             };
             let _ = events.send(VoiceEvent::Disconnected(reason));
         });
-        (Self { control, commands }, receiver)
+        (
+            Self {
+                control,
+                commands,
+                _alive: alive,
+            },
+            receiver,
+        )
     }
 
     pub fn disconnect(&self) {
@@ -395,9 +413,11 @@ async fn run(
     audio: AudioConfig,
     control: Arc<AudioControl>,
     mut commands: mpsc::UnboundedReceiver<Command>,
+    mut dropped: oneshot::Receiver<()>,
     events: mpsc::UnboundedSender<VoiceEvent>,
 ) -> Result<(), String> {
     let mut dave = Dave::new(info.user_id, info.channel_id);
+    // Leaving during the handshake ends it here, before the microphone opens.
     let Handshake {
         mut socket,
         heartbeat_interval,
@@ -407,7 +427,10 @@ async fn run(
         udp,
         server,
         mut transport,
-    } = handshake(&info, &mut dave).await?;
+    } = tokio::select! {
+        handshake = handshake(&info, &mut dave) => handshake?,
+        _ = &mut dropped => return Ok(()),
+    };
 
     let (frames_tx, mut frames) = mpsc::unbounded_channel();
     let engine = {
@@ -416,6 +439,12 @@ async fn run(
             .await
             .map_err(|e| e.to_string())??
     };
+    // Left while the audio devices opened: close them again straight away.
+    if !matches!(dropped.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
+        drop(engine);
+        let _ = socket.send(WsMessage::Close(None)).await;
+        return Ok(());
+    }
     let _ = events.send(VoiceEvent::Connected);
     let _ = events.send(VoiceEvent::PrivacyCode(dave.privacy_code()));
 
