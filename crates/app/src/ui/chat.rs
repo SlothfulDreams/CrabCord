@@ -497,6 +497,7 @@ fn history_start(store: &Store, channel: Snowflake, more: bool) -> impl IntoElem
     let palette = palette();
     if more {
         return div()
+            .w_full()
             .h(px(48.))
             .flex()
             .items_center()
