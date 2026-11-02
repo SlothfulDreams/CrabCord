@@ -410,6 +410,11 @@ impl Workspace {
         let is_voice = target.is_some_and(|c| c.kind.is_voice());
         let is_forum = target.is_some_and(|c| is_forum(c.kind));
         let guild = target.and_then(|c| c.guild_id);
+        // Threads have no member list of their own; keep the parent's.
+        let list_channel = target
+            .filter(|c| c.kind.is_thread())
+            .and_then(|c| c.parent_id)
+            .unwrap_or(channel);
         if is_voice {
             self.session.update(cx, |s, cx| s.join_voice(channel, cx));
         }
@@ -419,7 +424,7 @@ impl Workspace {
         self.last_channel.insert(guild, channel);
         if let Some(guild) = guild {
             self.session.update(cx, |session, _| {
-                session.subscribe_guild(guild, Some(channel))
+                session.subscribe_guild(guild, Some(list_channel))
             });
         }
         let session = self.session.clone();
@@ -563,10 +568,22 @@ impl Render for Workspace {
                             .ok();
                     }
                 });
+                // A forum post isn't in the channel list; its forum is.
+                let highlighted = selected_channel.map(|id| {
+                    store
+                        .channels
+                        .get(&id)
+                        .filter(|c| c.kind.is_thread())
+                        .and_then(|c| c.parent_id)
+                        .filter(|parent| {
+                            store.channels.get(parent).is_some_and(|p| is_forum(p.kind))
+                        })
+                        .unwrap_or(id)
+                });
                 render_guild_sidebar(
                     store,
                     guild,
-                    selected_channel,
+                    highlighted,
                     &self.collapsed_categories,
                     ChannelListHandlers {
                         on_select,
