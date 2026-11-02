@@ -149,6 +149,20 @@ impl Workspace {
                 }
                 cx.notify();
             }
+            // The open channel was deleted or the DM closed.
+            SessionEvent::Changed(Change::Channels(_)) => {
+                let gone = self
+                    .current_channel(cx)
+                    .is_some_and(|c| !self.session.read(cx).store.channels.contains_key(&c));
+                if gone {
+                    self.chat = None;
+                    self.forum = None;
+                    if self.selected_guild.is_none() {
+                        self.show_friends(window, cx);
+                    }
+                    cx.notify();
+                }
+            }
             SessionEvent::Notify {
                 channel,
                 title,
@@ -676,6 +690,13 @@ impl Render for Workspace {
                 .ok();
             }
         });
+        let on_message: OnUser = Rc::new({
+            let this = this.clone();
+            move |user, window, cx| {
+                this.update(cx, |this, cx| this.open_dm(user, window, cx))
+                    .ok();
+            }
+        });
         let side_panel = self.panel.clone().map(|p| p.into_any_element());
         // Like Discord, give a narrow window's width to the chat.
         let members_fit = window.viewport_size().width >= px(MEMBER_LIST_MIN_WINDOW_WIDTH);
@@ -687,13 +708,23 @@ impl Render for Workspace {
                     store,
                     guild,
                     on_user.clone(),
-                    user_menu(self.session.clone(), Some(guild), on_user.clone()),
+                    user_menu(
+                        self.session.clone(),
+                        Some(guild),
+                        on_user.clone(),
+                        on_message.clone(),
+                    ),
                 )),
                 None if channel.kind == ChannelType::GroupDm => Some(render_group_members(
                     store,
                     channel.id,
                     on_user.clone(),
-                    user_menu(self.session.clone(), None, on_user.clone()),
+                    user_menu(
+                        self.session.clone(),
+                        None,
+                        on_user.clone(),
+                        on_message.clone(),
+                    ),
                 )),
                 _ => None,
             });

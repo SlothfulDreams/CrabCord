@@ -606,6 +606,14 @@ impl Client {
         .await
     }
 
+    /// Closes a one-to-one DM; reopening it later keeps its history. On a
+    /// server channel the same request deletes it, so callers must only
+    /// pass DMs.
+    pub async fn close_dm(&self, channel: Snowflake) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/channels/{channel}?silent=false"))
+            .await
+    }
+
     pub async fn leave_guild(&self, guild: Snowflake) -> Result<()> {
         self.send_json_discard(
             Method::DELETE,

@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use crabcord_api::models::ChannelType;
 use crabcord_api::{Permissions, Snowflake};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::ButtonVariant;
@@ -58,6 +59,14 @@ pub fn channel_menu(session: Entity<Session>) -> MenuFor {
             .item(copy_item("Copy Link", link));
         if developer {
             menu = menu.item(copy_item("Copy Channel ID", channel_id.to_string()));
+        }
+        if channel.kind == ChannelType::Dm {
+            let session = session.clone();
+            menu =
+                menu.separator()
+                    .item(PopupMenuItem::new("Close DM").on_click(move |_, _, cx| {
+                        session.update(cx, |s, cx| s.close_dm(channel_id, cx))
+                    }));
         }
         menu
     })
@@ -128,6 +137,7 @@ pub fn user_menu(
     session: Entity<Session>,
     guild: Option<Snowflake>,
     on_profile: OnUser,
+    on_message: OnUser,
 ) -> MenuFor {
     Rc::new(move |menu, user_id, _, cx| {
         let store = &session.read(cx).store;
@@ -151,6 +161,13 @@ pub fn user_menu(
             PopupMenuItem::new("Profile")
                 .on_click(move |_, window, cx| on_profile(user_id, window, cx)),
         );
+        if user_id != me {
+            let on_message = on_message.clone();
+            menu = menu.item(
+                PopupMenuItem::new("Message")
+                    .on_click(move |_, window, cx| on_message(user_id, window, cx)),
+            );
+        }
         menu = menu.separator().item(copy_item("Copy Username", username));
         if developer {
             menu = menu.item(copy_item("Copy User ID", user_id.to_string()));

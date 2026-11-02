@@ -746,6 +746,20 @@ impl Session {
         }
     }
 
+    /// Removes a DM from the list. Anything but a one-to-one DM is refused:
+    /// the request would delete a server channel.
+    pub fn close_dm(&mut self, channel: Snowflake, cx: &mut Context<Self>) {
+        let is_dm = self
+            .store
+            .channels
+            .get(&channel)
+            .is_some_and(|c| c.kind == crabcord_api::models::ChannelType::Dm);
+        if !is_dm {
+            return;
+        }
+        self.fire(cx, |client| async move { client.close_dm(channel).await });
+    }
+
     pub fn leave_guild(&mut self, guild: Snowflake, cx: &mut Context<Self>) {
         self.fire(cx, |client| async move { client.leave_guild(guild).await });
     }
