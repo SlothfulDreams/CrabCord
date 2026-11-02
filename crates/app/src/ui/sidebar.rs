@@ -16,10 +16,13 @@ use gpui_kit::*;
 
 use super::avatar::avatar;
 use super::menus::MenuFor;
+use crate::session::{Session, SessionEvent};
 use crate::theme::palette;
+use crabcord_store::Change;
 use gpui_kit::component::menu::ContextMenuExt as _;
 
 pub type SelectChannel = std::rc::Rc<dyn Fn(Snowflake, &mut Window, &mut App)>;
+pub type OnFriends = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub fn channel_icon(kind: ChannelType) -> IconName {
     match kind {
@@ -158,6 +161,116 @@ pub fn render_guild_sidebar(
             .pb_2()
             .children(rows),
     )
+}
+
+/// What the workspace has selected, mirrored into [`SidebarView`].
+#[derive(Clone, Default, PartialEq)]
+pub struct SidebarSelection {
+    /// `None` is the DM home.
+    pub guild: Option<Snowflake>,
+    pub highlighted: Option<Snowflake>,
+    pub showing_friends: bool,
+    pub collapsed: HashSet<Snowflake>,
+}
+
+/// Callbacks shared by both channel lists.
+pub struct SidebarHandlers {
+    pub on_select: SelectChannel,
+    pub on_toggle_category: SelectChannel,
+    pub on_friends: OnFriends,
+    pub menu: MenuFor,
+    pub guild_menu: MenuFor,
+}
+
+/// The channel or DM list as its own view, so it's rebuilt only when what it
+/// shows changes rather than on every chat redraw.
+pub struct SidebarView {
+    session: Entity<Session>,
+    selection: SidebarSelection,
+    speaking: HashSet<Snowflake>,
+    handlers: SidebarHandlers,
+    _subscriptions: [Subscription; 2],
+}
+
+impl SidebarView {
+    pub fn new(
+        session: Entity<Session>,
+        handlers: SidebarHandlers,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let subscriptions = [
+            cx.subscribe(&session, |this, _, event: &SessionEvent, cx| {
+                let SessionEvent::Changed(change) = event else {
+                    return;
+                };
+                let relevant = match change {
+                    Change::Typing(_) | Change::Members(_) | Change::MemberList(_) => false,
+                    // Only the DM list shows statuses.
+                    Change::Presences => this.selection.guild.is_none(),
+                    _ => true,
+                };
+                if relevant {
+                    cx.notify();
+                }
+            }),
+            // Speaking rings change without a store event.
+            cx.observe(&session, |this, session, cx| {
+                let speaking = session.read(cx).voice.as_ref().map(|v| &v.speaking);
+                if speaking.unwrap_or(&HashSet::new()) != &this.speaking {
+                    this.speaking = speaking.cloned().unwrap_or_default();
+                    cx.notify();
+                }
+            }),
+        ];
+        Self {
+            session,
+            selection: SidebarSelection::default(),
+            speaking: HashSet::new(),
+            handlers,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    pub fn sync(&mut self, selection: SidebarSelection, cx: &mut Context<Self>) {
+        if self.selection != selection {
+            self.selection = selection;
+            cx.notify();
+        }
+    }
+}
+
+impl Render for SidebarView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let store = &self.session.read(cx).store;
+        let selection = &self.selection;
+        let handlers = &self.handlers;
+        match selection.guild {
+            Some(guild) => render_guild_sidebar(
+                store,
+                guild,
+                selection.highlighted,
+                &selection.collapsed,
+                ChannelListHandlers {
+                    on_select: handlers.on_select.clone(),
+                    on_toggle_category: handlers.on_toggle_category.clone(),
+                    menu: handlers.menu.clone(),
+                    guild_menu: handlers.guild_menu.clone(),
+                },
+                &self.speaking,
+            ),
+            None => render_dm_sidebar(
+                store,
+                selection.highlighted,
+                selection.showing_friends,
+                handlers.on_select.clone(),
+                handlers.menu.clone(),
+                {
+                    let on_friends = handlers.on_friends.clone();
+                    move |window, cx| on_friends(window, cx)
+                },
+            ),
+        }
+    }
 }
 
 fn channel_row(

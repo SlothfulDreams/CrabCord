@@ -19,7 +19,7 @@ use super::menus::{channel_menu, guild_menu};
 use super::panel::{MessagePanel, PanelEvent, PanelKind, parse_search};
 use super::profile::open_profile;
 use super::settings_view::{SettingsEvent, SettingsView};
-use super::sidebar::{ChannelListHandlers, SelectChannel, render_dm_sidebar, render_guild_sidebar};
+use super::sidebar::{OnFriends, SelectChannel, SidebarHandlers, SidebarSelection, SidebarView};
 use super::switcher::{QuickSwitcher, SwitcherEvent, Target as SwitcherTarget};
 use super::user_panel::render_user_panel;
 use super::voice_settings::VoiceSettingsView;
@@ -54,6 +54,7 @@ pub struct Workspace {
     /// Forum post lists loaded in the last few minutes, by channel.
     recent_forums: HashMap<Snowflake, (Instant, Entity<ForumView>)>,
     rail: Entity<RailView>,
+    sidebar: Entity<SidebarView>,
     showing_friends: bool,
     /// Whether the channel from the last session has been reopened.
     restored: bool,
@@ -124,10 +125,41 @@ impl Workspace {
             let session = session.clone();
             cx.new(|cx| RailView::new(session, on_select, on_toggle_folder, on_open_dm, cx))
         };
+        let sidebar = {
+            let this = cx.weak_entity();
+            let on_select: SelectChannel = Rc::new({
+                let this = this.clone();
+                move |channel, window, cx| {
+                    this.update(cx, |this, cx| this.open_channel(channel, window, cx))
+                        .ok();
+                }
+            });
+            let on_toggle_category: SelectChannel = Rc::new({
+                let this = this.clone();
+                move |category, _, cx| {
+                    this.update(cx, |this, cx| this.toggle_category(category, cx))
+                        .ok();
+                }
+            });
+            let on_friends: OnFriends = Rc::new(move |window, cx| {
+                this.update(cx, |this, cx| this.show_friends(window, cx))
+                    .ok();
+            });
+            let handlers = SidebarHandlers {
+                on_select,
+                on_toggle_category,
+                on_friends,
+                menu: channel_menu(session.clone()),
+                guild_menu: guild_menu(session.clone()),
+            };
+            let session = session.clone();
+            cx.new(|cx| SidebarView::new(session, handlers, cx))
+        };
         let mut this = Self {
             recent_chats: Vec::new(),
             recent_forums: HashMap::new(),
             rail,
+            sidebar,
             member_list,
             session,
             selected_guild: None,
@@ -654,6 +686,29 @@ impl Workspace {
 }
 
 impl Workspace {
+    fn sidebar_selection(&self, cx: &App) -> SidebarSelection {
+        let on_friends_page = self.showing_friends && self.selected_guild.is_none();
+        // The last chat stays alive behind the Friends page; it isn't shown.
+        let selected_channel = self.current_channel(cx).filter(|_| !on_friends_page);
+        let store = &self.session.read(cx).store;
+        // A forum post isn't in the channel list; its forum is.
+        let highlighted = selected_channel.map(|id| {
+            store
+                .channels
+                .get(&id)
+                .filter(|c| c.kind.is_thread())
+                .and_then(|c| c.parent_id)
+                .filter(|parent| store.channels.get(parent).is_some_and(|p| is_forum(p.kind)))
+                .unwrap_or(id)
+        });
+        SidebarSelection {
+            guild: self.selected_guild,
+            highlighted,
+            showing_friends: self.showing_friends,
+            collapsed: self.collapsed_categories.clone(),
+        }
+    }
+
     /// Whose members to show beside the chat, if the list is visible.
     fn member_source(&self, window: &Window, cx: &App) -> Option<MemberSource> {
         // Like Discord, give a narrow window's width to the chat.
@@ -688,6 +743,9 @@ impl Render for Workspace {
         let (selected_guild, expanded) = (self.selected_guild, self.expanded_folders.clone());
         self.rail
             .update(cx, |rail, cx| rail.sync(selected_guild, &expanded, cx));
+        let selection = self.sidebar_selection(cx);
+        self.sidebar
+            .update(cx, |sidebar, cx| sidebar.sync(selection, cx));
         let member_source = self.member_source(window, cx);
         if let Some(source) = member_source {
             self.member_list
@@ -706,76 +764,15 @@ impl Render for Workspace {
                 .child("Connecting to Discord…");
         }
 
-        let this = cx.weak_entity();
         let rail = self
             .rail
             .clone()
             .cached(StyleRefinement::default().flex_none().w(px(72.)).h_full());
+        let sidebar = self
+            .sidebar
+            .clone()
+            .cached(StyleRefinement::default().size_full());
 
-        let on_friends_page = self.showing_friends && self.selected_guild.is_none();
-        // The last chat stays alive behind the Friends page; it isn't shown.
-        let selected_channel = self.current_channel(cx).filter(|_| !on_friends_page);
-        let on_select: SelectChannel = Rc::new({
-            let this = this.clone();
-            move |channel, window, cx| {
-                this.update(cx, |this, cx| this.open_channel(channel, window, cx))
-                    .ok();
-            }
-        });
-        let sidebar = match self.selected_guild {
-            Some(guild) => {
-                let on_toggle: SelectChannel = Rc::new({
-                    let this = this.clone();
-                    move |category, _, cx| {
-                        this.update(cx, |this, cx| this.toggle_category(category, cx))
-                            .ok();
-                    }
-                });
-                // A forum post isn't in the channel list; its forum is.
-                let highlighted = selected_channel.map(|id| {
-                    store
-                        .channels
-                        .get(&id)
-                        .filter(|c| c.kind.is_thread())
-                        .and_then(|c| c.parent_id)
-                        .filter(|parent| {
-                            store.channels.get(parent).is_some_and(|p| is_forum(p.kind))
-                        })
-                        .unwrap_or(id)
-                });
-                render_guild_sidebar(
-                    store,
-                    guild,
-                    highlighted,
-                    &self.collapsed_categories,
-                    ChannelListHandlers {
-                        on_select,
-                        on_toggle_category: on_toggle,
-                        menu: channel_menu(self.session.clone()),
-                        guild_menu: guild_menu(self.session.clone()),
-                    },
-                    &session
-                        .voice
-                        .as_ref()
-                        .map(|v| v.speaking.clone())
-                        .unwrap_or_default(),
-                )
-            }
-            None => render_dm_sidebar(
-                store,
-                selected_channel,
-                self.showing_friends,
-                on_select,
-                channel_menu(self.session.clone()),
-                {
-                    let this = this.clone();
-                    move |window, cx| {
-                        this.update(cx, |this, cx| this.show_friends(window, cx))
-                            .ok();
-                    }
-                },
-            ),
-        };
         let user_panel = render_user_panel(&self.session, cx);
 
         let side_panel = self.panel.clone().map(|p| p.into_any_element());
@@ -805,6 +802,7 @@ impl Render for Workspace {
         window.set_window_title(&title);
 
         let reconnecting = session.connection == ConnectionState::Reconnecting;
+        let on_friends_page = self.showing_friends && self.selected_guild.is_none();
         let friends = self.friends.clone().filter(|_| on_friends_page);
         let main = if let Some(friends) = friends {
             friends.into_any_element()

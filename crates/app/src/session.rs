@@ -1246,6 +1246,7 @@ impl Session {
                     let channel = Self::report(result, cx)?;
                     let id = channel.id;
                     this.store.apply(Event::ChannelCreate(Box::new(channel)));
+                    cx.emit(SessionEvent::Changed(Change::Channels(None)));
                     cx.notify();
                     Some(id)
                 })
