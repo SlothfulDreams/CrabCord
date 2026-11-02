@@ -352,6 +352,11 @@ impl Session {
         }
     }
 
+    /// Replaces a jumped-to window of history with the newest messages.
+    pub fn jump_to_present(&mut self, channel: Snowflake, cx: &mut Context<Self>) {
+        self.fetch_messages(channel, None, cx);
+    }
+
     pub fn jump_to(&mut self, channel: Snowflake, message: Snowflake, cx: &mut Context<Self>) {
         self.fetch_messages(channel, Some(Anchor::Around(message)), cx);
     }

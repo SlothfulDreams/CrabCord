@@ -102,6 +102,8 @@ pub struct ChatView {
     pending_jump: Option<Snowflake>,
     /// The last message read before opening, if newer ones were unread.
     unread_after: Option<Snowflake>,
+    /// Waiting for the newest page, to scroll to it once it lands.
+    returning_to_present: bool,
     _subscriptions: Vec<Subscription>,
     _typing_refresh: Option<Task<()>>,
 }
@@ -211,6 +213,7 @@ impl ChatView {
             completion: None,
             pending_jump: None,
             unread_after,
+            returning_to_present: false,
             _subscriptions: subscriptions,
             _typing_refresh: None,
         };
@@ -274,6 +277,15 @@ impl ChatView {
         let new_count = rows.len() - common_suffix - common_prefix;
         self.list.splice(old_range, new_count);
         self.rows = rows;
+        let detached = self
+            .store(cx)
+            .messages(self.channel)
+            .is_some_and(|c| c.has_more_after);
+        if self.returning_to_present && !detached {
+            self.returning_to_present = false;
+            self.list.set_follow_mode(FollowMode::Tail);
+            self.list.scroll_to_end();
+        }
         if let Some(target) = self.pending_jump
             && let Some(index) = self.message_row_index(target)
         {
@@ -1942,6 +1954,54 @@ impl ChatView {
             })
     }
 
+    /// After a jump into older history: a bar leading back to the newest
+    /// messages.
+    fn render_present_bar(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
+        let palette = palette();
+        let detached = self
+            .store(cx)
+            .messages(self.channel)
+            .is_some_and(|c| c.has_more_after);
+        if !detached {
+            return None;
+        }
+        Some(
+            div().flex_none().px_4().child(
+                div()
+                    .h(px(32.))
+                    .px_4()
+                    .rounded_t_lg()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .bg(palette.sidebar)
+                    .text_sm()
+                    .text_color(palette.text_muted)
+                    .child("You're viewing older messages")
+                    .child(
+                        div()
+                            .id("jump-to-present")
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(palette.text)
+                            .cursor_pointer()
+                            .hover(|s| s.text_color(palette.link))
+                            .child(if self.returning_to_present {
+                                "Loading…"
+                            } else {
+                                "Jump To Present"
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.returning_to_present = true;
+                                let channel = this.channel;
+                                this.session
+                                    .update(cx, |session, cx| session.jump_to_present(channel, cx));
+                                cx.notify();
+                            })),
+                    ),
+            ),
+        )
+    }
+
     /// The suggestion list, reply/edit bar, queued uploads and text area, or
     /// a notice when the user can't post here.
     fn render_composer(&self, cx: &Context<Self>) -> AnyElement {
@@ -2110,6 +2170,7 @@ impl Render for ChatView {
                     .flex_1()
                     .pb_2(),
             )
+            .children(self.render_present_bar(cx))
             .child(
                 div()
                     .flex_none()
