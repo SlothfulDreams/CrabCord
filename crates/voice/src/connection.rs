@@ -312,6 +312,12 @@ async fn handshake(info: &VoiceInfo, dave: &mut Dave) -> Result<Handshake, Strin
         .unwrap_or(mode);
     let replies = dave.start(description["dave_protocol_version"].as_u64().unwrap_or(0) as u16);
     send_outgoing(&mut socket, replies).await?;
+    tracing::info!(
+        endpoint,
+        mode = mode.name(),
+        dave = dave.protocol_version(),
+        "voice session established"
+    );
 
     Ok(Handshake {
         socket,
