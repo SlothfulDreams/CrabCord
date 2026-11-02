@@ -424,8 +424,24 @@ impl Render for FriendsView {
             .child(self.render_tab(Tab::Blocked, "Blocked", 0, cx))
             .child(self.render_tab(Tab::Add, "Add Friend", 0, cx));
 
+        let empty = match self.tab {
+            Tab::Online => "No one's around right now.",
+            Tab::All => "You don't have any friends yet.",
+            Tab::Pending => "There are no pending friend requests.",
+            Tab::Blocked => "You haven't blocked anyone.",
+            Tab::Add => "",
+        };
         let body = if self.tab == Tab::Add {
             self.render_add(cx).into_any_element()
+        } else if rows.is_empty() {
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(palette.text_muted)
+                .child(empty)
+                .into_any_element()
         } else {
             div()
                 .id("friends-list")

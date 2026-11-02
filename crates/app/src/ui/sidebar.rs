@@ -37,19 +37,18 @@ pub fn channel_icon(kind: ChannelType) -> IconName {
 /// The channel list column's width.
 pub const SIDEBAR_WIDTH: Pixels = px(240.);
 
-/// The title strip above a channel list.
-fn sidebar_header(title: impl IntoElement) -> Div {
+/// The strip above a channel list.
+fn sidebar_header(content: impl IntoElement) -> Div {
     let palette = palette();
     div()
         .flex_none()
         .h(px(48.))
-        .px_4()
+        .px_2()
         .flex()
         .items_center()
         .border_b_1()
         .border_color(palette.rail)
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(title)
+        .child(content)
 }
 
 /// Callbacks for the guild channel list.
@@ -79,26 +78,18 @@ pub fn render_guild_sidebar(
     let Some(guild) = store.guilds.get(&guild_id) else {
         return div();
     };
-    let header = div()
-        .flex_none()
-        .h(px(48.))
-        .px_2()
-        .flex()
-        .items_center()
-        .border_b_1()
-        .border_color(palette.rail)
-        .child(
-            Button::new("guild-menu")
-                .ghost()
-                .large()
-                // The dropdown wrapper doesn't stretch, so `w_full` can't
-                // reach the sidebar's width; fill it explicitly.
-                .w(SIDEBAR_WIDTH - px(16.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .label(guild.properties.name.clone())
-                .dropdown_caret(true)
-                .dropdown_menu(move |popup, window, cx| guild_menu(popup, guild_id, window, cx)),
-        );
+    let header = sidebar_header(
+        Button::new("guild-menu")
+            .ghost()
+            .large()
+            // The dropdown wrapper doesn't stretch, so `w_full` can't
+            // reach the sidebar's width; fill it explicitly.
+            .w(SIDEBAR_WIDTH - px(16.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .label(guild.properties.name.clone())
+            .dropdown_caret(true)
+            .dropdown_menu(move |popup, window, cx| guild_menu(popup, guild_id, window, cx)),
+    );
 
     let mut rows: Vec<AnyElement> = Vec::new();
     for group in store.channel_groups(guild_id) {
@@ -340,7 +331,26 @@ pub fn render_dm_sidebar(
     on_friends: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Div {
     let palette = palette();
-    let header = sidebar_header("Direct Messages");
+    // Like Discord's "Find or start a conversation": opens the switcher.
+    let header = sidebar_header(
+        div()
+            .id("find-conversation")
+            .w_full()
+            .h(px(28.))
+            .px_2()
+            .flex()
+            .items_center()
+            .rounded_md()
+            .bg(palette.rail)
+            .text_sm()
+            .text_color(palette.text_faint)
+            .cursor_pointer()
+            .hover(|s| s.text_color(palette.text_muted))
+            .child("Find or start a conversation")
+            .on_click(|_, window, cx| {
+                window.dispatch_action(Box::new(crate::actions::ToggleQuickSwitcher), cx)
+            }),
+    );
 
     let pending = store
         .relationships

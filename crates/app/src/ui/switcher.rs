@@ -69,6 +69,23 @@ fn fuzzy_score(haystack: &str, needle: &str) -> Option<i32> {
 }
 
 fn candidates(store: &Store, query: &str) -> Vec<Entry> {
+    // Before anything is typed, offer the most recent conversations rather
+    // than every channel scoring the same.
+    if query.is_empty() {
+        return store
+            .private_channels
+            .iter()
+            .filter_map(|id| store.channels.get(id))
+            .take(MAX_RESULTS)
+            .map(|channel| Entry {
+                target: Target::Channel(channel.id),
+                label: store.private_channel_name(channel),
+                detail: None,
+                prefix: "@",
+                score: 0,
+            })
+            .collect();
+    }
     let mut entries = Vec::new();
     for id in &store.private_channels {
         let Some(channel) = store.channels.get(id) else {
