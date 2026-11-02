@@ -623,6 +623,14 @@ impl Store {
         use crabcord_gateway::{MemberListItem, MemberListOp};
 
         let guild_id = update.guild_id;
+        let shown = self.member_lists.get(&guild_id).map(|list| list.id.as_str());
+        let is_sync = |op: &MemberListOp| matches!(op, MemberListOp::Sync { .. });
+        // Discord keeps updating lists we subscribed to earlier. Only the
+        // list last synced (the current channel's) is shown; an incremental
+        // update to another list would replace it with an empty one.
+        if shown.is_some_and(|id| id != update.id) && !update.ops.iter().any(is_sync) {
+            return;
+        }
         let mut list = self.member_lists.remove(&guild_id).unwrap_or_default();
         if list.id != update.id {
             list = MemberList {

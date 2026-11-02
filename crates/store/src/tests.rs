@@ -325,3 +325,28 @@ fn author_names_use_webhook_names_and_nicknames() {
     );
     assert_eq!(store.author_name(&hook), "Community Updates");
 }
+
+#[test]
+fn updates_to_other_member_lists_keep_the_shown_one() {
+    let mut store = ready_store();
+    let sync = |id: &str| {
+        format!(
+            r#"{{"guild_id": "10", "id": "{id}", "groups": [], "ops": [{{"op": "SYNC", "range": [0, 99], "items": [
+                {{"member": {{"user": {{"id": "2", "username": "friend"}}, "roles": []}}}}
+            ]}}]}}"#
+        )
+    };
+    store.apply(event("GUILD_MEMBER_LIST_UPDATE", &sync("forum")));
+    // A stale incremental update for a list we no longer show.
+    store.apply(event(
+        "GUILD_MEMBER_LIST_UPDATE",
+        r#"{"guild_id": "10", "id": "everyone", "groups": [], "ops": [{"op": "DELETE", "index": 0}]}"#,
+    ));
+    let list = &store.member_lists[&Snowflake(10)];
+    assert_eq!(list.id, "forum");
+    assert_eq!(list.entries.len(), 1);
+
+    // Switching channels syncs the other list, which then takes over.
+    store.apply(event("GUILD_MEMBER_LIST_UPDATE", &sync("everyone")));
+    assert_eq!(store.member_lists[&Snowflake(10)].id, "everyone");
+}
