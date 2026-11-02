@@ -188,10 +188,22 @@ impl ChatView {
                         }
                         Change::Typing(id) if *id == this.channel => this.watch_typing(cx),
                         // Newly loaded members change author names and colours.
-                        Change::Members(guild) if this.guild(cx) == Some(*guild) => cx.notify(),
+                        // Names, colours, roles, permissions and DM titles.
+                        Change::Members(guild) | Change::Guild(guild)
+                            if this.guild(cx) == Some(*guild) =>
+                        {
+                            cx.notify()
+                        }
+                        Change::Guilds
+                        | Change::Channels(_)
+                        | Change::User
+                        | Change::Relationships => cx.notify(),
+                        Change::ReadState(id) if *id == this.channel => cx.notify(),
                         Change::Ready => this.rebuild_rows(cx),
                         _ => {}
                     }
+                } else if let SessionEvent::InvitesResolved = event {
+                    cx.notify();
                 }
             }),
         ];

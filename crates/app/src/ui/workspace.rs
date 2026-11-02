@@ -809,7 +809,11 @@ impl Render for Workspace {
         let main = if let Some(friends) = friends {
             friends.into_any_element()
         } else if let Some(chat) = &self.chat {
-            chat.clone().into_any_element()
+            // Cached so session updates elsewhere don't redraw the whole
+            // history; the chat notifies itself about what it shows.
+            chat.clone()
+                .cached(StyleRefinement::default().size_full())
+                .into_any_element()
         } else if let Some(forum) = &self.forum {
             forum.clone().into_any_element()
         } else {

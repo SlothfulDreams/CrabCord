@@ -46,6 +46,8 @@ pub enum SessionEvent {
     LoggedOut,
     /// A REST request failed in a way the user should know about.
     Error(SharedString),
+    /// An invite preview finished loading.
+    InvitesResolved,
     /// A message that should raise a desktop notification.
     Notify {
         channel: Snowflake,
@@ -585,6 +587,7 @@ impl Session {
             };
             this.update(cx, |this, cx| {
                 this.invites.insert(code, preview);
+                cx.emit(SessionEvent::InvitesResolved);
                 cx.notify();
             })
             .ok();
