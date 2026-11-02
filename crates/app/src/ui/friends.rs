@@ -4,9 +4,10 @@
 use crabcord_api::Snowflake;
 use crabcord_api::models::{RelationshipType, Status};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Disableable as _, Icon};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{Disableable as _, Icon, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -92,6 +93,32 @@ impl FriendsView {
             .update(cx, |session, cx| session.relationship_action(action, cx));
     }
 
+    /// Asks before an action that's awkward to undo.
+    fn confirm(
+        &mut self,
+        title: String,
+        description: String,
+        ok: &'static str,
+        action: RelationshipAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let session = self.session.clone();
+        window.open_alert_dialog(cx, move |dialog, _, _| {
+            let session = session.clone();
+            dialog
+                .title(title.clone())
+                .description(description.clone())
+                .ok_text(ok)
+                .ok_variant(ButtonVariant::Danger)
+                .show_cancel(true)
+                .on_ok(move |_, _, cx| {
+                    session.update(cx, |session, cx| session.relationship_action(action, cx));
+                    true
+                })
+        });
+    }
+
     fn render_tab(
         &self,
         tab: Tab,
@@ -157,11 +184,15 @@ impl FriendsView {
         };
         let profile = store.user(user);
         let tag = profile.map(|u| u.username.clone()).unwrap_or_default();
+        let name = store.display_name(None, user);
         let url = profile.map(|u| u.avatar_url(64)).unwrap_or_default();
 
-        let action = |name: &'static str, icon: IconName, danger: bool| {
+        let action = |name: &'static str, tooltip: &'static str, icon: IconName, danger: bool| {
             div()
                 .id(ElementId::Name(format!("{name}-{user}").into()))
+                .tooltip(move |window, cx| Tooltip::new(tooltip).build(window, cx))
+                // Keep the row underneath from also opening the profile.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .size(px(36.))
                 .rounded_full()
                 .bg(palette.rail)
@@ -171,39 +202,64 @@ impl FriendsView {
                 .cursor_pointer()
                 .text_color(palette.text_muted)
                 .hover(move |s| s.text_color(if danger { palette.danger } else { palette.text }))
-                .child(Icon::new(icon).size_4())
+                .child(Icon::new(icon).size_5())
         };
 
         let actions = match kind {
             RelationshipType::Friend => vec![
-                action("message", IconName::MessageCircle, false)
+                action("message", "Message", IconName::MessageCircle, false)
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(FriendsEvent::OpenDm(user))))
                     .into_any_element(),
-                action("remove", IconName::X, true)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.action(RelationshipAction::Remove(user), cx)
+                action("remove", "Remove Friend", IconName::X, true)
+                    .on_click(cx.listener({
+                        let name = name.clone();
+                        move |this, _, window, cx| {
+                            this.confirm(
+                                format!("Remove '{name}'"),
+                                format!(
+                                    "Are you sure you want to remove {name} from your friends?"
+                                ),
+                                "Remove Friend",
+                                RelationshipAction::Remove(user),
+                                window,
+                                cx,
+                            )
+                        }
                     }))
                     .into_any_element(),
-                action("block", IconName::Ban, true)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.action(RelationshipAction::Block(user), cx)
+                action("block", "Block", IconName::Ban, true)
+                    .on_click(cx.listener({
+                        let name = name.clone();
+                        move |this, _, window, cx| {
+                            this.confirm(
+                                format!("Block '{name}'"),
+                                format!(
+                                    "You won't see {name}'s messages, and blocking removes them \
+                                     from your friends."
+                                ),
+                                "Block",
+                                RelationshipAction::Block(user),
+                                window,
+                                cx,
+                            )
+                        }
                     }))
                     .into_any_element(),
             ],
             RelationshipType::IncomingRequest => vec![
-                action("accept", IconName::Check, false)
+                action("accept", "Accept", IconName::Check, false)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.action(RelationshipAction::Accept(user), cx)
                     }))
                     .into_any_element(),
-                action("ignore", IconName::X, true)
+                action("ignore", "Ignore", IconName::X, true)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.action(RelationshipAction::Remove(user), cx)
                     }))
                     .into_any_element(),
             ],
             _ => vec![
-                action("cancel", IconName::X, true)
+                action("cancel", "Cancel", IconName::X, true)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.action(RelationshipAction::Remove(user), cx)
                     }))
