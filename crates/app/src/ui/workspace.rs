@@ -808,6 +808,16 @@ impl Render for Workspace {
         let (selected_guild, expanded) = (self.selected_guild, self.expanded_folders.clone());
         self.rail
             .update(cx, |rail, cx| rail.sync(selected_guild, &expanded, cx));
+        // Only the chat on screen marks messages read.
+        let on_friends_page = self.showing_friends && self.selected_guild.is_none();
+        let shown = self
+            .chat
+            .clone()
+            .filter(|_| !on_friends_page && self.settings.is_none());
+        for chat in &self.recent_chats {
+            let is_shown = shown.as_ref() == Some(chat);
+            chat.update(cx, |chat, cx| chat.set_shown(is_shown, cx));
+        }
         let selection = self.sidebar_selection(cx);
         self.sidebar
             .update(cx, |sidebar, cx| sidebar.sync(selection, cx));

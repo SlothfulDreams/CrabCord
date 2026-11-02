@@ -99,6 +99,9 @@ pub struct ChatView {
     last_typing: Option<Instant>,
     /// Messages only count as read while the window is focused.
     window_active: bool,
+    /// Whether the chat is on screen; kept-alive chats aren't, and must not
+    /// mark what arrives in them as read.
+    shown: bool,
     reply_to: Option<Snowflake>,
     editing: Option<Snowflake>,
     revealed_spoilers: HashSet<Snowflake>,
@@ -249,6 +252,7 @@ impl ChatView {
             search,
             last_typing: None,
             window_active: window.is_window_active(),
+            shown: true,
             reply_to: None,
             editing: None,
             revealed_spoilers: HashSet::new(),
@@ -285,9 +289,19 @@ impl ChatView {
             .then(|| store.read_states.get(&channel)?.last_message_id)
             .flatten();
         self.window_active = window.is_window_active();
+        self.shown = true;
         self.rebuild_rows(cx);
         self.mark_read(cx);
         self.focus_composer(window, cx);
+    }
+
+    /// Mirrors whether the workspace shows this chat.
+    pub fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
+        let appeared = shown && !self.shown;
+        self.shown = shown;
+        if appeared && self.list.is_following_tail() {
+            self.mark_read(cx);
+        }
     }
 
     pub fn channel(&self) -> Snowflake {
@@ -314,7 +328,7 @@ impl ChatView {
     }
 
     fn mark_read(&mut self, cx: &mut Context<Self>) {
-        if !self.window_active {
+        if !self.window_active || !self.shown {
             return;
         }
         let channel = self.channel;
