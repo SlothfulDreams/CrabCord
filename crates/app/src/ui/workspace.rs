@@ -261,7 +261,8 @@ impl Workspace {
                         .is_none_or(|c| !self.collapsed_categories.contains(&c.id))
                 })
                 .flat_map(|g| g.channels)
-                .filter(|c| c.kind.is_text_based() || is_forum(c.kind))
+                // Stepping onto a voice channel would join the call.
+                .filter(|c| !c.kind.is_voice() && (c.kind.is_text_based() || is_forum(c.kind)))
                 .map(|c| c.id)
                 .collect(),
             None => store.private_channels.clone(),
