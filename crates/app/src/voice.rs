@@ -35,6 +35,8 @@ pub struct VoiceCall {
     pub speaking: HashSet<Snowflake>,
     pub privacy_code: Option<String>,
     pub error: Option<String>,
+    /// Reconnects tried since the media connection last dropped.
+    pub reconnect_attempts: u32,
     /// Latest video frame from each user (including our own preview).
     pub videos: HashMap<Snowflake, Arc<RenderImage>>,
     /// What we're currently sending, if anything.
@@ -60,6 +62,7 @@ impl VoiceCall {
             video_source: None,
             video_error: None,
             retired: Vec::new(),
+            reconnect_attempts: 0,
             session_id: None,
             server: None,
             connection: None,
@@ -120,6 +123,7 @@ impl VoiceCall {
             VoiceEvent::Connected => {
                 self.status = VoiceStatus::Connected;
                 self.error = None;
+                self.reconnect_attempts = 0;
             }
             VoiceEvent::Speaking { user_id, speaking } => {
                 let user = Snowflake(user_id);

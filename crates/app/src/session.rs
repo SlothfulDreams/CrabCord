@@ -39,6 +39,9 @@ pub enum ConnectionState {
     Reconnecting,
 }
 
+/// Media reconnects tried before a dropped call is left to the user.
+const MAX_VOICE_RECONNECTS: u32 = 4;
+
 #[derive(Debug, Clone)]
 pub enum SessionEvent {
     Changed(Change),
@@ -108,6 +111,7 @@ pub struct Session {
     pub voice: Option<VoiceCall>,
     pub voice_settings: VoiceSettings,
     _voice_events: Option<Task<()>>,
+    _voice_retry: Option<Task<()>>,
     /// Channel → newest read message, waiting to be sent to Discord.
     pending_acks: HashMap<Snowflake, Snowflake>,
     /// Guild members already asked for, so each is requested only once.
@@ -198,6 +202,7 @@ impl Session {
             voice: None,
             voice_settings: VoiceSettings::new(),
             _voice_events: None,
+            _voice_retry: None,
             game_activity: None,
             assets: Default::default(),
             last_game_presence: None,
@@ -822,7 +827,12 @@ impl Session {
     /// Joins a voice channel or DM call, leaving any current one.
     pub fn join_voice(&mut self, channel: Snowflake, cx: &mut Context<Self>) {
         let guild = self.store.channels.get(&channel).and_then(|c| c.guild_id);
-        if self.voice.as_ref().is_some_and(|v| v.channel_id == channel) {
+        if let Some(call) = self.voice.as_mut().filter(|v| v.channel_id == channel) {
+            // Picking the channel again retries a call that gave up.
+            if call.error.is_some() {
+                call.reconnect_attempts = 0;
+                self.connect_voice(cx);
+            }
             return;
         }
         if let Some(mut previous) = self.voice.take() {
@@ -972,6 +982,9 @@ impl Session {
                     for image in call.retired.drain(..) {
                         cx.drop_image(image, None);
                     }
+                    if !keep {
+                        this.retry_voice(cx);
+                    }
                     cx.notify();
                     keep
                 });
@@ -979,6 +992,31 @@ impl Session {
                     break;
                 }
             }
+        }));
+    }
+
+    /// Reconnects a call whose media connection dropped, with the server
+    /// and session it already has, backing off a little more each time.
+    /// Leaving the call or a new server from the gateway supersedes it.
+    fn retry_voice(&mut self, cx: &mut Context<Self>) {
+        let Some(call) = self.voice.as_mut() else {
+            return;
+        };
+        if call.reconnect_attempts >= MAX_VOICE_RECONNECTS {
+            return;
+        }
+        call.reconnect_attempts += 1;
+        let delay = Duration::from_secs(1 << call.reconnect_attempts);
+        let channel = call.channel_id;
+        self._voice_retry = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            this.update(cx, |this, cx| {
+                if this.voice.as_ref().is_some_and(|c| c.channel_id == channel) {
+                    this.connect_voice(cx);
+                    cx.notify();
+                }
+            })
+            .ok();
         }));
     }
 
