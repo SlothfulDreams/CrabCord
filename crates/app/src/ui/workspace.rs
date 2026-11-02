@@ -340,8 +340,7 @@ impl Workspace {
                 let viewing = !enabled
                     || window.is_window_active()
                         && self
-                            .chat
-                            .as_ref()
+                            .shown_chat()
                             .is_some_and(|chat| chat.read(cx).channel() == *channel);
                 if !viewing {
                     cx.show_system_notification(SystemNotification {
@@ -593,6 +592,14 @@ impl Workspace {
         });
     }
 
+    /// The chat on screen: none while Friends or Settings covers it.
+    fn shown_chat(&self) -> Option<&Entity<ChatView>> {
+        let on_friends_page = self.showing_friends && self.selected_guild.is_none();
+        self.chat
+            .as_ref()
+            .filter(|_| !on_friends_page && self.settings.is_none())
+    }
+
     fn open_channel(&mut self, channel: Snowflake, window: &mut Window, cx: &mut Context<Self>) {
         self.showing_friends = false;
         let target = self.session.read(cx).store.channels.get(&channel);
@@ -817,11 +824,7 @@ impl Render for Workspace {
         self.rail
             .update(cx, |rail, cx| rail.sync(selected_guild, &expanded, cx));
         // Only the chat on screen marks messages read.
-        let on_friends_page = self.showing_friends && self.selected_guild.is_none();
-        let shown = self
-            .chat
-            .clone()
-            .filter(|_| !on_friends_page && self.settings.is_none());
+        let shown = self.shown_chat().cloned();
         for chat in &self.recent_chats {
             let is_shown = shown.as_ref() == Some(chat);
             chat.update(cx, |chat, cx| chat.set_shown(is_shown, cx));
