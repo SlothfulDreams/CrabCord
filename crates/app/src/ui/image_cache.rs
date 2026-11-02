@@ -10,7 +10,7 @@ use std::sync::Arc;
 use gpui_kit::*;
 
 /// Decoded pixels kept around, in bytes.
-const BUDGET: usize = 256 * 1024 * 1024;
+const BUDGET: usize = 128 * 1024 * 1024;
 
 /// Images loaded in the most recent this-many `load` calls are never
 /// evicted, so nothing on screen disappears. A frame asks for each visible
