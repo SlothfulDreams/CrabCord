@@ -24,6 +24,21 @@ impl ThemeChoice {
             ThemeChoice::Light => gpui_kit::component::ThemeMode::Light,
         };
         gpui_kit::component::Theme::change(mode, None, cx);
+        // Primary buttons, switches and sliders take CrabCord's accent.
+        let accent = crate::theme::palette().accent;
+        gpui_kit::component::Theme::update(cx, |theme| {
+            theme.primary = accent;
+            theme.primary_hover = accent.opacity(0.9);
+            theme.primary_active = accent.opacity(0.8);
+            theme.primary_foreground = gpui_kit::white();
+            theme.button_primary = accent;
+            theme.button_primary_hover = accent.opacity(0.9);
+            theme.button_primary_active = accent.opacity(0.8);
+            theme.button_primary_foreground = gpui_kit::white();
+            theme.slider_bar = accent;
+            theme.switch_thumb = gpui_kit::white();
+            theme.slider_thumb = gpui_kit::white();
+        });
     }
 }
 
