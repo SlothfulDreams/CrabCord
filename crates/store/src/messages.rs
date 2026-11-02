@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 
 use crabcord_api::Snowflake;
-use crabcord_api::models::{Message, PartialEmoji, Reaction};
+use crabcord_api::models::{Message, MessageUpdate, PartialEmoji, Reaction};
 
 /// Upper bound on messages kept per channel; older ones are evicted from the
 /// end furthest from what the user is looking at.
@@ -143,9 +143,12 @@ impl MessageCache {
         }
     }
 
-    pub fn update(&mut self, message: Message) -> bool {
-        match self.find_mut(message.id) {
-            Some(existing) => {
+    pub fn update(&mut self, update: &MessageUpdate) -> bool {
+        let Some(existing) = self.find_mut(update.id) else {
+            return false;
+        };
+        match update.apply(existing) {
+            Some(message) => {
                 *existing = message;
                 true
             }

@@ -148,6 +148,28 @@ impl Message {
     }
 }
 
+/// A MESSAGE_UPDATE, which may carry only the fields that changed (an embed
+/// unfurled after sending, say) besides the id and channel.
+#[derive(Debug, Clone, Deserialize)]
+pub struct MessageUpdate {
+    pub id: Snowflake,
+    pub channel_id: Snowflake,
+    #[serde(flatten)]
+    pub fields: serde_json::Map<String, serde_json::Value>,
+}
+
+impl MessageUpdate {
+    /// `message` with the supplied fields replaced and the rest kept, or
+    /// `None` if the result doesn't make a message.
+    pub fn apply(&self, message: &Message) -> Option<Message> {
+        let serde_json::Value::Object(mut merged) = serde_json::to_value(message).ok()? else {
+            return None;
+        };
+        merged.extend(self.fields.clone());
+        serde_json::from_value(serde_json::Value::Object(merged)).ok()
+    }
+}
+
 /// Discord sends nonces as either strings or integers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -345,4 +367,27 @@ pub struct SnapshotMessage {
 pub struct MessageCall {
     pub participants: Vec<Snowflake>,
     pub ended_timestamp: Option<DateTime<Utc>>,
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::*;
+
+    #[test]
+    fn partial_update_keeps_other_fields() {
+        let message: Message = serde_json::from_value(serde_json::json!({
+            "id": "1", "channel_id": "2", "content": "hello",
+            "author": {"id": "3", "username": "a"},
+        }))
+        .unwrap();
+        let update: MessageUpdate = serde_json::from_value(serde_json::json!({
+            "id": "1", "channel_id": "2",
+            "embeds": [{"title": "unfurled"}],
+        }))
+        .unwrap();
+        let merged = update.apply(&message).unwrap();
+        assert_eq!(merged.content, "hello");
+        assert_eq!(merged.author.id, Snowflake(3));
+        assert_eq!(merged.embeds.len(), 1);
+    }
 }

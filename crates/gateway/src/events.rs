@@ -354,7 +354,7 @@ pub enum Event {
     ThreadDelete(Box<Channel>),
     ThreadListSync(ThreadListSync),
     MessageCreate(Box<Message>),
-    MessageUpdate(Box<Message>),
+    MessageUpdate(Box<MessageUpdate>),
     MessageDelete(MessageDelete),
     MessageDeleteBulk(MessageDeleteBulk),
     MessageAck(MessageAck),

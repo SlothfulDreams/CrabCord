@@ -276,10 +276,10 @@ impl Store {
                 Change::Channels(Some(update.guild_id))
             }
             Event::MessageCreate(message) => self.on_message_create(*message),
-            Event::MessageUpdate(message) => {
-                let channel = message.channel_id;
+            Event::MessageUpdate(update) => {
+                let channel = update.channel_id;
                 if let Some(cache) = self.messages.get_mut(&channel) {
-                    cache.update(*message);
+                    cache.update(&update);
                 }
                 Change::Messages(channel)
             }
