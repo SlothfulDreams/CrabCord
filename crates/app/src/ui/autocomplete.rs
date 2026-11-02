@@ -8,7 +8,7 @@ use gpui_kit::*;
 
 use super::avatar::avatar;
 use super::emoji_picker::search_emoji;
-use crate::theme::palette;
+use crate::theme::{EMOJI_FONT, palette};
 
 const MAX_SUGGESTIONS: usize = 10;
 
@@ -220,6 +220,8 @@ pub fn render_suggestions(
                             .justify_center()
                             .text_lg()
                             .text_color(palette.text_muted)
+                            // `@` and `#` stay in the UI font.
+                            .when(!glyph.is_ascii(), |s| s.font_family(EMOJI_FONT))
                             .child(glyph.clone())
                             .into_any_element(),
                         (None, None) => div().size(px(24.)).into_any_element(),

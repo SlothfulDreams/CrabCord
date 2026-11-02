@@ -30,7 +30,7 @@ use super::sidebar::channel_icon;
 use super::uploads::{FREE_UPLOAD_LIMIT, Upload, open_image_viewer, upload_chip};
 use crate::session::{Session, SessionEvent};
 use crate::settings::AppSettings;
-use crate::theme::palette;
+use crate::theme::{EMOJI_FONT, palette};
 
 /// Consecutive messages from one author within this window are grouped.
 const GROUP_WINDOW_SECS: i64 = 7 * 60;
@@ -1412,6 +1412,7 @@ fn render_reaction(reaction: &Reaction) -> Div {
     let emoji: AnyElement = match reaction.emoji.url(48) {
         Some(url) => img(url).size(px(16.)).into_any_element(),
         None => div()
+            .font_family(EMOJI_FONT)
             .child(reaction.emoji.name.clone().unwrap_or_default())
             .into_any_element(),
     };

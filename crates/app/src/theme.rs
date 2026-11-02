@@ -4,6 +4,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui_kit::*;
 
+/// The platform's colour emoji font. Unicode emoji drawn on their own use it
+/// explicitly, since font fallback can pick a monochrome glyph (☺, ❤) from
+/// the UI font first.
+pub const EMOJI_FONT: &str = if cfg!(target_os = "macos") {
+    "Apple Color Emoji"
+} else if cfg!(target_os = "windows") {
+    "Segoe UI Emoji"
+} else {
+    "Noto Color Emoji"
+};
+
 #[derive(Clone, Copy)]
 pub struct Palette {
     /// The guild rail, the darkest surface.

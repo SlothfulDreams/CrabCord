@@ -9,7 +9,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::session::Session;
-use crate::theme::palette;
+use crate::theme::{EMOJI_FONT, palette};
 
 const COLUMNS: usize = 9;
 const CELL: f32 = 40.;
@@ -165,6 +165,7 @@ impl Render for EmojiPicker {
                                         Some(url) => img(url).size(px(28.)).into_any_element(),
                                         None => div()
                                             .text_2xl()
+                                            .font_family(EMOJI_FONT)
                                             .child(item.emoji.name.clone().unwrap_or_default())
                                             .into_any_element(),
                                     };
