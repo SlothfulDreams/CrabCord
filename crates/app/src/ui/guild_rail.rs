@@ -31,6 +31,15 @@ pub struct Rail {
     pub entries: Vec<RailEntry>,
     pub items: HashMap<Snowflake, RailItem>,
     pub home_mentions: u32,
+    /// DMs with unread messages, shown under Home like Discord does.
+    pub unread_dms: Vec<UnreadDm>,
+}
+
+pub struct UnreadDm {
+    pub channel: Snowflake,
+    pub name: SharedString,
+    pub avatar_url: SharedString,
+    pub mentions: u32,
 }
 
 impl Rail {
@@ -58,16 +67,34 @@ impl Rail {
             .iter()
             .map(|id| store.mention_count(*id))
             .sum();
+        let unread_dms = store
+            .private_channels
+            .iter()
+            .filter_map(|id| store.channels.get(id))
+            .filter_map(|channel| {
+                let mentions = store.mention_count(channel.id);
+                (mentions > 0).then(|| UnreadDm {
+                    channel: channel.id,
+                    name: store.private_channel_name(channel).into(),
+                    avatar_url: super::sidebar::private_channel_avatar(store, channel)
+                        .0
+                        .into(),
+                    mentions,
+                })
+            })
+            .collect();
         Self {
             entries: store.rail_entries(),
             items,
             home_mentions,
+            unread_dms,
         }
     }
 }
 
 pub type OnSelectGuild = Rc<dyn Fn(Option<Snowflake>, &mut Window, &mut App)>;
 pub type OnToggleFolder = Rc<dyn Fn(i64, &mut Window, &mut App)>;
+pub type OnOpenDm = Rc<dyn Fn(Snowflake, &mut Window, &mut App)>;
 
 pub fn render_rail(
     rail: Rail,
@@ -75,6 +102,7 @@ pub fn render_rail(
     expanded: &HashSet<i64>,
     on_select: OnSelectGuild,
     on_toggle_folder: OnToggleFolder,
+    on_open_dm: OnOpenDm,
     menu: MenuFor,
 ) -> impl IntoElement {
     let palette = palette();
@@ -254,6 +282,27 @@ pub fn render_rail(
         .items_center()
         .gap_2()
         .child(home)
+        .children(rail.unread_dms.iter().map(|dm| {
+            let channel = dm.channel;
+            let on_open_dm = on_open_dm.clone();
+            rail_button(
+                ElementId::Name(format!("unread-dm-{channel}").into()),
+                dm.name.clone(),
+                RailState {
+                    selected: false,
+                    radius: icon_radius(false),
+                    unread: false,
+                    mentions: dm.mentions,
+                },
+                div().size_full().child(
+                    img(dm.avatar_url.clone())
+                        .size_full()
+                        .rounded_full()
+                        .object_fit(ObjectFit::Cover),
+                ),
+                move |window, cx| on_open_dm(channel, window, cx),
+            )
+        }))
         .child(
             div()
                 .w(px(32.))

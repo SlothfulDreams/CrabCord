@@ -589,6 +589,15 @@ impl Render for Workspace {
                     .ok();
                 }
             }),
+            Rc::new({
+                let this = this.clone();
+                move |channel, window, cx| {
+                    this.update(cx, |this, cx| {
+                        this.open_channel_anywhere(channel, window, cx)
+                    })
+                    .ok();
+                }
+            }),
             guild_menu(self.session.clone()),
         );
 
