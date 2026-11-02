@@ -4,16 +4,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui_kit::*;
 
-/// The platform's colour emoji font. Unicode emoji drawn on their own use it
-/// explicitly, since font fallback can pick a monochrome glyph (☺, ❤) from
-/// the UI font first.
-pub const EMOJI_FONT: &str = if cfg!(target_os = "macos") {
-    "Apple Color Emoji"
-} else if cfg!(target_os = "windows") {
-    "Segoe UI Emoji"
-} else {
-    "Noto Color Emoji"
-};
+/// The font emoji are drawn with. It has no emoji at all, which is the point:
+/// GPUI won't use a colour emoji font as a text's primary font, and it only
+/// falls back to one for characters the primary font lacks. The UI font has
+/// monochrome glyphs for many emoji (⚠, ☺, keycaps), so emoji ranges are set
+/// in this nearly empty font to send every emoji to the colour fallback.
+pub const EMOJI_FONT: &str = "CrabCord Emoji Fallback";
+
+/// [`EMOJI_FONT`]'s data: just `m` (GPUI requires it of primary fonts) and a
+/// space.
+pub const EMOJI_FONT_DATA: &[u8] = include_bytes!("../fonts/emoji-fallback.ttf");
 
 #[derive(Clone, Copy)]
 pub struct Palette {

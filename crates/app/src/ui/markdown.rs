@@ -11,7 +11,7 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::theme::{hex, palette};
+use crate::theme::{EMOJI_FONT, hex, palette};
 
 /// Something clickable inside a message.
 #[derive(Debug, Clone)]
@@ -85,6 +85,38 @@ fn is_emoji_char(c: char) -> bool {
 
 fn is_emoji_modifier(c: char) -> bool {
     matches!(c as u32, 0x200D | 0xFE0F | 0xFE0E | 0x1F3FB..=0x1F3FF | 0xE0020..=0xE007F | 0x20E3)
+}
+
+/// Byte ranges of the emoji sequences in `text`: emoji characters with their
+/// modifiers and ZWJ-joined parts, plus characters made into emoji by U+FE0F
+/// or a keycap (1️⃣). They're drawn with the colour emoji font, since the UI
+/// font has monochrome glyphs for many of them.
+fn emoji_ranges(text: &str) -> Vec<Range<usize>> {
+    let mut ranges: Vec<Range<usize>> = Vec::new();
+    let mut chars = text.char_indices().peekable();
+    while let Some((start, c)) = chars.next() {
+        let next = chars.peek().map(|&(_, next)| next);
+        // ©, ® and ™ are text unless followed by U+FE0F.
+        let emoji_by_default = is_emoji_char(c) && !matches!(c, '©' | '®' | '™');
+        let made_emoji = matches!(next, Some('\u{FE0F}' | '\u{20E3}'));
+        if !emoji_by_default && !made_emoji {
+            continue;
+        }
+        let mut end = start + c.len_utf8();
+        while let Some(&(index, next)) = chars.peek() {
+            let joined = text[..index].ends_with('\u{200D}') && is_emoji_char(next);
+            if !is_emoji_modifier(next) && !joined {
+                break;
+            }
+            end = index + next.len_utf8();
+            chars.next();
+        }
+        match ranges.last_mut() {
+            Some(last) if last.end == start => last.end = end,
+            _ => ranges.push(start..end),
+        }
+    }
+    ranges
 }
 
 fn render_block(
@@ -282,11 +314,21 @@ fn styled(
         .iter()
         .filter_map(|(r, style)| clip(r).map(|r| (r, *style)))
         .collect();
-    let mono: Vec<_> = flat
-        .mono
-        .iter()
-        .filter_map(|r| clip(r).map(|r| (r, app.theme().mono_font_family.clone())))
+    let mono: Vec<Range<usize>> = flat.mono.iter().filter_map(clip).collect();
+    // Code keeps its monospace glyphs; emoji elsewhere use the emoji font.
+    let emoji: Vec<Range<usize>> = emoji_ranges(&flat.text[range.clone()])
+        .into_iter()
+        .filter(|e| !mono.iter().any(|m| m.start < e.end && e.start < m.end))
         .collect();
+    let highlights = split_at_emoji(highlights, &emoji);
+    let mono_font = app.theme().mono_font_family.clone();
+    let emoji_font: SharedString = EMOJI_FONT.into();
+    let mut fonts: Vec<(Range<usize>, SharedString)> = mono
+        .into_iter()
+        .map(|r| (r, mono_font.clone()))
+        .chain(emoji.into_iter().map(|e| (e, emoji_font.clone())))
+        .collect();
+    fonts.sort_by_key(|(r, _)| r.start);
     let (link_ranges, targets): (Vec<_>, Vec<_>) = flat
         .links
         .iter()
@@ -295,7 +337,7 @@ fn styled(
 
     let styled = StyledText::new(text)
         .with_highlights(highlights)
-        .with_font_family_overrides(mono);
+        .with_font_family_overrides(fonts);
     let on_link = cx.on_link.clone();
     InteractiveText::new(ElementId::Name(id.clone()), styled).on_click(
         link_ranges,
@@ -305,6 +347,38 @@ fn styled(
             }
         },
     )
+}
+
+/// GPUI applies a font override only to whole text runs, and every highlight
+/// is a run, so this splits the highlights at emoji boundaries and covers the
+/// remaining emoji with plain highlights. Highlights stay sorted and disjoint.
+fn split_at_emoji(
+    highlights: Vec<(Range<usize>, HighlightStyle)>,
+    emoji: &[Range<usize>],
+) -> Vec<(Range<usize>, HighlightStyle)> {
+    let cuts: Vec<usize> = emoji.iter().flat_map(|r| [r.start, r.end]).collect();
+    let mut split = Vec::with_capacity(highlights.len() + emoji.len());
+    for (range, style) in highlights {
+        let mut start = range.start;
+        for &cut in cuts
+            .iter()
+            .filter(|&&cut| range.start < cut && cut < range.end)
+        {
+            split.push((start..cut, style));
+            start = cut;
+        }
+        split.push((start..range.end, style));
+    }
+    for range in emoji {
+        let covered = split
+            .iter()
+            .any(|(h, _)| h.start < range.end && range.start < h.end);
+        if !covered {
+            split.push((range.clone(), HighlightStyle::default()));
+        }
+    }
+    split.sort_by_key(|(r, _)| r.start);
+    split
 }
 
 fn flatten(inlines: &[Inline], style: Style, cx: &MarkdownContext, flat: &mut Flat) {
@@ -560,8 +634,9 @@ fn relative(time: DateTime<Utc>, now: DateTime<Utc>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_jumbo, relative};
+    use super::{emoji_ranges, is_jumbo, relative, split_at_emoji};
     use chrono::{Duration, Utc};
+    use gpui_kit::{FontWeight, HighlightStyle};
 
     #[test]
     fn relative_times() {
@@ -569,6 +644,33 @@ mod tests {
         assert_eq!(relative(now - Duration::minutes(5), now), "5 minutes ago");
         assert_eq!(relative(now + Duration::days(1), now), "in 1 day");
         assert_eq!(relative(now - Duration::hours(1), now), "1 hour ago");
+    }
+
+    #[test]
+    fn finds_emoji_sequences() {
+        fn ranges(text: &str) -> Vec<&str> {
+            emoji_ranges(text).into_iter().map(|r| &text[r]).collect()
+        }
+        assert_eq!(ranges("hi 😀 there"), ["😀"]);
+        assert_eq!(ranges("1\u{FE0F}\u{20E3}Click"), ["1\u{FE0F}\u{20E3}"]);
+        assert_eq!(ranges("⚠ careful"), ["⚠"]);
+        assert_eq!(ranges("👩\u{200D}💻 and 👍🏽"), ["👩\u{200D}💻", "👍🏽"]);
+        assert_eq!(ranges("© 2026 and 1 apple"), Vec::<&str>::new());
+        assert_eq!(ranges("🇺🇸"), ["🇺🇸"]);
+    }
+
+    #[test]
+    fn emoji_get_their_own_runs() {
+        let bold = HighlightStyle {
+            font_weight: Some(FontWeight::BOLD),
+            ..Default::default()
+        };
+        // "**a😀b** c😀"
+        let split = split_at_emoji(vec![(0..6, bold)], &[1..5, 8..12]);
+        let ranges: Vec<_> = split.iter().map(|(r, _)| r.clone()).collect();
+        assert_eq!(ranges, [0..1, 1..5, 5..6, 8..12]);
+        assert_eq!(split[1].1, bold);
+        assert_eq!(split[3].1, HighlightStyle::default());
     }
 
     #[test]

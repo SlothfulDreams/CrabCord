@@ -29,6 +29,12 @@ fn main() {
         .with_assets(assets::Assets)
         .run(|cx| {
             gpui_kit::init(cx);
+            if let Err(err) = cx
+                .text_system()
+                .add_fonts(vec![theme::EMOJI_FONT_DATA.into()])
+            {
+                tracing::warn!("could not load the emoji fallback font: {err:#}");
+            }
             actions::bind_keys(cx);
             let app_settings = settings::AppSettings::load();
             app_settings.theme.apply(cx);
