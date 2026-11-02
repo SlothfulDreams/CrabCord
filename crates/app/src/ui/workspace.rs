@@ -47,6 +47,8 @@ pub struct Workspace {
     expanded_folders: HashSet<i64>,
     show_members: bool,
     showing_friends: bool,
+    /// Whether the channel from the last session has been reopened.
+    restored: bool,
     friends: Option<Entity<FriendsView>>,
     _friends_subscription: Option<Subscription>,
     panel: Option<Entity<MessagePanel>>,
@@ -74,6 +76,7 @@ impl Workspace {
             expanded_folders: HashSet::new(),
             show_members: AppSettings::get(cx).show_member_list,
             showing_friends: true,
+            restored: false,
             friends: None,
             _friends_subscription: None,
             panel: None,
@@ -136,6 +139,13 @@ impl Workspace {
                     && !store.channels.contains_key(&chat.read(cx).channel())
                 {
                     self.chat = None;
+                }
+                // Reopen where the last session left off, once.
+                if !self.restored {
+                    self.restored = true;
+                    if let Some(channel) = AppSettings::get(cx).last_channel {
+                        self.open_channel_anywhere(channel, window, cx);
+                    }
                 }
                 cx.notify();
             }
@@ -422,6 +432,10 @@ impl Workspace {
             return;
         }
         self.last_channel.insert(guild, channel);
+        // Reopening a voice channel on start would join the call.
+        if !is_voice {
+            AppSettings::remember_channel(cx, channel);
+        }
         if let Some(guild) = guild {
             self.session.update(cx, |session, _| {
                 session.subscribe_guild(guild, Some(list_channel))
@@ -494,6 +508,16 @@ impl Workspace {
         if !store.can_view(channel) && target.guild_id.is_some() {
             return;
         }
+        // Show the server even when it sits in a closed folder.
+        let folder = target.guild_id.and_then(|guild| {
+            store
+                .settings
+                .guild_folders
+                .iter()
+                .find(|f| f.guild_ids.contains(&guild))?
+                .id
+        });
+        self.expanded_folders.extend(folder);
         self.selected_guild = target.guild_id;
         self.open_channel(channel, window, cx);
     }

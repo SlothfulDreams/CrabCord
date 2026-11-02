@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use crabcord_api::Snowflake;
 use gpui_kit::{App, Global};
 use serde::{Deserialize, Serialize};
 
@@ -52,6 +53,8 @@ pub struct AppSettings {
     /// Voice activity threshold in dBFS.
     pub vad_threshold_db: f32,
     pub noise_suppression: bool,
+    /// The channel open when CrabCord last closed, reopened on start.
+    pub last_channel: Option<Snowflake>,
 }
 
 impl Default for AppSettings {
@@ -69,6 +72,7 @@ impl Default for AppSettings {
             input_mode: InputMode::VoiceActivity,
             vad_threshold_db: -50.0,
             noise_suppression: true,
+            last_channel: None,
         }
     }
 }
@@ -101,6 +105,15 @@ impl AppSettings {
 
     pub fn get(cx: &App) -> &Self {
         cx.global::<Self>()
+    }
+
+    /// Remembers the open channel; nothing needs redrawing for it.
+    pub fn remember_channel(cx: &mut App, channel: Snowflake) {
+        let settings = cx.global_mut::<Self>();
+        if settings.last_channel != Some(channel) {
+            settings.last_channel = Some(channel);
+            settings.save();
+        }
     }
 
     /// Applies a change, persists it and refreshes windows.
