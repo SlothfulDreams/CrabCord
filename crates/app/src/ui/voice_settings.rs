@@ -8,6 +8,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -18,7 +19,33 @@ pub struct VoiceSettingsView {
     control: Arc<AudioControl>,
     inputs: Vec<String>,
     outputs: Vec<String>,
+    input_volume: Entity<SliderState>,
+    output_volume: Entity<SliderState>,
+    sensitivity: Entity<SliderState>,
     _meter: Task<()>,
+    _sliders: Vec<Subscription>,
+}
+
+/// Wires a slider to a setting: the audio thread follows while dragging,
+/// and the value is saved on release.
+fn bind_slider(
+    slider: &Entity<SliderState>,
+    control: &Arc<AudioControl>,
+    apply: fn(&mut AppSettings, &AudioControl, f32),
+    cx: &mut Context<VoiceSettingsView>,
+) -> Subscription {
+    let control = control.clone();
+    cx.subscribe(slider, move |_, _, event: &SliderEvent, cx| match event {
+        SliderEvent::Change(value) => {
+            let mut preview = AppSettings::get(cx).clone();
+            apply(&mut preview, &control, value.start());
+            cx.notify();
+        }
+        SliderEvent::Release(value) => {
+            let (control, value) = (control.clone(), value.start());
+            AppSettings::update(cx, move |s| apply(s, &control, value));
+        }
+    })
 }
 
 impl VoiceSettingsView {
@@ -48,11 +75,57 @@ impl VoiceSettingsView {
                 }
             }
         });
+        let settings = AppSettings::get(cx).clone();
+        let slider = |min: f32, max: f32, step: f32, value: f32, cx: &mut Context<Self>| {
+            cx.new(|_| {
+                SliderState::new()
+                    .min(min)
+                    .max(max)
+                    .step(step)
+                    .default_value(value)
+            })
+        };
+        let input_volume = slider(0., 200., 1., settings.input_volume * 100., cx);
+        let output_volume = slider(0., 200., 1., settings.output_volume * 100., cx);
+        let sensitivity = slider(-100., 0., 1., settings.vad_threshold_db, cx);
+        let sliders = vec![
+            bind_slider(
+                &input_volume,
+                &control,
+                |s, control, value| {
+                    s.input_volume = value / 100.;
+                    control.set_input_volume(s.input_volume);
+                },
+                cx,
+            ),
+            bind_slider(
+                &output_volume,
+                &control,
+                |s, control, value| {
+                    s.output_volume = value / 100.;
+                    control.set_output_volume(s.output_volume);
+                },
+                cx,
+            ),
+            bind_slider(
+                &sensitivity,
+                &control,
+                |s, control, value| {
+                    s.vad_threshold_db = value;
+                    control.set_vad_threshold(value);
+                },
+                cx,
+            ),
+        ];
         Self {
             control,
             inputs: Vec::new(),
             outputs: Vec::new(),
+            input_volume,
+            output_volume,
+            sensitivity,
             _meter: meter,
+            _sliders: sliders,
         }
     }
 
@@ -119,31 +192,14 @@ fn heading(text: &'static str) -> Div {
         .child(text)
 }
 
-/// A − value + control.
-fn stepper(
-    id: &'static str,
-    label: String,
-    on_change: impl Fn(f32, &mut App) + Clone + 'static,
-    step: f32,
-) -> impl IntoElement {
-    let down = on_change.clone();
+/// A slider with its current value beside it.
+fn labelled_slider(slider: &Entity<SliderState>, label: String) -> impl IntoElement {
     div()
         .flex()
         .items_center()
-        .gap_2()
-        .child(
-            Button::new(SharedString::from(format!("{id}-down")))
-                .ghost()
-                .label("−")
-                .on_click(move |_, _, cx| down(-step, cx)),
-        )
-        .child(div().w(px(72.)).text_center().child(label))
-        .child(
-            Button::new(SharedString::from(format!("{id}-up")))
-                .ghost()
-                .label("+")
-                .on_click(move |_, _, cx| on_change(step, cx)),
-        )
+        .gap_3()
+        .child(div().flex_1().child(Slider::new(slider)))
+        .child(div().w(px(56.)).text_sm().text_right().child(label))
 }
 
 impl Render for VoiceSettingsView {
@@ -151,54 +207,19 @@ impl Render for VoiceSettingsView {
         let palette = palette();
         let settings = AppSettings::get(cx).clone();
         let level = self.control.input_level_db();
-        let threshold = settings.vad_threshold_db;
         // Map -100..0 dB onto the meter's width.
         let fraction = |db: f32| ((db + 100.0) / 100.0).clamp(0.0, 1.0);
 
-        // Each stepper nudges a setting and pushes the new value to the audio thread.
-        let settings_stepper =
-            |id: &'static str,
-             label: String,
-             step: f32,
-             apply: fn(&mut AppSettings, &AudioControl, f32)| {
-                let control = self.control.clone();
-                stepper(
-                    id,
-                    label,
-                    move |delta, cx| {
-                        let control = control.clone();
-                        AppSettings::update(cx, move |s| apply(s, &control, delta))
-                    },
-                    step,
-                )
-            };
-        let input_volume = settings_stepper(
-            "input-volume",
-            format!("{:.0}%", settings.input_volume * 100.0),
-            0.1,
-            |s, control, delta| {
-                s.input_volume = (s.input_volume + delta).clamp(0.0, 2.0);
-                control.set_input_volume(s.input_volume);
-            },
+        let input_volume = labelled_slider(
+            &self.input_volume,
+            format!("{:.0}%", self.input_volume.read(cx).value().start()),
         );
-        let output_volume = settings_stepper(
-            "output-volume",
-            format!("{:.0}%", settings.output_volume * 100.0),
-            0.1,
-            |s, control, delta| {
-                s.output_volume = (s.output_volume + delta).clamp(0.0, 2.0);
-                control.set_output_volume(s.output_volume);
-            },
+        let output_volume = labelled_slider(
+            &self.output_volume,
+            format!("{:.0}%", self.output_volume.read(cx).value().start()),
         );
-        let sensitivity = settings_stepper(
-            "sensitivity",
-            format!("{threshold:.0} dB"),
-            0.5,
-            |s, control, delta| {
-                s.vad_threshold_db = (s.vad_threshold_db + delta * 10.0).clamp(-100.0, 0.0);
-                control.set_vad_threshold(s.vad_threshold_db);
-            },
-        );
+        let threshold = self.sensitivity.read(cx).value().start();
+        let sensitivity = labelled_slider(&self.sensitivity, format!("{threshold:.0} dB"));
 
         let mode_button = |id: &'static str, label: &'static str, mode: InputMode| {
             let control = self.control.clone();
@@ -269,11 +290,12 @@ impl Render for VoiceSettingsView {
                     .gap_2()
                     .child(heading("INPUT SENSITIVITY"))
                     .child(sensitivity)
-                    .child(
+                    // Lined up under the slider so the marker sits below its thumb.
+                    .child(div().flex().gap_3().child(
                         div()
+                            .flex_1()
                             .relative()
                             .h(px(8.))
-                            .w_full()
                             .rounded_full()
                             .bg(palette.rail)
                             .child(
@@ -292,7 +314,7 @@ impl Render for VoiceSettingsView {
                                     .w(px(2.))
                                     .bg(palette.text),
                             ),
-                    )
+                    ).child(div().w(px(56.))))
                     .child(
                         div()
                             .text_xs()
