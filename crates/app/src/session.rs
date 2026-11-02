@@ -283,8 +283,10 @@ impl Session {
     }
 
     /// Restores what a fresh gateway session forgets: guild subscriptions
-    /// and the game presence.
+    /// and the game presence. The store was replaced, so members asked for
+    /// before have to be asked for again.
     fn on_ready(&mut self, cx: &mut Context<Self>) {
+        self.requested_members.clear();
         self.start_rpc(cx);
         if !self.subscriptions.is_empty() {
             self.gateway
