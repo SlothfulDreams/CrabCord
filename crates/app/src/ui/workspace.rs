@@ -433,9 +433,10 @@ impl Workspace {
             return;
         }
         self.last_channel.insert(guild, channel);
-        // Reopening a voice channel on start would join the call.
+        // Reopening a voice channel on start would join the call, and a
+        // thread may not be loaded yet then, so its parent stands in.
         if !is_voice {
-            AppSettings::remember_channel(cx, channel);
+            AppSettings::remember_channel(cx, list_channel);
         }
         if let Some(guild) = guild {
             self.session.update(cx, |session, _| {
