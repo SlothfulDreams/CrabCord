@@ -714,6 +714,8 @@ impl Session {
     /// Marks everything from `message` onward as unread.
     pub fn mark_unread(&mut self, channel: Snowflake, message: Snowflake, cx: &mut Context<Self>) {
         let before = Snowflake(message.0.saturating_sub(1));
+        // A read acknowledgment still waiting to go out would undo this.
+        self.pending_acks.remove(&channel);
         let state = self.store.read_states.entry(channel).or_default();
         state.id = channel;
         state.last_message_id = Some(before);
