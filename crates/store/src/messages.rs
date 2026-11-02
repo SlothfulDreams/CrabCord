@@ -67,12 +67,24 @@ impl MessageCache {
     }
 
     /// Replaces the window with the latest page of history (as returned by
-    /// the API: newest first).
+    /// the API: newest first). Messages the gateway delivered after the page
+    /// was fetched are kept.
     pub fn set_latest(&mut self, mut page: Vec<Message>, limit: usize) {
         self.has_more_before = page.len() >= limit;
+        let newest = page.first().map(|m| m.id);
+        let live: Vec<Message> = if self.has_more_after {
+            Vec::new()
+        } else {
+            self.messages
+                .drain(..)
+                .filter(|m| newest.is_none_or(|newest| m.id > newest))
+                .collect()
+        };
         self.has_more_after = false;
         page.reverse();
+        page.extend(live);
         self.messages = page.into();
+        self.trim_front();
         self.loaded = true;
     }
 
@@ -294,6 +306,15 @@ mod tests {
         assert!(cache.push(msg(6)) && cache.len() == 6);
         assert!(cache.remove(Snowflake(3)));
         assert_eq!(cache.position(Snowflake(4)), Some(2));
+    }
+
+    #[test]
+    fn latest_page_keeps_messages_that_arrived_meanwhile() {
+        let mut cache = MessageCache::default();
+        cache.push(msg(7));
+        cache.set_latest(vec![msg(6), msg(5)], 50);
+        let ids: Vec<u64> = cache.iter().map(|m| m.id.0).collect();
+        assert_eq!(ids, [5, 6, 7]);
     }
 
     #[test]
