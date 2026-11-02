@@ -506,6 +506,10 @@ impl Workspace {
     }
 }
 
+/// Below this window width the member list is hidden to keep the chat
+/// readable.
+const MEMBER_LIST_MIN_WINDOW_WIDTH: f32 = 1100.;
+
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = palette();
@@ -624,8 +628,10 @@ impl Render for Workspace {
             }
         });
         let side_panel = self.panel.clone().map(|p| p.into_any_element());
+        // Like Discord, give a narrow window's width to the chat.
+        let members_fit = window.viewport_size().width >= px(MEMBER_LIST_MIN_WINDOW_WIDTH);
         let members = selected_channel
-            .filter(|_| self.show_members && side_panel.is_none())
+            .filter(|_| self.show_members && members_fit && side_panel.is_none())
             .and_then(|channel| store.channels.get(&channel))
             .and_then(|channel| match channel.guild_id {
                 Some(guild) if !channel.kind.is_voice() => Some(render_guild_members(
