@@ -48,6 +48,9 @@ pub struct Workspace {
     expanded_folders: HashSet<i64>,
     show_members: bool,
     member_list: Entity<MemberListView>,
+    /// Chats opened recently, oldest first, kept to restore drafts and
+    /// scroll positions.
+    recent_chats: Vec<Entity<ChatView>>,
     /// Forum post lists loaded in the last few minutes, by channel.
     recent_forums: HashMap<Snowflake, (Instant, Entity<ForumView>)>,
     rail: Entity<RailView>,
@@ -122,6 +125,7 @@ impl Workspace {
             cx.new(|cx| RailView::new(session, on_select, on_toggle_folder, on_open_dm, cx))
         };
         let mut this = Self {
+            recent_chats: Vec::new(),
             recent_forums: HashMap::new(),
             rail,
             member_list,
@@ -196,6 +200,8 @@ impl Workspace {
                 {
                     self.chat = None;
                 }
+                self.recent_chats
+                    .retain(|chat| store.channels.contains_key(&chat.read(cx).channel()));
                 // Reopen where the last session left off, once.
                 if !self.restored {
                     self.restored = true;
@@ -207,6 +213,9 @@ impl Workspace {
             }
             // The open channel was deleted or the DM closed.
             SessionEvent::Changed(Change::Channels(_)) => {
+                let store = &self.session.read(cx).store;
+                self.recent_chats
+                    .retain(|chat| store.channels.contains_key(&chat.read(cx).channel()));
                 let gone = self
                     .current_channel(cx)
                     .is_some_and(|c| !self.session.read(cx).store.channels.contains_key(&c));
@@ -537,7 +546,24 @@ impl Workspace {
             return;
         }
         self.forum = None;
-        let chat = cx.new(|cx| ChatView::new(session, channel, window, cx));
+        // Recently left channels keep their view, so drafts and scroll
+        // positions survive switching away and back.
+        let chat = match self
+            .recent_chats
+            .iter()
+            .position(|chat| chat.read(cx).channel() == channel)
+        {
+            Some(index) => {
+                let chat = self.recent_chats.remove(index);
+                chat.update(cx, |chat, cx| chat.reactivate(window, cx));
+                chat
+            }
+            None => cx.new(|cx| ChatView::new(session, channel, window, cx)),
+        };
+        self.recent_chats.push(chat.clone());
+        if self.recent_chats.len() > KEPT_CHATS {
+            self.recent_chats.remove(0);
+        }
         self._chat_subscription = Some(cx.subscribe_in(
             &chat,
             window,
@@ -645,6 +671,9 @@ impl Workspace {
         }
     }
 }
+
+/// How many recently opened chats keep their view.
+const KEPT_CHATS: usize = 8;
 
 /// How long a forum's post list is reused before it's fetched again.
 const FORUM_REUSE: Duration = Duration::from_secs(120);

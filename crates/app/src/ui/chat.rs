@@ -228,6 +228,25 @@ impl ChatView {
         this
     }
 
+    /// Brings a kept-alive view back on screen: its draft, reply and scroll
+    /// position stay, but the unread line and read state are refreshed.
+    pub fn reactivate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.picker = None;
+        self.completion = None;
+        let channel = self.channel;
+        self.session
+            .update(cx, |session, cx| session.ensure_messages(channel, cx));
+        let store = self.store(cx);
+        self.unread_after = store
+            .is_unread(channel)
+            .then(|| store.read_states.get(&channel)?.last_message_id)
+            .flatten();
+        self.window_active = window.is_window_active();
+        self.rebuild_rows(cx);
+        self.mark_read(cx);
+        self.focus_composer(window, cx);
+    }
+
     pub fn channel(&self) -> Snowflake {
         self.channel
     }
