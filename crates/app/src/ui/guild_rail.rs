@@ -16,6 +16,8 @@ use crate::theme::{hex, palette};
 use gpui_kit::component::menu::ContextMenuExt as _;
 
 const ICON_SIZE: f32 = 48.;
+/// Hover group for a rail button and the face inside it.
+const RAIL_GROUP: &str = "rail-item";
 
 #[derive(Clone)]
 pub struct RailItem {
@@ -331,6 +333,7 @@ fn guild_face(item: &RailItem, selected: bool, radius: Pixels) -> Div {
             img(url)
                 .size_full()
                 .rounded(radius)
+                .group_hover(RAIL_GROUP, |s| s.rounded(px(16.)))
                 .object_fit(ObjectFit::Cover),
         ),
         None => div()
@@ -380,6 +383,7 @@ fn rail_button(
     };
     div()
         .id(id)
+        .group(RAIL_GROUP)
         .relative()
         .w(px(72.))
         .flex()
@@ -402,6 +406,8 @@ fn rail_button(
                 .size(px(ICON_SIZE))
                 .child(
                     face.rounded(radius)
+                        // Like Discord, circles square off under the pointer.
+                        .group_hover(RAIL_GROUP, |s| s.rounded(px(16.)))
                         .overflow_hidden()
                         .cursor_pointer()
                         .text_color(palette.text),
