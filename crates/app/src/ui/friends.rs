@@ -6,13 +6,13 @@ use crabcord_api::models::{RelationshipType, Status};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable as _, Icon, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::avatar::avatar_on;
 use super::members::activity_text;
+use super::tip;
 use crate::session::{RelationshipAction, Session};
 use crate::theme::palette;
 
@@ -190,7 +190,7 @@ impl FriendsView {
         let action = |name: &'static str, tooltip: &'static str, icon: IconName, danger: bool| {
             div()
                 .id(ElementId::Name(format!("{name}-{user}").into()))
-                .tooltip(move |window, cx| Tooltip::new(tooltip).build(window, cx))
+                .tooltip(tip(tooltip))
                 // Keep the row underneath from also opening the profile.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .size(px(36.))

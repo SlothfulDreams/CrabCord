@@ -16,6 +16,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::avatar::avatar;
+use super::tip;
 use crate::session::Session;
 use crate::theme::palette;
 use crate::voice::VoiceStatus;
@@ -130,6 +131,7 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
     let muted = state.voice_settings.muted();
     let deafened = state.voice_settings.deafened();
     let toggle = |id: &'static str,
+                  label: &'static str,
                   icon: IconName,
                   active: bool,
                   action: fn(&mut Session, &mut Context<Session>)| {
@@ -139,10 +141,13 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
         } else {
             palette.text_muted
         };
-        icon_button(id, icon, color, color).on_click(move |_, _, cx| session.update(cx, action))
+        icon_button(id, icon, color, color)
+            .tooltip(tip(label))
+            .on_click(move |_, _, cx| session.update(cx, action))
     };
     let mute_button = toggle(
         "toggle-mute",
+        if muted { "Unmute" } else { "Mute" },
         if muted {
             IconName::MicOff
         } else {
@@ -153,6 +158,7 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
     );
     let deafen_button = toggle(
         "toggle-deafen",
+        if deafened { "Undeafen" } else { "Deafen" },
         if deafened {
             IconName::HeadphoneOff
         } else {
@@ -180,6 +186,7 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
                 palette.text_muted,
                 palette.text,
             )
+            .tooltip(tip("User Settings"))
             .on_click(|_, window, cx| {
                 window.dispatch_action(Box::new(crate::actions::OpenSettings), cx)
             }),
@@ -205,6 +212,7 @@ fn video_button(session: &Entity<Session>, sending: bool) -> AnyElement {
             palette.online,
             palette.online,
         )
+        .tooltip(tip("Stop Video"))
         .on_click(move |_, _, cx| session.update(cx, |s, cx| s.set_video(None, cx)))
         .into_any_element();
     }
@@ -315,6 +323,7 @@ fn render_voice_panel(session: &Entity<Session>, cx: &App) -> Option<impl IntoEl
                     palette.text_muted,
                     palette.danger,
                 )
+                .tooltip(tip("Disconnect"))
                 .on_click(move |_, _, cx| leave.update(cx, |s, cx| s.leave_voice(cx))),
             ),
     )

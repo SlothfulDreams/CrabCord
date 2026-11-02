@@ -170,6 +170,11 @@ impl Render for CrabCordApp {
     }
 }
 
+/// A tooltip builder for `.tooltip()`, naming an icon-only button.
+pub fn tip(text: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    move |window, cx| gpui_kit::component::tooltip::Tooltip::new(text).build(window, cx)
+}
+
 /// The "APP" tag after a bot's name.
 fn app_tag() -> Div {
     div()

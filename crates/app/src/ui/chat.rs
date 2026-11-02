@@ -21,7 +21,6 @@ use gpui_kit::component::{Icon, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::app_tag;
 use super::autocomplete::{Completion, complete, render_suggestions};
 use super::avatar::{avatar, avatar_on};
 use super::components::render_components;
@@ -33,6 +32,7 @@ use super::menus::copy_item;
 use super::poll::render_poll;
 use super::sidebar::channel_icon;
 use super::uploads::{FREE_UPLOAD_LIMIT, Upload, open_image_viewer, upload_chip};
+use super::{app_tag, tip};
 use crate::session::{Session, SessionEvent};
 use crate::settings::AppSettings;
 use crate::theme::{EMOJI_FONT, palette};
@@ -924,33 +924,39 @@ impl ChatView {
             .group_hover("message", |s| s.visible())
             .when(can_react, |s| {
                 s.child(
-                    button("react", IconName::FaceSlightlySmilingPlus).on_click(cx.listener(
-                        move |this, _, window, cx| {
+                    button("react", IconName::FaceSlightlySmilingPlus)
+                        .tooltip(tip("Add Reaction"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
                             this.open_picker(PickerTarget::React(id), window, cx);
-                        },
-                    )),
+                        })),
                 )
             })
             .when(can_reply, |s| {
-                s.child(button("reply", IconName::Reply).on_click(cx.listener(
-                    move |this, _, window, cx| {
-                        this.start_reply(id, window, cx);
-                    },
-                )))
+                s.child(
+                    button("reply", IconName::Reply)
+                        .tooltip(tip("Reply"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.start_reply(id, window, cx);
+                        })),
+                )
             })
             .when(own && message.kind.is_regular(), |s| {
-                s.child(button("edit", IconName::Pencil).on_click(cx.listener(
-                    move |this, _, window, cx| {
-                        this.start_edit(id, window, cx);
-                    },
-                )))
+                s.child(
+                    button("edit", IconName::Pencil)
+                        .tooltip(tip("Edit"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.start_edit(id, window, cx);
+                        })),
+                )
             })
             .when(can_delete, |s| {
-                s.child(button("delete", IconName::Trash).on_click(cx.listener(
-                    move |this, _, window, cx| {
-                        this.confirm_delete(id, window, cx);
-                    },
-                )))
+                s.child(
+                    button("delete", IconName::Trash)
+                        .tooltip(tip("Delete"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.confirm_delete(id, window, cx);
+                        })),
+                )
             })
     }
 
@@ -1720,21 +1726,25 @@ impl ChatView {
             .when(channel.is_some_and(|c| c.kind.is_private()), |s| {
                 s.child(
                     header_button("call", IconName::Phone)
+                        .tooltip(tip("Start Voice Call"))
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::StartCall))),
                 )
             })
             .child(
                 header_button("pins", IconName::Pin)
+                    .tooltip(tip("Pinned Messages"))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ShowPins))),
             )
             .child(
                 header_button("inbox", IconName::AtSign)
+                    .tooltip(tip("Mentions"))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ShowMentions))),
             )
             .child(div().w(px(180.)).child(Input::new(&self.search).small()))
             .when(show_members_button, |s| {
                 s.child(
                     header_button("toggle-members", IconName::Users)
+                        .tooltip(tip("Member List"))
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ToggleMembers))),
                 )
             })
@@ -1821,6 +1831,7 @@ impl ChatView {
                     .gap_1()
                     .child(
                         composer_button("attach", IconName::CirclePlus)
+                            .tooltip(tip("Upload a File"))
                             .on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))),
                     )
                     .capture_action(Self::composer_key_listener::<input::MoveUp>(
@@ -1842,6 +1853,7 @@ impl ChatView {
                     .child(div().flex_1().min_w_0().child(textarea))
                     .child(
                         composer_button("emoji-button", IconName::FaceSlightlySmilingPlus)
+                            .tooltip(tip("Select Emoji"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_picker(PickerTarget::Composer, window, cx)
                             })),

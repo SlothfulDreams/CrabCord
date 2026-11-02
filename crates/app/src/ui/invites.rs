@@ -5,12 +5,11 @@
 
 use crabcord_api::models::Invite;
 use crabcord_store::Store;
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::chat::{ChatEvent, ChatView};
-use super::format_count;
+use super::{format_count, tip};
 use crate::theme::palette;
 
 pub fn render_invite(store: &Store, invite: &Invite, cx: &Context<ChatView>) -> AnyElement {
@@ -77,9 +76,7 @@ pub fn render_invite(store: &Store, invite: &Invite, cx: &Context<ChatView>) -> 
         let url = format!("https://discord.com/invite/{}", invite.code);
         button
             .child("Join")
-            .tooltip(|window, cx| {
-                Tooltip::new("Opens the invite in your browser").build(window, cx)
-            })
+            .tooltip(tip("Opens the invite in your browser"))
             .on_click(move |_, _, cx| cx.open_url(&url))
     };
 
