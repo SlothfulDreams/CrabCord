@@ -100,6 +100,29 @@ fn unread_and_mentions() {
 }
 
 #[test]
+fn late_copy_of_own_message_keeps_newer_mentions() {
+    let mut store = ready_store();
+    let mine = r#"{"id": "950000000000000000", "channel_id": "11", "guild_id": "10",
+        "author": {"id": "1", "username": "me"}, "content": "sent",
+        "timestamp": "2026-01-01T00:00:00+00:00"}"#;
+    store.apply(event("MESSAGE_CREATE", mine));
+    store.apply(event(
+        "MESSAGE_CREATE",
+        r#"{"id": "950000000000000001", "channel_id": "11", "guild_id": "10",
+            "author": {"id": "2", "username": "friend"}, "content": "hi <@1>",
+            "timestamp": "2026-01-01T00:00:01+00:00",
+            "mentions": [{"id": "1", "username": "me"}]}"#,
+    ));
+    // The send's API reply lands after the reply to it.
+    store.apply(event("MESSAGE_CREATE", mine));
+    assert_eq!(store.mention_count(Snowflake(11)), 1);
+    assert_eq!(
+        store.channels[&Snowflake(11)].last_message_id,
+        Some(Snowflake(950000000000000001))
+    );
+}
+
+#[test]
 fn dm_moves_to_top_on_message() {
     let mut store = ready_store();
     store.apply(event(

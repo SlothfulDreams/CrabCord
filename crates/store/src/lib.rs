@@ -774,7 +774,16 @@ impl Store {
             .entry(author)
             .or_insert_with(|| message.author.clone());
 
-        self.set_last_message(channel_id, Some(message.id));
+        // A late copy (a send's API reply after newer messages arrived) must
+        // not move the channel back or clear what came after it.
+        let newest = self
+            .channels
+            .get(&channel_id)
+            .and_then(|c| c.last_message_id)
+            .is_none_or(|last| message.id >= last);
+        if newest {
+            self.set_last_message(channel_id, Some(message.id));
+        }
         if self.private_channels.first() != Some(&channel_id)
             && self.private_channels.contains(&channel_id)
         {
@@ -786,7 +795,7 @@ impl Store {
         }
 
         let state = self.read_state_mut(channel_id);
-        if mine {
+        if mine && newest {
             // Sending a message marks the channel read.
             state.last_message_id = Some(message.id);
             state.mention_count = 0;
