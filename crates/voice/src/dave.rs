@@ -59,6 +59,9 @@ pub struct Dave {
     user_id: u64,
     channel_id: u64,
     protocol_version: u16,
+    /// A prepared transition, as (transition id, protocol version), that
+    /// takes effect when the voice server executes it.
+    pending_transition: Option<(u16, u16)>,
     /// Users in the call, used to validate MLS proposals and welcomes.
     pub connected: HashSet<u64>,
 }
@@ -72,6 +75,7 @@ impl Dave {
             user_id,
             channel_id,
             protocol_version: 0,
+            pending_transition: None,
             connected,
         }
     }
@@ -95,6 +99,7 @@ impl Dave {
     /// Called with the version from Session Description (op 4).
     pub fn start(&mut self, protocol_version: u16) -> Vec<Outgoing> {
         self.protocol_version = protocol_version;
+        self.pending_transition = None;
         let Some(version) = NonZeroU16::new(protocol_version) else {
             return Vec::new();
         };
@@ -153,7 +158,13 @@ impl Dave {
                         session.set_passthrough_mode(true, None);
                     }
                 }
-                self.protocol_version = version;
+                // Media stays encrypted until the transition executes;
+                // transition 0 (the initial one) applies straight away.
+                if transition_id == 0 {
+                    self.protocol_version = version;
+                } else {
+                    self.pending_transition = Some((transition_id, version));
+                }
                 transition_ready_reply(transition_id)
             }
             op::EXECUTE_TRANSITION => {
@@ -161,6 +172,12 @@ impl Dave {
                     && let Err(err) = session.execute_transition(transition_id)
                 {
                     tracing::warn!("DAVE execute transition failed: {err}");
+                }
+                if let Some((id, version)) = self.pending_transition
+                    && id == transition_id
+                {
+                    self.pending_transition = None;
+                    self.protocol_version = version;
                 }
                 Vec::new()
             }
@@ -329,6 +346,9 @@ mod tests {
             &json!({ "transition_id": 7, "protocol_version": 0 }),
         );
         assert_eq!(out, vec![transition_ready(7)]);
+        // Still encrypting until the server executes the transition.
+        assert_eq!(dave.protocol_version(), 1);
+        dave.handle_json(op::EXECUTE_TRANSITION, &json!({ "transition_id": 7 }));
         assert_eq!(dave.protocol_version(), 0);
     }
 
