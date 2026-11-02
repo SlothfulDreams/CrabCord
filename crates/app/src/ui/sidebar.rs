@@ -193,7 +193,7 @@ fn channel_row(
         })
         .child(
             Icon::new(channel_icon(channel.kind))
-                .size_4()
+                .size_5()
                 .text_color(palette.text_faint),
         )
         .child(

@@ -550,7 +550,7 @@ fn header_button(id: &'static str, icon: IconName) -> Stateful<Div> {
         .cursor_pointer()
         .text_color(palette.text_muted)
         .hover(|s| s.text_color(palette.text))
-        .child(Icon::new(icon).size_5())
+        .child(Icon::new(icon).size_6())
 }
 
 /// The round icon buttons either side of the composer text area.
@@ -564,7 +564,7 @@ fn composer_button(id: &'static str, icon: IconName) -> Stateful<Div> {
         .cursor_pointer()
         .text_color(palette.text_muted)
         .hover(|s| s.text_color(palette.text))
-        .child(Icon::new(icon).size_5())
+        .child(Icon::new(icon).size_6())
 }
 
 /// Composer keys with chat-level meaning (completions, editing).
@@ -898,12 +898,15 @@ impl ChatView {
         let button = |name: &'static str, icon: IconName| {
             div()
                 .id(ElementId::Name(format!("{name}-{id}").into()))
-                .p_1()
+                .size(px(32.))
+                .flex()
+                .items_center()
+                .justify_center()
                 .rounded_sm()
                 .cursor_pointer()
                 .text_color(palette.text_muted)
                 .hover(|s| s.bg(palette.hover).text_color(palette.text))
-                .child(Icon::new(icon).size_4())
+                .child(Icon::new(icon).size_5())
         };
 
         div()
