@@ -30,8 +30,9 @@ use crate::actions::{
 use crate::session::{ConnectionState, Session, SessionEvent};
 use crate::settings::AppSettings;
 use crate::theme::palette;
+use crate::voice::VoiceStatus;
 use crabcord_api::SearchScope;
-use crabcord_api::models::ChannelType;
+use crabcord_api::models::{ChannelType, Status};
 
 /// Forum-style channels open a thread list instead of a chat.
 fn is_forum(kind: ChannelType) -> bool {
@@ -40,6 +41,8 @@ fn is_forum(kind: ChannelType) -> bool {
 
 pub struct Workspace {
     session: Entity<Session>,
+    /// What this view shows from the session itself, outside its child views.
+    overview: Overview,
     /// `None` is the DM home.
     selected_guild: Option<Snowflake>,
     /// The last channel opened in each guild (and in the DM home).
@@ -71,10 +74,66 @@ pub struct Workspace {
     _subscriptions: Vec<Subscription>,
 }
 
+/// The session state the workspace draws itself: the title's mention count,
+/// the connection banner and the user panel. Redrawing only when it changes
+/// keeps presence, typing and message traffic from elsewhere off the screen;
+/// the chat, lists and rail redraw themselves.
+#[derive(Default, PartialEq)]
+struct Overview {
+    connection: Option<ConnectionState>,
+    mentions: u32,
+    status: Option<(Status, Option<String>)>,
+    muted: bool,
+    deafened: bool,
+    call: Option<(Snowflake, VoiceStatus, bool, Option<String>, bool)>,
+}
+
+impl Overview {
+    fn of(session: &Session) -> Self {
+        let store = &session.store;
+        let mentions = store
+            .guilds
+            .keys()
+            .map(|g| store.guild_mentions(*g))
+            .chain(
+                store
+                    .private_channels
+                    .iter()
+                    .map(|c| store.mention_count(*c)),
+            )
+            .sum();
+        Self {
+            connection: store.me.is_some().then_some(session.connection),
+            mentions,
+            status: store
+                .me
+                .is_some()
+                .then(|| super::user_panel::my_status(session)),
+            muted: session.voice_settings.muted(),
+            deafened: session.voice_settings.deafened(),
+            call: session.voice.as_ref().map(|call| {
+                (
+                    call.channel_id,
+                    call.status,
+                    call.error.is_some(),
+                    call.privacy_code.clone(),
+                    call.video_source.is_some(),
+                )
+            }),
+        }
+    }
+}
+
 impl Workspace {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let subscriptions = vec![
-            cx.observe(&session, |_, _, cx| cx.notify()),
+            cx.observe(&session, |this, session, cx| {
+                let overview = Overview::of(session.read(cx));
+                if overview != this.overview {
+                    this.overview = overview;
+                    cx.notify();
+                }
+            }),
             cx.subscribe_in(&session, window, Self::on_session_event),
         ];
         let member_list = {
@@ -156,6 +215,7 @@ impl Workspace {
             cx.new(|cx| SidebarView::new(session, handlers, cx))
         };
         let mut this = Self {
+            overview: Overview::default(),
             recent_chats: Vec::new(),
             recent_forums: HashMap::new(),
             rail,
@@ -257,8 +317,13 @@ impl Workspace {
                     if self.selected_guild.is_none() {
                         self.show_friends(window, cx);
                     }
-                    cx.notify();
                 }
+                // Names in the user panel's call details may have changed.
+                cx.notify();
+            }
+            // The user panel shows the user's name, avatar and call location.
+            SessionEvent::Changed(Change::User | Change::Guild(_) | Change::Guilds) => {
+                cx.notify();
             }
             SessionEvent::Notify {
                 channel,
@@ -783,17 +848,7 @@ impl Render for Workspace {
                 .into_any_element()
         });
 
-        let mentions: u32 = store
-            .guilds
-            .keys()
-            .map(|g| store.guild_mentions(*g))
-            .chain(
-                store
-                    .private_channels
-                    .iter()
-                    .map(|c| store.mention_count(*c)),
-            )
-            .sum();
+        let mentions = self.overview.mentions;
         let title = if mentions > 0 {
             format!("({mentions}) CrabCord")
         } else {

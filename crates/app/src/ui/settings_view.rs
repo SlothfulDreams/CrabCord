@@ -55,6 +55,7 @@ pub struct SettingsView {
     section: Section,
     focus_handle: FocusHandle,
     voice_panel: Option<AnyView>,
+    _session: Subscription,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -69,6 +70,7 @@ impl SettingsView {
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         Self {
+            _session: cx.observe(&session, |_, _, cx| cx.notify()),
             session,
             section: Section::Account,
             focus_handle,

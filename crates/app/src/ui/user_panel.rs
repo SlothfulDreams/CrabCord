@@ -38,21 +38,17 @@ fn icon_button(id: &'static str, icon: IconName, color: Hsla, hover_color: Hsla)
         .child(Icon::new(icon).size_5())
 }
 
-pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
-    let palette = palette();
-    let state = session.read(cx);
+/// The status and custom status text the panel shows for the user.
+pub fn my_status(state: &Session) -> (Status, Option<String>) {
     let store = &state.store;
-    let Some(me) = store.me.as_ref() else {
-        return div().into_any_element();
-    };
-    let user = &me.user;
-    let status = match store.status(user.id) {
+    let me = store.my_id();
+    let status = match store.status(me) {
         Status::Offline => state.chosen_status(),
         status => status,
     };
     let custom_text = store
         .presences
-        .get(&user.id)
+        .get(&me)
         .and_then(|p| p.activities.iter().find(|a| a.kind == ActivityType::Custom))
         .and_then(|a| a.state.clone())
         .or_else(|| {
@@ -63,6 +59,18 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
                 .map(|c| c.text.clone())
         })
         .filter(|t| !t.is_empty());
+    (status, custom_text)
+}
+
+pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
+    let palette = palette();
+    let state = session.read(cx);
+    let store = &state.store;
+    let Some(me) = store.me.as_ref() else {
+        return div().into_any_element();
+    };
+    let user = &me.user;
+    let (status, custom_text) = my_status(state);
 
     let menu_session = session.clone();
     let status_button = Button::new("status-menu")

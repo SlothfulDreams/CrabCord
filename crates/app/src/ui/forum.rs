@@ -35,6 +35,8 @@ pub struct ForumView {
     /// Kept so returning from a post lands where the list was left.
     scroll: ScrollHandle,
     _load: Option<Task<()>>,
+    /// Redraws with the session: names, members and threads change under it.
+    _session: Subscription,
 }
 
 impl EventEmitter<ForumEvent> for ForumView {}
@@ -53,6 +55,7 @@ impl ForumView {
                 .placeholder("Type a message…")
         });
         let mut this = Self {
+            _session: cx.observe(&session, |_, _, cx| cx.notify()),
             session,
             forum,
             posts: Vec::new(),

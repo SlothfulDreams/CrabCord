@@ -109,6 +109,8 @@ pub struct ChatView {
     pending_jump: Option<Snowflake>,
     /// The message under the pointer; only it gets the hover toolbar.
     hovered: Option<Snowflake>,
+    /// Whether the call stage for this channel is up.
+    showing_call: bool,
     /// The last message read before opening, if newer ones were unread.
     unread_after: Option<Snowflake>,
     /// Waiting for the newest page, to scroll to it once it lands.
@@ -180,6 +182,19 @@ impl ChatView {
                     this.mark_read(cx);
                 }
             }),
+            // The call stage follows voice events, which change no store data.
+            cx.observe(&session, |this, session, cx| {
+                let channel = this.channel;
+                let in_call = session
+                    .read(cx)
+                    .voice
+                    .as_ref()
+                    .is_some_and(|call| call.channel_id == channel);
+                if in_call || this.showing_call {
+                    this.showing_call = in_call;
+                    cx.notify();
+                }
+            }),
             cx.subscribe(&session, move |this, _, event: &SessionEvent, cx| {
                 if let SessionEvent::Changed(change) = event {
                     match change {
@@ -234,6 +249,7 @@ impl ChatView {
             completion: None,
             pending_jump: None,
             hovered: None,
+            showing_call: false,
             unread_after,
             returning_to_present: false,
             _subscriptions: subscriptions,

@@ -59,6 +59,8 @@ pub struct MessagePanel {
     kind: PanelKind,
     state: State,
     _load: Option<Task<()>>,
+    /// Redraws with the session: names, members and threads change under it.
+    _session: Subscription,
 }
 
 impl EventEmitter<PanelEvent> for MessagePanel {}
@@ -102,6 +104,7 @@ pub fn parse_search(store: &Store, guild: Option<Snowflake>, input: &str) -> Sea
 impl MessagePanel {
     pub fn new(session: Entity<Session>, kind: PanelKind, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
+            _session: cx.observe(&session, |_, _, cx| cx.notify()),
             session,
             kind,
             state: State::Loading,
