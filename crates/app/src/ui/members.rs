@@ -73,7 +73,7 @@ fn member_row(
         .user(user)
         .map(|u| u.avatar_url(64))
         .unwrap_or_default();
-    let is_bot = store.user(user).is_some_and(|u| u.bot);
+    let tag = store.user(user).and_then(super::author_tag);
     let activity = activity_text(store, user);
     let on_user = on_user.clone();
     div()
@@ -107,7 +107,7 @@ fn member_row(
                                 .text_color(name_color)
                                 .child(store.display_name(guild, user)),
                         )
-                        .when(is_bot, |s| s.child(super::app_tag())),
+                        .children(tag),
                 )
                 .when_some(activity.filter(|_| !offline), |s, activity| {
                     s.child(

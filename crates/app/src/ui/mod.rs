@@ -175,16 +175,26 @@ pub fn tip(text: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView + 's
     move |window, cx| gpui_kit::component::tooltip::Tooltip::new(text).build(window, cx)
 }
 
-/// The "APP" tag after a bot's name.
-fn app_tag() -> Div {
-    div()
-        .px_1()
-        .rounded_sm()
-        .bg(palette().accent)
-        .text_xs()
-        .font_weight(FontWeight::BOLD)
-        .text_color(gpui_kit::white())
-        .child("APP")
+/// The tag after a bot's name ("APP") or Discord's own account
+/// ("OFFICIAL").
+fn author_tag(user: &crabcord_api::models::User) -> Option<Div> {
+    let (label, bg) = if user.system {
+        ("OFFICIAL", crate::theme::hex(0x5865f2))
+    } else if user.bot {
+        ("APP", palette().accent)
+    } else {
+        return None;
+    };
+    Some(
+        div()
+            .px_1()
+            .rounded_sm()
+            .bg(bg)
+            .text_xs()
+            .font_weight(FontWeight::BOLD)
+            .text_color(gpui_kit::white())
+            .child(label),
+    )
 }
 
 /// Groups thousands like Discord: 1,234,567.

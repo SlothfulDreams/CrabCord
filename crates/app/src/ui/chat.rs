@@ -33,7 +33,7 @@ use super::menus::copy_item;
 use super::poll::render_poll;
 use super::sidebar::channel_icon;
 use super::uploads::{FREE_UPLOAD_LIMIT, Upload, open_image_viewer, upload_chip};
-use super::{app_tag, tip};
+use super::{author_tag, tip};
 use crate::session::{Session, SessionEvent};
 use crate::settings::AppSettings;
 use crate::theme::{EMOJI_FONT, palette};
@@ -758,7 +758,7 @@ impl ChatView {
             .hover(|s| s.bg(palette.hover.opacity(0.5)))
             .group("message")
             .when(!pending, |s| {
-                s.child(self.render_toolbar(store, message, cx))
+                s.children(self.render_toolbar(store, message, cx))
             });
 
         if grouped {
@@ -854,7 +854,7 @@ impl ChatView {
                         cx.listener(move |_, _, _, cx| cx.emit(ChatEvent::OpenProfile(author_id))),
                     ),
             )
-            .when(message.author.bot, |s| s.child(app_tag()))
+            .children(author_tag(&message.author))
             .child({
                 let full = message
                     .timestamp
@@ -994,7 +994,7 @@ impl ChatView {
         store: &Store,
         message: &Message,
         cx: &Context<Self>,
-    ) -> impl IntoElement {
+    ) -> Option<impl IntoElement> {
         let palette = palette();
         let channel = self.channel;
         let id = message.id;
@@ -1004,6 +1004,10 @@ impl ChatView {
         let can_react = permissions.contains(Permissions::ADD_REACTIONS);
         let can_reply =
             permissions.contains(Permissions::SEND_MESSAGES) && message.kind.is_regular();
+        let can_edit = own && message.kind.is_regular();
+        if !(can_delete || can_react || can_reply || can_edit) {
+            return None;
+        }
 
         let button = |name: &'static str, icon: IconName| {
             div()
@@ -1019,7 +1023,7 @@ impl ChatView {
                 .child(Icon::new(icon).size_5())
         };
 
-        div()
+        let toolbar = div()
             .absolute()
             .top(-px(14.))
             .right_4()
@@ -1050,7 +1054,7 @@ impl ChatView {
                         })),
                 )
             })
-            .when(own && message.kind.is_regular(), |s| {
+            .when(can_edit, |s| {
                 s.child(
                     button("edit", IconName::Pencil)
                         .tooltip(tip("Edit"))
@@ -1067,7 +1071,8 @@ impl ChatView {
                             this.confirm_delete(id, window, cx);
                         })),
                 )
-            })
+            });
+        Some(toolbar)
     }
 
     fn render_reply_preview(
