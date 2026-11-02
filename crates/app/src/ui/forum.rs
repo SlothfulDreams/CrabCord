@@ -2,8 +2,8 @@
 
 use std::collections::HashMap;
 
-use crabcord_api::Snowflake;
 use crabcord_api::models::{Channel, Message};
+use crabcord_api::{Permissions, Snowflake};
 use crabcord_gateway::Event;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -15,6 +15,11 @@ use gpui_kit::*;
 use super::chat::format_timestamp;
 use crate::session::{Session, on_tokio};
 use crate::theme::palette;
+
+/// Channel flag: posts must carry a tag.
+const REQUIRE_TAG: u64 = 1 << 4;
+/// Discord allows at most five tags on a post.
+const MAX_TAGS: usize = 5;
 
 pub enum ForumEvent {
     OpenThread(Snowflake),
@@ -31,6 +36,8 @@ pub struct ForumView {
     composing: bool,
     title: Entity<InputState>,
     body: Entity<TextareaState>,
+    /// Tags picked for the new post.
+    tags: Vec<Snowflake>,
     posting: bool,
     /// Kept so returning from a post lands where the list was left.
     scroll: ScrollHandle,
@@ -66,6 +73,7 @@ impl ForumView {
             composing: false,
             title,
             body,
+            tags: Vec::new(),
             posting: false,
             scroll: ScrollHandle::new(),
             _load: None,
@@ -130,23 +138,26 @@ impl ForumView {
     fn submit_post(&mut self, cx: &mut Context<Self>) {
         let name = self.title.read(cx).value().trim().to_owned();
         let content = self.body.read(cx).value().trim().to_owned();
-        if name.is_empty() || content.is_empty() || self.posting {
+        if name.is_empty() || content.is_empty() || self.posting || self.missing_tag(cx) {
             return;
         }
         self.posting = true;
         let client = self.session.read(cx).client.clone();
         let forum = self.forum;
+        let tags = self.tags.clone();
         cx.spawn(async move |this, cx| {
-            let result =
-                on_tokio(
-                    async move { client.create_forum_post(forum, &name, &content, &[]).await },
-                )
-                .await;
+            let result = on_tokio(async move {
+                client
+                    .create_forum_post(forum, &name, &content, &tags)
+                    .await
+            })
+            .await;
             this.update(cx, |this, cx| {
                 this.posting = false;
                 match result {
                     Ok(thread) => {
                         this.composing = false;
+                        this.tags.clear();
                         let id = thread.id;
                         this.session.update(cx, |session, _| {
                             session.store.apply(Event::ThreadCreate(Box::new(thread)));
@@ -162,6 +173,66 @@ impl ForumView {
         })
         .detach();
         cx.notify();
+    }
+
+    /// The forum requires a tag and none is picked.
+    fn missing_tag(&self, cx: &App) -> bool {
+        let store = &self.session.read(cx).store;
+        let required = store
+            .channels
+            .get(&self.forum)
+            .is_some_and(|f| f.flags & REQUIRE_TAG != 0);
+        required && self.tags.is_empty()
+    }
+
+    /// Tags the user may apply to a new post, as toggleable chips. Moderated
+    /// tags need Manage Threads.
+    fn tag_picker(&self, forum: &Channel, cx: &Context<Self>) -> Option<impl IntoElement> {
+        let palette = palette();
+        let moderator = self
+            .session
+            .read(cx)
+            .store
+            .permissions_in(self.forum)
+            .contains(Permissions::MANAGE_THREADS);
+        let chips: Vec<_> = forum
+            .available_tags
+            .iter()
+            .filter(|tag| moderator || !tag.moderated)
+            .map(|tag| {
+                let id = tag.id;
+                let picked = self.tags.contains(&id);
+                let label = match &tag.emoji_name {
+                    Some(emoji) => format!("{emoji} {}", tag.name),
+                    None => tag.name.clone(),
+                };
+                div()
+                    .id(ElementId::Integer(id.0))
+                    .px_2()
+                    .py_0p5()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .text_sm()
+                    .border_1()
+                    .border_color(if picked {
+                        palette.accent
+                    } else {
+                        palette.divider
+                    })
+                    .when(picked, |s| s.bg(palette.input))
+                    .hover(|s| s.bg(palette.hover))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(index) = this.tags.iter().position(|t| *t == id) {
+                            this.tags.remove(index);
+                        } else if this.tags.len() < MAX_TAGS {
+                            this.tags.push(id);
+                        }
+                        cx.notify();
+                    }))
+            })
+            .collect();
+        (!chips.is_empty()).then(|| div().flex().flex_wrap().gap_1().children(chips))
     }
 
     fn render_post(
@@ -315,6 +386,7 @@ impl Render for ForumView {
                     })),
             );
 
+        let missing_tag = self.missing_tag(cx);
         let composer = self.composing.then(|| {
             div()
                 .m_4()
@@ -326,13 +398,15 @@ impl Render for ForumView {
                 .gap_2()
                 .child(Input::new(&self.title))
                 .child(Textarea::new(&self.body))
+                .children(forum.and_then(|forum| self.tag_picker(forum, cx)))
                 .child(
                     div().flex().justify_end().child(
                         Button::new("submit-post")
                             .primary()
                             .label("Post")
                             .loading(self.posting)
-                            .disabled(self.posting)
+                            .disabled(self.posting || missing_tag)
+                            .when(missing_tag, |b| b.tooltip("Pick a tag to post here"))
                             .on_click(cx.listener(|this, _, _, cx| this.submit_post(cx))),
                     ),
                 )
