@@ -70,7 +70,7 @@ impl Drop for Capture {
 pub fn start(
     source: VideoSource,
     fps: u32,
-    frames: mpsc::UnboundedSender<VideoFrame>,
+    frames: mpsc::Sender<VideoFrame>,
 ) -> Result<Capture, String> {
     let stop = Arc::new(AtomicBool::new(false));
     let interval = Duration::from_secs_f64(1.0 / fps.max(1) as f64);
@@ -89,11 +89,20 @@ pub fn start(
     Ok(Capture { stop })
 }
 
+/// Hands a frame to the encoder, dropping it if the encoder is still busy
+/// with earlier ones. Returns false once the call has stopped listening.
+fn offer(frames: &mpsc::Sender<VideoFrame>, frame: VideoFrame) -> bool {
+    !matches!(
+        frames.try_send(frame),
+        Err(mpsc::error::TrySendError::Closed(_))
+    )
+}
+
 fn camera_loop(
     index: u32,
     interval: Duration,
     stop: &AtomicBool,
-    frames: &mpsc::UnboundedSender<VideoFrame>,
+    frames: &mpsc::Sender<VideoFrame>,
     ready: std::sync::mpsc::Sender<Result<(), String>>,
 ) {
     use nokhwa::pixel_format::RgbFormat;
@@ -134,14 +143,14 @@ fn camera_loop(
             .iter()
             .flat_map(|[r, g, b]| [*r, *g, *b, 255])
             .collect();
-        if frames
-            .send(downscale(VideoFrame {
+        if !offer(
+            frames,
+            downscale(VideoFrame {
                 width,
                 height,
                 rgba,
-            }))
-            .is_err()
-        {
+            }),
+        ) {
             break;
         }
     }
@@ -152,7 +161,7 @@ fn screen_loop(
     id: u32,
     interval: Duration,
     stop: &AtomicBool,
-    frames: &mpsc::UnboundedSender<VideoFrame>,
+    frames: &mpsc::Sender<VideoFrame>,
     ready: std::sync::mpsc::Sender<Result<(), String>>,
 ) {
     let monitor = xcap::Monitor::all()
@@ -188,7 +197,7 @@ fn screen_loop(
             height: frame.height,
             rgba: frame.raw,
         };
-        if frames.send(downscale(frame)).is_err() {
+        if !offer(frames, downscale(frame)) {
             break;
         }
     }

@@ -456,7 +456,8 @@ async fn run(
     let mut seq_ack: i64 = -1;
     let mut remote = RemoteStreams::default();
     let mut outgoing_video = OutgoingVideo::new(video_ssrc);
-    let (captured_tx, mut captured_video) = mpsc::unbounded_channel::<VideoFrame>();
+    // Two frames of slack; capture drops frames the encoder can't keep up with.
+    let (captured_tx, mut captured_video) = mpsc::channel::<VideoFrame>(2);
     let mut privacy_code = dave.privacy_code();
     let mut buffer = vec![0u8; 4096];
 
@@ -632,7 +633,7 @@ const VIDEO_FPS: u32 = 30;
 /// Opens the capture source and an encoder for it.
 async fn start_video(
     source: VideoSource,
-    frames: mpsc::UnboundedSender<VideoFrame>,
+    frames: mpsc::Sender<VideoFrame>,
 ) -> Result<(Capture, VideoEncoder), String> {
     let capture = tokio::task::spawn_blocking(move || capture::start(source, VIDEO_FPS, frames))
         .await
