@@ -227,16 +227,22 @@ impl MessagePanel {
             .or_else(|| store.channels.get(&channel).and_then(|c| c.guild_id));
         // The inbox spans servers, so it names the server too.
         let show_guild = self.kind == PanelKind::Mentions;
-        let location = store.channels.get(&channel).map(|c| match c.guild_id {
-            Some(guild) => {
-                let name = format!("#{}", c.name.clone().unwrap_or_default());
-                match store.guilds.get(&guild).filter(|_| show_guild) {
-                    Some(guild) => format!("{name} • {}", guild.properties.name),
-                    None => name,
+        // Pins all come from the open channel, so they don't repeat it.
+        let pinned = matches!(self.kind, PanelKind::Pins(_));
+        let location = store
+            .channels
+            .get(&channel)
+            .filter(|_| !pinned)
+            .map(|c| match c.guild_id {
+                Some(guild) => {
+                    let name = format!("#{}", c.name.clone().unwrap_or_default());
+                    match store.guilds.get(&guild).filter(|_| show_guild) {
+                        Some(guild) => format!("{name} • {}", guild.properties.name),
+                        None => name,
+                    }
                 }
-            }
-            None => store.private_channel_name(c),
-        });
+                None => store.private_channel_name(c),
+            });
         let name_color = guild
             .and_then(|g| store.member_color(g, message.author.id))
             .map(hex)
