@@ -380,3 +380,23 @@ fn only_recent_channels_keep_history() {
     assert!(store.messages(Snowflake(1)).is_some());
     assert_eq!(store.messages.len(), MAX_CACHED_CHANNELS);
 }
+
+#[test]
+fn threads_need_their_own_send_permission() {
+    let mut store = ready_store();
+    store.apply(event(
+        "THREAD_CREATE",
+        r#"{"id": "30", "type": 11, "guild_id": "10", "parent_id": "11", "name": "thread"}"#,
+    ));
+    // @everyone may post in #general but not in its threads.
+    assert!(
+        store
+            .permissions_in(Snowflake(11))
+            .contains(Permissions::SEND_MESSAGES)
+    );
+    assert!(
+        !store
+            .permissions_in(Snowflake(30))
+            .contains(Permissions::SEND_MESSAGES)
+    );
+}

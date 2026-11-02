@@ -1071,8 +1071,10 @@ impl Store {
             member,
         );
         let mut perms = permissions::channel_permissions(base, guild_id, source, me, member);
-        if channel.kind.is_thread() && perms.contains(Permissions::SEND_MESSAGES_IN_THREADS) {
-            perms |= Permissions::SEND_MESSAGES;
+        // In a thread, posting is governed by its own permission.
+        if channel.kind.is_thread() {
+            let allowed = perms.contains(Permissions::SEND_MESSAGES_IN_THREADS);
+            perms.set(Permissions::SEND_MESSAGES, allowed);
         }
         perms
     }
