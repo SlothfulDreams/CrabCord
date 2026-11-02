@@ -18,6 +18,9 @@ const BUDGET: usize = 128 * 1024 * 1024;
 /// image once, and far fewer than this are ever visible together.
 const PROTECTED_LOADS: u64 = 1024;
 
+/// Loads between eviction attempts while over budget.
+const EVICT_RETRY_LOADS: u64 = 256;
+
 struct Entry {
     item: ImageCacheItem,
     /// The `clock` value of the last `load` that asked for it.
@@ -49,6 +52,8 @@ pub struct LruImageCache {
     entries: HashMap<u64, Entry>,
     clock: u64,
     total: usize,
+    /// While over budget, when to try evicting again.
+    retry_evict_at: u64,
 }
 
 impl LruImageCache {
@@ -57,6 +62,7 @@ impl LruImageCache {
             entries: HashMap::new(),
             clock: 0,
             total: 0,
+            retry_evict_at: 0,
         });
         cx.observe_release(&cache, |cache, cx| {
             for entry in std::mem::take(&mut cache.entries).into_values() {
@@ -131,6 +137,11 @@ impl ImageCache for LruImageCache {
             let bytes = decoded_size(image);
             entry.bytes = Some(bytes);
             self.total += bytes;
+            self.evict(window, cx);
+        } else if self.total > BUDGET && self.clock >= self.retry_evict_at {
+            // Images that were too recent to drop become eligible as others
+            // are drawn; look again now and then rather than on every load.
+            self.retry_evict_at = self.clock + EVICT_RETRY_LOADS;
             self.evict(window, cx);
         }
         result
