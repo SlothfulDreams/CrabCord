@@ -1791,6 +1791,11 @@ impl ChatView {
         let dm_avatar = channel
             .filter(|c| c.kind.is_private())
             .map(|c| super::sidebar::private_channel_avatar(store, c));
+        // Threads lead with their parent channel, which opens it.
+        let parent = channel
+            .filter(|c| c.kind.is_thread())
+            .and_then(|c| c.parent_id)
+            .and_then(|id| Some((id, store.channels.get(&id)?.name.clone()?)));
         let (icon, title, topic) = match channel {
             Some(c) if c.kind.is_private() => (None, store.private_channel_name(c), None),
             Some(c) => (
@@ -1815,7 +1820,32 @@ impl ChatView {
             .when_some(dm_avatar, |s, (url, status)| {
                 s.child(avatar_on(url, px(24.), status, palette.chat))
             })
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+            .when_some(parent, |s, (parent, name)| {
+                s.child(
+                    div()
+                        .id("thread-parent")
+                        .flex_none()
+                        .text_color(palette.text_muted)
+                        .cursor_pointer()
+                        .hover(|s| s.text_color(palette.text))
+                        .child(name)
+                        .on_click(
+                            cx.listener(move |_, _, _, cx| cx.emit(ChatEvent::OpenChannel(parent))),
+                        ),
+                )
+                .child(
+                    Icon::new(IconName::ChevronRight)
+                        .size_4()
+                        .text_color(palette.text_faint),
+                )
+            })
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            )
             .when_some(topic, |s, topic| {
                 s.child(div().h(px(24.)).w(px(1.)).mx_2().bg(palette.divider))
                     .child(
@@ -1845,7 +1875,12 @@ impl ChatView {
                     .tooltip(tip("Mentions"))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ShowMentions))),
             )
-            .child(div().w(px(180.)).child(Input::new(&self.search).small()))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(180.))
+                    .child(Input::new(&self.search).small()),
+            )
             .when(show_members_button, |s| {
                 s.child(
                     header_button("toggle-members", IconName::Users)
