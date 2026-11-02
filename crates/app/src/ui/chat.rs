@@ -1864,6 +1864,9 @@ impl ChatView {
         let dm_avatar = channel
             .filter(|c| c.kind.is_private())
             .map(|c| super::sidebar::private_channel_avatar(store, c));
+        let dm_recipient = channel
+            .filter(|c| c.kind == ChannelType::Dm)
+            .and_then(|c| c.recipient_ids.first().copied());
         // Threads lead with their parent channel, which opens it.
         let parent = channel
             .filter(|c| c.kind.is_thread())
@@ -1891,7 +1894,20 @@ impl ChatView {
                 s.child(Icon::new(icon).size_5().text_color(palette.text_faint))
             })
             .when_some(dm_avatar, |s, (url, status)| {
-                s.child(avatar_on(url, px(24.), status, palette.chat))
+                let avatar = avatar_on(url, px(24.), status, palette.chat);
+                // A DM's avatar opens the other person's profile.
+                match dm_recipient {
+                    Some(user) => s.child(
+                        div()
+                            .id("dm-recipient")
+                            .cursor_pointer()
+                            .child(avatar)
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.emit(ChatEvent::OpenProfile(user))
+                            })),
+                    ),
+                    None => s.child(avatar),
+                }
             })
             .when_some(parent, |s, (parent, name)| {
                 s.child(
@@ -1914,10 +1930,16 @@ impl ChatView {
             })
             .child(
                 div()
+                    .id("chat-title")
                     .min_w_0()
                     .truncate()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(title),
+                    .child(title)
+                    .when_some(dm_recipient, |s, user| {
+                        s.cursor_pointer().on_click(
+                            cx.listener(move |_, _, _, cx| cx.emit(ChatEvent::OpenProfile(user))),
+                        )
+                    }),
             )
             .when_some(topic, |s, topic| {
                 s.child(div().h(px(24.)).w(px(1.)).mx_2().bg(palette.divider))
