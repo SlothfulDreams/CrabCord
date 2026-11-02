@@ -32,6 +32,8 @@ pub struct ForumView {
     title: Entity<InputState>,
     body: Entity<TextareaState>,
     posting: bool,
+    /// Kept so returning from a post lands where the list was left.
+    scroll: ScrollHandle,
     _load: Option<Task<()>>,
 }
 
@@ -62,6 +64,7 @@ impl ForumView {
             title,
             body,
             posting: false,
+            scroll: ScrollHandle::new(),
             _load: None,
         };
         this.load_more(cx);
@@ -350,6 +353,7 @@ impl Render for ForumView {
                     .id("forum-posts")
                     .flex_1()
                     .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
                     .pb_4()
                     .children(composer)
                     .when_some(guidelines, |s, text| {

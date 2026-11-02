@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use crabcord_api::Snowflake;
 use crabcord_store::Change;
@@ -47,6 +48,8 @@ pub struct Workspace {
     expanded_folders: HashSet<i64>,
     show_members: bool,
     member_list: Entity<MemberListView>,
+    /// Forum post lists loaded in the last few minutes, by channel.
+    recent_forums: HashMap<Snowflake, (Instant, Entity<ForumView>)>,
     rail: Entity<RailView>,
     showing_friends: bool,
     /// Whether the channel from the last session has been reopened.
@@ -119,6 +122,7 @@ impl Workspace {
             cx.new(|cx| RailView::new(session, on_select, on_toggle_folder, on_open_dm, cx))
         };
         let mut this = Self {
+            recent_forums: HashMap::new(),
             rail,
             member_list,
             session,
@@ -507,7 +511,19 @@ impl Workspace {
         }
         let session = self.session.clone();
         if is_forum {
-            let forum = cx.new(|cx| ForumView::new(session, channel, window, cx));
+            // Going back to a forum from one of its posts reuses the list
+            // (and its scroll position) instead of fetching it again.
+            self.recent_forums
+                .retain(|_, (opened, _)| opened.elapsed() < FORUM_REUSE);
+            let forum = match self.recent_forums.get(&channel) {
+                Some((_, forum)) => forum.clone(),
+                None => {
+                    let forum = cx.new(|cx| ForumView::new(session, channel, window, cx));
+                    self.recent_forums
+                        .insert(channel, (Instant::now(), forum.clone()));
+                    forum
+                }
+            };
             self._chat_subscription = Some(cx.subscribe_in(
                 &forum,
                 window,
@@ -629,6 +645,9 @@ impl Workspace {
         }
     }
 }
+
+/// How long a forum's post list is reused before it's fetched again.
+const FORUM_REUSE: Duration = Duration::from_secs(120);
 
 /// Below this window width the member list is hidden to keep the chat
 /// readable.
