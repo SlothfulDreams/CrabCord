@@ -966,6 +966,20 @@ impl Store {
             .unwrap_or_else(|| "Unknown User".to_owned())
     }
 
+    /// The name shown for a message's author. Webhooks name each message
+    /// themselves; everyone else gets their nickname in the message's server.
+    pub fn author_name(&self, message: &Message) -> String {
+        if message.webhook_id.is_some() {
+            return message.author.display_name().to_owned();
+        }
+        let guild = message.guild_id.or_else(|| {
+            self.channels
+                .get(&message.channel_id)
+                .and_then(|c| c.guild_id)
+        });
+        self.display_name(guild, message.author.id)
+    }
+
     /// The colour of a member's highest coloured role.
     pub fn member_color(&self, guild: Snowflake, user: Snowflake) -> Option<u32> {
         let guild = self.guilds.get(&guild)?;

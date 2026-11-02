@@ -631,10 +631,7 @@ impl ChatView {
             .and_then(|g| store.member_color(g, author_id))
             .map(crate::theme::hex)
             .unwrap_or(palette.text);
-        let name = match guild {
-            Some(_) if message.webhook_id.is_some() => message.author.display_name().to_owned(),
-            _ => store.display_name(guild, author_id),
-        };
+        let name = store.author_name(message);
         div()
             .flex()
             .items_baseline()
@@ -874,7 +871,7 @@ impl ChatView {
                 div()
                     .text_color(name_color)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(store.display_name(guild, reply.author.id)),
+                    .child(store.author_name(reply)),
             )
             .child(div().truncate().child(snippet))
             .on_click(cx.listener(move |this, _, _, cx| this.jump_to(channel, target, cx)))
@@ -1289,11 +1286,7 @@ impl ChatView {
         } else {
             let id = self.reply_to?;
             let message = store.messages(self.channel).and_then(|c| c.find(id))?;
-            let guild = store.channels.get(&self.channel).and_then(|c| c.guild_id);
-            format!(
-                "Replying to {}",
-                store.display_name(guild, message.author.id)
-            )
+            format!("Replying to {}", store.author_name(message))
         };
         Some(
             div()
@@ -1444,8 +1437,7 @@ fn render_reaction(reaction: &Reaction) -> Div {
 }
 
 fn system_text(store: &Store, message: &Message) -> String {
-    let guild = message.guild_id;
-    let author = store.display_name(guild, message.author.id);
+    let author = store.author_name(message);
     match message.kind {
         MessageType::UserJoin => format!("{author} joined the server."),
         MessageType::ChannelPinnedMessage => format!("{author} pinned a message to this channel."),

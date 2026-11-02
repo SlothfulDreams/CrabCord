@@ -217,7 +217,7 @@ impl MessagePanel {
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(name_color)
-                            .child(store.display_name(guild, message.author.id)),
+                            .child(store.author_name(message)),
                     )
                     .child(
                         div()

@@ -308,3 +308,20 @@ fn member_list_group_sizes_come_from_groups() {
         })
     );
 }
+
+#[test]
+fn author_names_use_webhook_names_and_nicknames() {
+    let store = ready_store();
+    let message = |json: &str| -> Message { serde_json::from_str(json).unwrap() };
+    // Fetched history has no guild_id; the nickname comes from the channel's guild.
+    let mine = message(
+        r#"{"id": "40", "channel_id": "11", "timestamp": "2026-01-01T00:00:00+00:00",
+            "author": {"id": "1", "username": "me", "discriminator": "0"}}"#,
+    );
+    assert_eq!(store.author_name(&mine), "Crabby");
+    let hook = message(
+        r#"{"id": "41", "channel_id": "11", "timestamp": "2026-01-01T00:00:00+00:00", "webhook_id": "99",
+            "author": {"id": "6", "username": "Community Updates", "discriminator": "0"}}"#,
+    );
+    assert_eq!(store.author_name(&hook), "Community Updates");
+}

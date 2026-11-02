@@ -247,7 +247,7 @@ impl Session {
         let store = &self.store;
         let channel = store.channels.get(&message.channel_id);
         let guild = channel.and_then(|c| c.guild_id);
-        let author = store.display_name(guild, message.author.id);
+        let author = store.author_name(message);
         let title = match (channel, guild.and_then(|g| store.guilds.get(&g))) {
             (Some(channel), Some(guild)) => format!(
                 "{author} (#{}, {})",
