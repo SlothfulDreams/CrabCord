@@ -13,8 +13,19 @@ pub fn status_color(palette: &Palette, status: Status) -> Hsla {
     }
 }
 
-/// A round avatar image, optionally with a presence dot.
+/// A round avatar image, optionally with a presence dot, on the sidebar
+/// background.
 pub fn avatar(url: impl Into<SharedString>, size: Pixels, status: Option<Status>) -> Div {
+    avatar_on(url, size, status, palette().sidebar)
+}
+
+/// Like [`avatar`], with the presence dot's cutout ring in `background`.
+pub fn avatar_on(
+    url: impl Into<SharedString>,
+    size: Pixels,
+    status: Option<Status>,
+    background: Hsla,
+) -> Div {
     let palette = palette();
     let url: SharedString = url.into();
     let dot = size * 0.32;
@@ -37,7 +48,7 @@ pub fn avatar(url: impl Into<SharedString>, size: Pixels, status: Option<Status>
                     .bottom(-px(2.))
                     .size(dot + px(4.))
                     .rounded_full()
-                    .bg(palette.sidebar)
+                    .bg(background)
                     .flex()
                     .items_center()
                     .justify_center()

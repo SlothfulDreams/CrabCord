@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use crabcord_api::Snowflake;
-use crabcord_api::models::{Channel, ChannelType};
+use crabcord_api::models::{Channel, ChannelType, Status};
 use crabcord_store::Store;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
@@ -357,21 +357,7 @@ pub fn render_dm_sidebar(
             let unread = store.is_unread(id);
             let mentions = store.mention_count(id);
             let is_group = channel.kind == ChannelType::GroupDm;
-            let (url, status) = if is_group {
-                (
-                    channel
-                        .icon_url(64)
-                        .unwrap_or_else(|| crabcord_api::cdn::default_avatar(id.0 % 6)),
-                    None,
-                )
-            } else {
-                let recipient = channel.recipient_ids.first().copied().unwrap_or_default();
-                let url = store
-                    .user(recipient)
-                    .map(|u| u.avatar_url(64))
-                    .unwrap_or_default();
-                (url, Some(store.status(recipient)))
-            };
+            let (url, status) = private_channel_avatar(store, channel);
             let subtitle = if is_group {
                 Some(format!("{} Members", channel.recipient_ids.len() + 1))
             } else {
@@ -447,4 +433,20 @@ pub fn render_dm_sidebar(
             )
             .children(rows),
     )
+}
+
+/// A DM's or group DM's icon, and the recipient's presence for a DM.
+pub fn private_channel_avatar(store: &Store, channel: &Channel) -> (String, Option<Status>) {
+    if channel.kind == ChannelType::GroupDm {
+        let url = channel
+            .icon_url(64)
+            .unwrap_or_else(|| crabcord_api::cdn::default_avatar(channel.id.0 % 6));
+        return (url, None);
+    }
+    let recipient = channel.recipient_ids.first().copied().unwrap_or_default();
+    let url = store
+        .user(recipient)
+        .map(|u| u.avatar_url(64))
+        .unwrap_or_default();
+    (url, Some(store.status(recipient)))
 }

@@ -10,7 +10,7 @@ use gpui_kit::component::{Disableable as _, Icon};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::avatar::avatar;
+use super::avatar::avatar_on;
 use super::members::activity_text;
 use crate::session::{RelationshipAction, Session};
 use crate::theme::palette;
@@ -224,7 +224,7 @@ impl FriendsView {
             .gap_3()
             .cursor_pointer()
             .hover(|s| s.bg(palette.hover))
-            .child(avatar(url, px(32.), Some(status)))
+            .child(avatar_on(url, px(32.), Some(status), palette.chat))
             .child(
                 div()
                     .flex_1()

@@ -21,7 +21,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::autocomplete::{Completion, complete, render_suggestions};
-use super::avatar::avatar;
+use super::avatar::{avatar, avatar_on};
 use super::components::render_components;
 use super::embeds::render_embed;
 use super::emoji_picker::{EmojiPicker, PickerEvent};
@@ -1521,6 +1521,9 @@ impl ChatView {
         let show_members_button = channel.is_some_and(|c| {
             c.guild_id.is_some() || c.kind == crabcord_api::models::ChannelType::GroupDm
         });
+        let dm_avatar = channel
+            .filter(|c| c.kind.is_private())
+            .map(|c| super::sidebar::private_channel_avatar(store, c));
         let (icon, title, topic) = match channel {
             Some(c) if c.kind.is_private() => (None, store.private_channel_name(c), None),
             Some(c) => (
@@ -1541,6 +1544,9 @@ impl ChatView {
             .border_color(palette.rail)
             .when_some(icon, |s, icon| {
                 s.child(Icon::new(icon).size_5().text_color(palette.text_faint))
+            })
+            .when_some(dm_avatar, |s, (url, status)| {
+                s.child(avatar_on(url, px(24.), status, palette.chat))
             })
             .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
             .when_some(topic, |s, topic| {
