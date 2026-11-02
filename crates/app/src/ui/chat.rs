@@ -516,6 +516,35 @@ fn build_rows(store: &Store, channel: Snowflake, unread_after: Option<Snowflake>
     rows
 }
 
+/// The whole channel topic, which the header cuts to its first line.
+fn open_topic(
+    session: Entity<Session>,
+    channel: String,
+    topic: String,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let store = &session.read(cx).store;
+        let markdown = MarkdownContext {
+            store,
+            guild: None,
+            id: "channel-topic".into(),
+            spoilers_revealed: true,
+            on_link: Rc::new(|target, _, cx| {
+                if let LinkTarget::Url(url) = target {
+                    cx.open_url(&url);
+                }
+            }),
+        };
+        dialog
+            .w(px(480.))
+            .title(format!("#{channel}"))
+            .close_button(true)
+            .child(render_markdown(&topic, &markdown, cx))
+    });
+}
+
 /// The line above a message that quotes what it replies to, with the spine
 /// linking it to the avatar below.
 fn reply_line() -> Div {
@@ -1942,6 +1971,7 @@ impl ChatView {
             ),
             None => (None, String::new(), None),
         };
+        let topic_title = title.clone();
         div()
             .flex_none()
             .h(px(48.))
@@ -2003,14 +2033,28 @@ impl ChatView {
                     }),
             )
             .when_some(topic, |s, topic| {
+                let first_line = topic.lines().next().unwrap_or_default().to_owned();
+                let session = self.session.clone();
                 s.child(div().h(px(24.)).w(px(1.)).mx_2().bg(palette.divider))
                     .child(
                         div()
+                            .id("channel-topic")
                             .flex_1()
                             .truncate()
                             .text_sm()
                             .text_color(palette.text_muted)
-                            .child(topic.lines().next().unwrap_or_default().to_owned()),
+                            .cursor_pointer()
+                            .hover(|s| s.text_color(palette.text))
+                            .child(first_line)
+                            .on_click(move |_, window, cx| {
+                                open_topic(
+                                    session.clone(),
+                                    topic_title.clone(),
+                                    topic.clone(),
+                                    window,
+                                    cx,
+                                )
+                            }),
                     )
             })
             .child(div().flex_1())
