@@ -49,10 +49,11 @@ impl FriendsView {
         });
         let subscriptions = vec![
             cx.observe(&session, |_, _, cx| cx.notify()),
-            cx.subscribe(&username, |this, _, event: &InputEvent, cx| {
-                if let InputEvent::PressEnter { .. } = event {
-                    this.send_request(cx);
-                }
+            cx.subscribe(&username, |this, _, event: &InputEvent, cx| match event {
+                InputEvent::PressEnter { .. } => this.send_request(cx),
+                // The send button enables once there's a name.
+                InputEvent::Change => cx.notify(),
+                _ => {}
             }),
         ];
         Self {
@@ -312,6 +313,7 @@ impl FriendsView {
     }
 
     fn render_add(&self, cx: &Context<Self>) -> impl IntoElement {
+        let empty = self.username.read(cx).value().trim().is_empty();
         let palette = palette();
         div()
             .p_6()
@@ -335,7 +337,7 @@ impl FriendsView {
                             .primary()
                             .label("Send Friend Request")
                             .loading(self.sending)
-                            .disabled(self.sending)
+                            .disabled(self.sending || empty)
                             .on_click(cx.listener(|this, _, _, cx| this.send_request(cx))),
                     ),
             )
