@@ -263,7 +263,7 @@ impl ForumView {
                                     .flex()
                                     .items_center()
                                     .gap_1()
-                                    .child(Icon::new(IconName::MessageCircle).size_3())
+                                    .child(Icon::new(IconName::MessageCircle).size_4())
                                     .child(replies.to_string()),
                             )
                             .child(format_timestamp(last_activity)),
