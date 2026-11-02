@@ -2206,6 +2206,23 @@ impl ChatView {
     }
 }
 
+/// Three dots pulsing in turn, shown while someone types.
+fn typing_dots() -> impl IntoElement {
+    let color = palette().text_muted;
+    div().flex().gap(px(3.)).children((0..3).map(move |index| {
+        div().size(px(5.)).rounded_full().bg(color).with_animation(
+            ElementId::Name(format!("typing-dot-{index}").into()),
+            Animation::new(Duration::from_millis(1200)).repeat(),
+            move |dot, delta| {
+                // Each dot peaks a third of a cycle after the previous one.
+                let phase = (delta + 1.0 - index as f32 / 3.0) % 1.0;
+                let brightness = 1.0 - (phase * 2.0 - 1.0).abs();
+                dot.opacity(0.3 + 0.7 * brightness)
+            },
+        )
+    }))
+}
+
 fn typing_text(store: &Store, guild: Option<Snowflake>, typing: &[Snowflake]) -> Option<String> {
     let name = |user: &Snowflake| store.display_name(guild, *user);
     match typing {
@@ -2274,6 +2291,8 @@ impl Render for ChatView {
                             .text_color(palette.text_muted)
                             .flex()
                             .items_center()
+                            .gap_1p5()
+                            .when(typing_text.is_some(), |s| s.child(typing_dots()))
                             .children(typing_text),
                     ),
             )
