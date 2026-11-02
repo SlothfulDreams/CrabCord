@@ -671,6 +671,7 @@ impl Render for Workspace {
                     .size_full()
                     .flex()
                     .justify_center()
+                    .items_start()
                     .pt(px(120.))
                     .bg(gpui_kit::black().opacity(0.4))
                     .child(switcher.clone()),
