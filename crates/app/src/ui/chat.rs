@@ -267,9 +267,19 @@ impl ChatView {
             && let Some(index) = self.message_row_index(target)
         {
             self.pending_jump = None;
-            self.list.scroll_to_reveal_item(index);
+            self.reveal_row(index);
         }
         cx.notify();
+    }
+
+    /// Scrolls a jumped-to message near the top. Unlike
+    /// `scroll_to_reveal_item`, this stops the list following its tail, which
+    /// would otherwise snap straight back to the newest message.
+    fn reveal_row(&self, index: usize) {
+        self.list.scroll_to(ListOffset {
+            item_ix: index.saturating_sub(1),
+            offset_in_item: px(0.),
+        });
     }
 
     fn message_row_index(&self, message: Snowflake) -> Option<usize> {
@@ -1317,7 +1327,7 @@ impl ChatView {
 
     pub fn jump_to(&mut self, channel: Snowflake, message: Snowflake, cx: &mut Context<Self>) {
         match self.message_row_index(message) {
-            Some(index) => self.list.scroll_to_reveal_item(index),
+            Some(index) => self.reveal_row(index),
             None => {
                 self.pending_jump = Some(message);
                 self.session

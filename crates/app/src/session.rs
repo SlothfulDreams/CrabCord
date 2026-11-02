@@ -84,6 +84,8 @@ pub struct Session {
     pub connection: ConnectionState,
     /// Channels with a history request in flight.
     loading: HashSet<Snowflake>,
+    /// Jumps asked for while the channel's history was already loading.
+    queued_jumps: HashMap<Snowflake, Snowflake>,
     /// Channels whose last history request failed, and when.
     failed_loads: HashMap<Snowflake, Instant>,
     pub voice: Option<VoiceCall>,
@@ -167,6 +169,7 @@ impl Session {
             connection: ConnectionState::Connecting,
             loading: Default::default(),
             failed_loads: HashMap::new(),
+            queued_jumps: HashMap::new(),
             pending_acks: HashMap::new(),
             requested_members: HashSet::new(),
             subscriptions: HashMap::new(),
@@ -355,7 +358,15 @@ impl Session {
             .failed_loads
             .get(&channel)
             .is_some_and(|failed| failed.elapsed() < FAILED_LOAD_COOLDOWN);
-        if cooling_down || !self.loading.insert(channel) {
+        if cooling_down {
+            return;
+        }
+        if !self.loading.insert(channel) {
+            // Opening a channel to jump into it starts by loading the newest
+            // page; the jump follows once that lands.
+            if let Some(Anchor::Around(message)) = anchor {
+                self.queued_jumps.insert(channel, message);
+            }
             return;
         }
         let client = self.client.clone();
@@ -394,6 +405,15 @@ impl Session {
                 }
                 cx.emit(SessionEvent::Changed(Change::Messages(channel)));
                 cx.notify();
+                if let Some(message) = this.queued_jumps.remove(&channel)
+                    && this
+                        .store
+                        .messages(channel)
+                        .and_then(|c| c.find(message))
+                        .is_none()
+                {
+                    this.fetch_messages(channel, Some(Anchor::Around(message)), cx);
+                }
             })
             .ok();
         })
