@@ -10,8 +10,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::avatar::avatar;
-use super::chat::format_timestamp;
+use super::chat::{format_timestamp, render_forward};
 use super::markdown::{LinkTarget, MarkdownContext, render_markdown};
+use super::poll::render_poll;
 use crate::session::{Session, on_tokio};
 use crate::theme::{hex, palette};
 
@@ -295,6 +296,13 @@ impl MessagePanel {
                     .text_sm()
                     .child(render_markdown(&message.content, &markdown, cx)),
             )
+            .children(
+                message
+                    .message_snapshots
+                    .iter()
+                    .map(|snapshot| render_forward(&snapshot.message, &markdown, cx)),
+            )
+            .children(message.poll.as_ref().and_then(render_poll))
             .when(!message.attachments.is_empty(), |s| {
                 s.child(div().text_xs().text_color(palette.text_muted).child(
                     match message.attachments.len() {

@@ -10,6 +10,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::chat::{ChatEvent, ChatView};
+use super::format_count;
 use crate::theme::palette;
 
 pub fn render_invite(store: &Store, invite: &Invite, cx: &Context<ChatView>) -> AnyElement {
@@ -144,29 +145,4 @@ pub fn render_invite(store: &Store, invite: &Invite, cx: &Context<ChatView>) -> 
                 .child(button),
         )
         .into_any_element()
-}
-
-/// Groups thousands like Discord: 1,234,567.
-fn format_count(count: u64) -> String {
-    let digits = count.to_string();
-    let mut out = String::new();
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(digit);
-    }
-    out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::format_count;
-
-    #[test]
-    fn groups_thousands() {
-        assert_eq!(format_count(7), "7");
-        assert_eq!(format_count(1234), "1,234");
-        assert_eq!(format_count(1234567), "1,234,567");
-    }
 }

@@ -14,6 +14,7 @@ gpui_kit::assets::icon_assets!(
         Copy,
         File,
         Folder,
+        Forward,
         Hash,
         HeadphoneOff,
         Headphones,

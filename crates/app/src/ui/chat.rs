@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Local, Utc};
 use crabcord_api::models::invite_codes;
 use crabcord_api::models::{
-    Attachment, Message, MessageReference, MessageType, Reaction, StickerItem,
+    Attachment, Message, MessageReference, MessageType, Reaction, SnapshotMessage, StickerItem,
 };
 use crabcord_api::{CreateMessage, Permissions, Snowflake};
 use crabcord_store::{Change, Store};
@@ -30,6 +30,7 @@ use super::emoji_picker::{EmojiPicker, PickerEvent};
 use super::invites::render_invite;
 use super::markdown::{LinkTarget, MarkdownContext, OnLink, render_markdown};
 use super::menus::copy_item;
+use super::poll::render_poll;
 use super::sidebar::channel_icon;
 use super::uploads::{FREE_UPLOAD_LIMIT, Upload, open_image_viewer, upload_chip};
 use crate::session::{Session, SessionEvent};
@@ -446,6 +447,7 @@ fn build_rows(store: &Store, channel: Snowflake) -> Vec<Row> {
                 p.author.id == message.author.id
                     && p.kind.is_regular()
                     && message.kind != MessageType::Reply
+                    && message.interaction_metadata.is_none()
                     && message.kind.is_regular()
                     && (message.timestamp - p.timestamp).num_seconds() < GROUP_WINDOW_SECS
             });
@@ -461,6 +463,72 @@ fn build_rows(store: &Store, channel: Snowflake) -> Vec<Row> {
         }));
     }
     rows
+}
+
+/// The line above a message that quotes what it replies to, with the spine
+/// linking it to the avatar below.
+fn reply_line() -> Div {
+    let palette = palette();
+    div()
+        .relative()
+        .mt_4()
+        .pl(px(72.))
+        .pr_4()
+        .flex()
+        .items_center()
+        .gap_1()
+        .text_sm()
+        .text_color(palette.text_muted)
+        .child(
+            div()
+                .absolute()
+                .left(px(36.))
+                .top(px(10.))
+                .w(px(30.))
+                .h(px(14.))
+                .border_l_2()
+                .border_t_2()
+                .rounded_tl(px(6.))
+                .border_color(palette.text_faint.opacity(0.5)),
+        )
+}
+
+/// "Name used /command" above a bot's response to a slash command.
+fn interaction_line(store: &Store, guild: Option<Snowflake>, message: &Message) -> Option<Div> {
+    let palette = palette();
+    let interaction = message.interaction_metadata.as_ref()?;
+    let user: crabcord_api::models::User =
+        serde_json::from_value(interaction.get("user")?.clone()).ok()?;
+    let name = guild
+        .and_then(|g| store.member(g, user.id))
+        .and_then(|m| m.nick.clone())
+        .unwrap_or_else(|| user.display_name().to_owned());
+    let name_color = guild
+        .and_then(|g| store.member_color(g, user.id))
+        .map(crate::theme::hex)
+        .unwrap_or(palette.text);
+    let command = interaction
+        .get("name")
+        .and_then(|n| n.as_str())
+        .map(|command| format!("/{command}"));
+    Some(
+        reply_line()
+            .child(avatar(user.avatar_url(32), px(16.), None))
+            .child(
+                div()
+                    .text_color(name_color)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(name),
+            )
+            .child(match command {
+                Some(command) => div()
+                    .flex()
+                    .gap_1()
+                    .child("used")
+                    .child(div().text_color(palette.link).child(command)),
+                None => div().child("used a command"),
+            }),
+    )
 }
 
 fn header_button(id: &'static str, icon: IconName) -> Stateful<Div> {
@@ -614,10 +682,19 @@ impl ChatView {
             return row.child(div().w(px(40.)).flex_none()).child(body);
         }
 
-        let reply = message
-            .referenced_message
-            .as_deref()
-            .map(|reply| self.render_reply_preview(store, guild, reply, cx));
+        let reply = match message.referenced_message.as_deref() {
+            Some(reply) => Some(
+                self.render_reply_preview(store, guild, reply, cx)
+                    .into_any_element(),
+            ),
+            None if message.kind == MessageType::Reply => Some(
+                reply_line()
+                    .italic()
+                    .child("Original message was deleted")
+                    .into_any_element(),
+            ),
+            None => interaction_line(store, guild, message).map(IntoElement::into_any_element),
+        };
         let avatar_button = div()
             .id(ElementId::Name(format!("avatar-{}", message.id).into()))
             .flex_none()
@@ -759,6 +836,13 @@ impl ChatView {
                     )
                 },
             )
+            .children(
+                message
+                    .message_snapshots
+                    .iter()
+                    .map(|snapshot| render_forward(&snapshot.message, &markdown, cx)),
+            )
+            .children(message.poll.as_ref().and_then(render_poll))
             .children(message.attachments.iter().map(render_attachment))
             .children(message.sticker_items.iter().map(render_sticker))
             .when(message.flags & Message::FLAG_SUPPRESS_EMBEDS == 0, |s| {
@@ -870,7 +954,7 @@ impl ChatView {
         let name_color = guild
             .and_then(|g| store.member_color(g, reply.author.id))
             .map(crate::theme::hex)
-            .unwrap_or(palette.text_muted);
+            .unwrap_or(palette.text);
         let snippet: String = reply
             .content
             .lines()
@@ -879,32 +963,10 @@ impl ChatView {
             .chars()
             .take(120)
             .collect();
-        div()
+        reply_line()
             .id(ElementId::Name(format!("reply-{target}").into()))
-            .relative()
-            .mt_4()
-            .pl(px(72.))
-            .pr_4()
-            .flex()
-            .items_center()
-            .gap_1()
-            .text_sm()
-            .text_color(palette.text_muted)
             .cursor_pointer()
             .hover(|s| s.text_color(palette.text))
-            // The spine linking the avatar below to the quoted message.
-            .child(
-                div()
-                    .absolute()
-                    .left(px(36.))
-                    .top(px(10.))
-                    .w(px(30.))
-                    .h(px(14.))
-                    .border_l_2()
-                    .border_t_2()
-                    .rounded_tl(px(6.))
-                    .border_color(palette.text_faint.opacity(0.5)),
-            )
             .child(avatar(reply.author.avatar_url(32), px(16.), None))
             .child(
                 div()
@@ -1355,6 +1417,65 @@ impl ChatView {
 
 /// Images show inline and open the viewer on click; everything else is a
 /// file card.
+/// A forwarded message: a copy of another message's content under a
+/// "Forwarded" label.
+pub(super) fn render_forward(
+    message: &SnapshotMessage,
+    markdown: &MarkdownContext,
+    cx: &App,
+) -> Div {
+    let palette = palette();
+    div()
+        .flex()
+        .gap_3()
+        .child(
+            div()
+                .flex_none()
+                .w(px(4.))
+                .rounded_full()
+                .bg(palette.divider),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .text_sm()
+                        .italic()
+                        .text_color(palette.text_muted)
+                        .child(Icon::new(IconName::Forward).size_4())
+                        .child("Forwarded"),
+                )
+                .when(!message.content.is_empty(), |s| {
+                    s.child(render_markdown(&message.content, markdown, cx))
+                })
+                .children(message.attachments.iter().map(render_attachment))
+                .children(message.sticker_items.iter().map(render_sticker))
+                .children(
+                    message
+                        .embeds
+                        .iter()
+                        .enumerate()
+                        .map(|(index, embed)| render_embed(embed, 100 + index, markdown, cx)),
+                )
+                .when_some(message.timestamp, |s, timestamp| {
+                    s.child(
+                        div()
+                            .text_xs()
+                            .text_color(palette.text_faint)
+                            .child(format_timestamp(timestamp)),
+                    )
+                }),
+        )
+}
+
 fn render_attachment(attachment: &Attachment) -> AnyElement {
     let palette = palette();
     if attachment.is_image() && !attachment.is_spoiler() {
