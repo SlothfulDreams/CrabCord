@@ -138,12 +138,15 @@ impl Runner {
             let delay = Duration::from_millis(
                 (500 * 2u64.pow(failures.min(6))) + rand::random_range(0..1000),
             );
-            tokio::select! {
-                _ = tokio::time::sleep(delay) => {}
-                command = self.commands.recv() => {
-                    if matches!(command, None | Some(Command::Shutdown)) {
-                        return;
-                    }
+            // Commands sent meanwhile wait for the next connection.
+            let reconnect_at = tokio::time::Instant::now() + delay;
+            loop {
+                tokio::select! {
+                    _ = tokio::time::sleep_until(reconnect_at) => break,
+                    command = self.commands.recv() => match command {
+                        None | Some(Command::Shutdown) => return,
+                        Some(command) => self.enqueue(command),
+                    },
                 }
             }
         }
