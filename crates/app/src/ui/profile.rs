@@ -1,5 +1,7 @@
 //! The user profile card shown when clicking a name, avatar or mention.
 
+use std::rc::Rc;
+
 use crabcord_api::Snowflake;
 use crabcord_api::models::UserProfile;
 use gpui_kit::component::WindowExt as _;
@@ -7,6 +9,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::avatar::avatar;
+use super::markdown::{LinkTarget, MarkdownContext, render_markdown};
 use crate::session::{Session, on_tokio};
 use crate::theme::{hex, palette};
 
@@ -123,6 +126,30 @@ impl Render for ProfileCard {
             })
             .unwrap_or_default();
 
+        // When they joined Discord (from their ID) and this server.
+        let date = |at: chrono::DateTime<chrono::Utc>| {
+            at.with_timezone(&chrono::Local)
+                .format("%b %-d, %Y")
+                .to_string()
+        };
+        let mut member_since = vec![format!("Discord: {}", date(self.user.created_at()))];
+        if let Some(guild) = self.guild.and_then(|g| store.guilds.get(&g))
+            && let Some(joined) = guild.members.get(&self.user).and_then(|m| m.joined_at)
+        {
+            member_since.push(format!("{}: {}", guild.properties.name, date(joined)));
+        }
+        let markdown = MarkdownContext {
+            store,
+            guild: self.guild,
+            id: format!("profile-{}", self.user).into(),
+            spoilers_revealed: false,
+            on_link: Rc::new(|target, _, cx| {
+                if let LinkTarget::Url(url) = target {
+                    cx.open_url(&url);
+                }
+            }),
+        };
+
         let section = |title: &'static str| {
             div()
                 .text_xs()
@@ -194,9 +221,19 @@ impl Render for ProfileCard {
                                 .flex_col()
                                 .gap_1()
                                 .child(section("ABOUT ME"))
-                                .child(div().text_sm().child(bio)),
+                                .child(div().text_sm().child(render_markdown(&bio, &markdown, cx))),
                         )
                     })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(section("MEMBER SINCE"))
+                            .children(member_since.into_iter().map(|line| {
+                                div().text_sm().text_color(palette.text_muted).child(line)
+                            })),
+                    )
                     .when(!roles.is_empty(), |s| {
                         s.child(
                             div()
