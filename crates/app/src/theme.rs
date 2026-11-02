@@ -48,6 +48,40 @@ pub fn font_fallbacks() -> FontFallbacks {
     FALLBACKS.clone()
 }
 
+/// Works out which installed faces match the fonts and weights the UI uses,
+/// off the main thread while the gateway connects. Done on demand, each match
+/// scans every installed face and stalls the first frame that needs it.
+pub fn prewarm_fonts(cx: &App) {
+    let theme = gpui_kit::component::ActiveTheme::theme(cx);
+    let fallbacks = Some(font_fallbacks());
+    let ui = |weight, style| Font {
+        family: theme.font_family.clone(),
+        features: FontFeatures::default(),
+        fallbacks: fallbacks.clone(),
+        weight,
+        style,
+    };
+    let mut fonts: Vec<Font> = [
+        FontWeight::NORMAL,
+        FontWeight::MEDIUM,
+        FontWeight::SEMIBOLD,
+        FontWeight::BOLD,
+    ]
+    .into_iter()
+    .map(|weight| ui(weight, FontStyle::Normal))
+    .collect();
+    fonts.push(ui(FontWeight::NORMAL, FontStyle::Italic));
+    for family in [theme.mono_font_family.clone(), EMOJI_FONT.into()] {
+        fonts.push(Font {
+            family,
+            ..ui(FontWeight::NORMAL, FontStyle::Normal)
+        });
+    }
+    let text_system = cx.text_system().clone();
+    cx.background_spawn(async move { text_system.prewarm_fonts(&fonts) })
+        .detach();
+}
+
 /// The CJK family for the locale, as the text system would pick it. Besides
 /// Chinese, Japanese and Korean text it covers the full-width punctuation
 /// (`｜`, `・`) common in server and channel names.

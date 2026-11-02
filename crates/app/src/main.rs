@@ -56,6 +56,7 @@ fn main() {
             app_settings.theme.apply(cx);
             cx.set_global(app_settings);
             cx.set_http_client(Arc::new(media_http::MediaHttpClient::new()));
+            theme::prewarm_fonts(cx);
 
             let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
             let options = WindowOptions {
