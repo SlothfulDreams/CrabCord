@@ -2379,22 +2379,26 @@ fn render_attachment(attachment: &Attachment) -> AnyElement {
 /// Stickers render as images; Lottie stickers (vector animations) show
 /// their name instead.
 fn render_sticker(sticker: &StickerItem) -> AnyElement {
-    let palette = palette();
     if sticker.format_type == StickerItem::FORMAT_LOTTIE {
-        return div()
-            .p_2()
-            .rounded_md()
-            .bg(palette.sidebar)
-            .text_sm()
-            .text_color(palette.text_muted)
-            .child(format!("Sticker: {}", sticker.name))
-            .into_any_element();
+        // Drawn on the CPU at the window's scale, then played like a GIF.
+        let source = (
+            sticker.url(STICKER_SIZE),
+            (STICKER_SIZE * IMAGE_SCALE.load(Ordering::Relaxed)) as u16,
+        );
+        return img(ImageSource::Custom(Arc::new(move |window, cx| {
+            window.use_asset::<crate::lottie::LottieSticker>(&source, cx)
+        })))
+        .size(px(STICKER_SIZE as f32))
+        .into_any_element();
     }
     img(sticker.url(320))
         .size(px(160.))
         .object_fit(ObjectFit::Contain)
         .into_any_element()
 }
+
+/// Stickers are drawn this many points square.
+const STICKER_SIZE: u32 = 160;
 
 fn render_reaction(reaction: &Reaction) -> Div {
     let palette = palette();
