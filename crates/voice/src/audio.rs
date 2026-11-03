@@ -40,6 +40,8 @@ pub struct AudioControl {
     pub deafened: AtomicBool,
     pub push_to_talk: AtomicBool,
     pub ptt_active: AtomicBool,
+    /// In a stage's audience, where your microphone stays silent.
+    pub suppressed: AtomicBool,
     input_volume: AtomicU32,
     output_volume: AtomicU32,
     vad_threshold_db: AtomicU32,
@@ -55,6 +57,7 @@ impl Default for AudioControl {
             deafened: AtomicBool::new(false),
             push_to_talk: AtomicBool::new(false),
             ptt_active: AtomicBool::new(false),
+            suppressed: AtomicBool::new(false),
             input_volume: AtomicU32::new(1f32.to_bits()),
             output_volume: AtomicU32::new(1f32.to_bits()),
             vad_threshold_db: AtomicU32::new((-50f32).to_bits()),
@@ -112,6 +115,7 @@ impl AudioControl {
     fn transmitting(&self) -> bool {
         !self.muted.load(Ordering::Relaxed)
             && !self.deafened.load(Ordering::Relaxed)
+            && !self.suppressed.load(Ordering::Relaxed)
             && (!self.push_to_talk.load(Ordering::Relaxed)
                 || self.ptt_active.load(Ordering::Relaxed))
     }

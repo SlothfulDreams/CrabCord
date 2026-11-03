@@ -103,6 +103,8 @@ pub struct Store {
     pub typing: HashMap<Snowflake, Vec<(Snowflake, DateTime<Utc>)>>,
     /// Voice states for DM calls, keyed by user.
     pub private_voice_states: HashMap<Snowflake, VoiceState>,
+    /// Live stages, by stage channel.
+    pub stage_instances: HashMap<Snowflake, StageInstance>,
     pub settings: UserSettings,
     /// The member sidebar of the channel last subscribed to in each guild.
     pub member_lists: HashMap<Snowflake, MemberList>,
@@ -311,6 +313,15 @@ impl Store {
                 Change::Messages(event.channel_id)
             }
             Event::PollVoteAdd(event) => self.on_poll_vote(&event, 1),
+            Event::StageInstanceCreate(stage) | Event::StageInstanceUpdate(stage) => {
+                let guild = stage.guild_id;
+                self.stage_instances.insert(stage.channel_id, stage);
+                Change::Guild(guild)
+            }
+            Event::StageInstanceDelete(stage) => {
+                self.stage_instances.remove(&stage.channel_id);
+                Change::Guild(stage.guild_id)
+            }
             Event::PollVoteRemove(event) => self.on_poll_vote(&event, -1),
             Event::ReactionAddMany(event) => {
                 let my_id = self.my_id();
@@ -571,6 +582,9 @@ impl Store {
                 guild_id: Some(id),
                 ..state
             });
+        }
+        for stage in guild.stage_instances {
+            self.stage_instances.insert(stage.channel_id, stage);
         }
     }
 

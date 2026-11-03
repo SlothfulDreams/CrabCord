@@ -427,6 +427,45 @@ impl Client {
             .await
     }
 
+    /// Changes your own voice state in a stage (`user` None) or someone
+    /// else's, as a moderator: `suppress` and `request_to_speak_timestamp`.
+    pub async fn update_stage_voice_state(
+        &self,
+        guild: Snowflake,
+        user: Option<Snowflake>,
+        body: serde_json::Value,
+    ) -> Result<()> {
+        let who = user.map_or_else(|| "@me".to_owned(), |u| u.to_string());
+        self.send_json_discard(
+            Method::PATCH,
+            &format!("/guilds/{guild}/voice-states/{who}"),
+            body,
+        )
+        .await
+    }
+
+    /// Starts a stage in `channel` about `topic`, for the server only.
+    pub async fn start_stage(&self, channel: Snowflake, topic: &str) -> Result<()> {
+        const GUILD_ONLY: u8 = 2;
+        self.send_json_discard(
+            Method::POST,
+            "/stage-instances",
+            serde_json::json!({
+                "channel_id": channel.to_string(),
+                "topic": topic,
+                "privacy_level": GUILD_ONLY,
+                "guild_scheduled_event_id": null,
+                "send_start_notification": false,
+            }),
+        )
+        .await
+    }
+
+    pub async fn end_stage(&self, channel: Snowflake) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/stage-instances/{channel}"))
+            .await
+    }
+
     /// Sends an interaction built by [`crate::interactions`]. Discord
     /// answers on the gateway with INTERACTION_SUCCESS or _FAILURE.
     pub async fn interact(&self, body: serde_json::Value) -> Result<()> {

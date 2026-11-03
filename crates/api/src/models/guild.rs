@@ -87,10 +87,21 @@ pub struct GatewayGuild {
     pub stickers: Vec<Sticker>,
     pub members: Vec<Member>,
     pub voice_states: Vec<VoiceState>,
-    pub stage_instances: Vec<serde_json::Value>,
+    pub stage_instances: Vec<StageInstance>,
     pub guild_scheduled_events: Vec<serde_json::Value>,
     pub data_mode: Option<String>,
     pub partial_updates: Option<PartialGuildUpdates>,
+}
+
+/// A live stage: a stage channel with a topic, hosted by its speakers.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StageInstance {
+    pub id: Snowflake,
+    pub guild_id: Snowflake,
+    pub channel_id: Snowflake,
+    pub topic: String,
+    pub privacy_level: u8,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

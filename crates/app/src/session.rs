@@ -97,6 +97,22 @@ pub enum SessionEvent {
     OpenModal(Arc<crabcord_gateway::InteractionModal>),
 }
 
+/// Things to do on a stage.
+#[derive(Debug, Clone, Copy)]
+pub enum StageAction {
+    /// Raise your hand.
+    RequestToSpeak,
+    LowerHand,
+    /// Become a speaker: accepting an invitation, or as a moderator.
+    Speak,
+    /// Go back to the audience, or turn an invitation down.
+    Listen,
+    /// Invite someone to speak (moderators).
+    Invite(Snowflake),
+    /// Move a speaker to the audience, or dismiss a request (moderators).
+    SendToAudience(Snowflake),
+}
+
 /// A component interaction sent from this session, until Discord answers.
 #[derive(Debug, Clone)]
 struct PendingInteraction {
@@ -998,6 +1014,70 @@ impl Session {
         self.fire(cx, |client| async move { client.interact(body).await });
     }
 
+    /// Asks to speak on a stage, answers an invitation, or (as a stage
+    /// moderator) brings someone up or sends them back to the audience.
+    pub fn stage(&mut self, channel: Snowflake, action: StageAction, cx: &mut Context<Self>) {
+        let Some(guild) = self.store.channels.get(&channel).and_then(|c| c.guild_id) else {
+            return;
+        };
+        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let channel_id = channel.to_string();
+        let (user, body) = match action {
+            StageAction::RequestToSpeak => (
+                None,
+                serde_json::json!({ "request_to_speak_timestamp": now, "channel_id": channel_id }),
+            ),
+            StageAction::LowerHand => (
+                None,
+                serde_json::json!({ "request_to_speak_timestamp": null, "channel_id": channel_id }),
+            ),
+            StageAction::Speak => (
+                None,
+                serde_json::json!({
+                    "suppress": false,
+                    "request_to_speak_timestamp": null,
+                    "channel_id": channel_id,
+                }),
+            ),
+            StageAction::Listen => (
+                None,
+                serde_json::json!({
+                    "suppress": true,
+                    "request_to_speak_timestamp": null,
+                    "channel_id": channel_id,
+                }),
+            ),
+            StageAction::Invite(user) => (
+                Some(user),
+                serde_json::json!({
+                    "suppress": false,
+                    "request_to_speak_timestamp": now,
+                    "channel_id": channel_id,
+                }),
+            ),
+            StageAction::SendToAudience(user) => (
+                Some(user),
+                serde_json::json!({ "suppress": true, "channel_id": channel_id }),
+            ),
+        };
+        self.fire(cx, move |client| async move {
+            client.update_stage_voice_state(guild, user, body).await
+        });
+    }
+
+    /// Starts a stage in `channel`, or ends it with `topic` None.
+    pub fn set_stage(&mut self, channel: Snowflake, topic: Option<String>, cx: &mut Context<Self>) {
+        match topic {
+            Some(topic) => self.fire(cx, move |client| async move {
+                client.start_stage(channel, &topic).await
+            }),
+            None => self.fire(
+                cx,
+                move |client| async move { client.end_stage(channel).await },
+            ),
+        }
+    }
+
     /// Votes for `answers` on a poll (none takes the vote back). The counts
     /// change straight away, as in Discord, and change back if the vote
     /// is refused.
@@ -1270,6 +1350,15 @@ impl Session {
         let Some(call) = &mut self.voice else {
             return;
         };
+        if let Event::VoiceStateUpdate(state) = event
+            && state.user_id == me
+        {
+            // In a stage's audience the microphone stays silent.
+            self.voice_settings
+                .control
+                .suppressed
+                .store(state.suppress, std::sync::atomic::Ordering::Relaxed);
+        }
         match event {
             Event::VoiceStateUpdate(state) if state.user_id == me => match state.channel_id {
                 Some(channel) if channel == call.channel_id => {
