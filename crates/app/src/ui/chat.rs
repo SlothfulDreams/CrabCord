@@ -2383,17 +2383,16 @@ fn render_attachment(attachment: &Attachment) -> AnyElement {
         .into_any_element()
 }
 
-/// Stickers render as images; Lottie stickers (vector animations) show
-/// their name instead.
+/// Stickers render as images; Lottie stickers (vector animations) are
+/// drawn on the CPU at the window's scale, then played like a GIF.
 fn render_sticker(sticker: &StickerItem) -> AnyElement {
     if sticker.format_type == StickerItem::FORMAT_LOTTIE {
-        // Drawn on the CPU at the window's scale, then played like a GIF.
         let source = (
             sticker.url(STICKER_SIZE),
             (STICKER_SIZE * IMAGE_SCALE.load(Ordering::Relaxed)) as u16,
         );
         return img(ImageSource::Custom(Arc::new(move |window, cx| {
-            window.use_asset::<crate::lottie::LottieSticker>(&source, cx)
+            crate::lottie::use_sticker(&source, window, cx)
         })))
         .size(px(STICKER_SIZE as f32))
         .into_any_element();

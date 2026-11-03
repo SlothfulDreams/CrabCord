@@ -4,9 +4,11 @@
 use std::str::FromStr as _;
 
 use anyhow::Context as _;
+use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use gpui_kit::{App, Asset, ImageCacheError, RenderImage};
+use gpui_kit::{App, Asset, Global, ImageCacheError, RenderImage, Window};
 use velato::{Composition, RenderSink, Renderer, model};
 use vello_cpu::kurbo::{Affine, BezPath, Shape};
 use vello_cpu::peniko::{BlendMode, Brush, ImageAlphaType};
@@ -18,8 +20,50 @@ const MAX_FPS: f64 = 30.0;
 /// Path flattening accuracy, in pixels.
 const TOLERANCE: f64 = 0.1;
 
+/// Lottie stickers kept drawn at once. Each is tens of megabytes of
+/// frames, and GPUI keeps an asset until it's removed.
+const KEEP: usize = 8;
+
+/// How long a sticker goes undrawn before it can be freed. Stickers on
+/// screen redraw with every frame of their animation.
+const IDLE: Duration = Duration::from_secs(10);
+
 /// A Lottie sticker at a size in pixels, as an animated image.
 pub struct LottieSticker;
+
+/// When each loaded sticker was last drawn.
+#[derive(Default)]
+struct Drawn(HashMap<(String, u16), Instant>);
+
+impl Global for Drawn {}
+
+/// The sticker's frames, loading them if needed. Once more than [`KEEP`]
+/// are held, those not drawn for [`IDLE`] are freed.
+pub fn use_sticker(
+    source: &(String, u16),
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
+    let image = window.use_asset::<LottieSticker>(source, cx);
+    let now = Instant::now();
+    let drawn = &mut cx.default_global::<Drawn>().0;
+    drawn.insert(source.clone(), now);
+    if drawn.len() > KEEP {
+        let idle: Vec<_> = drawn
+            .iter()
+            .filter(|(_, at)| now.duration_since(**at) > IDLE)
+            .map(|(source, _)| source.clone())
+            .collect();
+        for source in idle {
+            cx.default_global::<Drawn>().0.remove(&source);
+            if let Some(Ok(frames)) = cx.fetch_asset::<LottieSticker>(&source) {
+                cx.drop_image(frames, Some(window));
+            }
+            cx.remove_asset::<LottieSticker>(&source);
+        }
+    }
+    image
+}
 
 impl Asset for LottieSticker {
     /// The JSON's URL and the side length to draw at.
