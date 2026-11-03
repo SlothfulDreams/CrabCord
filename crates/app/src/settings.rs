@@ -61,7 +61,9 @@ fn discord_dark(theme: &mut gpui_kit::component::Theme) {
 
     theme.background = palette.chat;
     theme.foreground = palette.text;
-    theme.border = grey(0.12);
+    // gpui-kit's menu separators are 2px; at 8% they read like Discord's
+    // 1px 12% lines, and 1px outlines stay visible.
+    theme.border = grey(0.08);
     theme.input = grey(0.2);
     theme.ring = brand;
     theme.caret = palette.text;
