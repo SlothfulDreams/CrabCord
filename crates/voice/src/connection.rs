@@ -449,6 +449,20 @@ async fn run(
     let mut seq_ack: i64 = -1;
     let mut remote = RemoteStreams::default();
     let mut outgoing_video = OutgoingVideo::new(&layers);
+    // The server drops connections that send or receive media before
+    // announcing both; listeners such as Go Live viewers never would.
+    send_json(
+        &mut socket,
+        op::SPEAKING,
+        json!({ "speaking": 0, "delay": 0, "ssrc": ssrc }),
+    )
+    .await?;
+    send_json(
+        &mut socket,
+        op::VIDEO,
+        simulcast::video_payload(ssrc, &layers, false, info.go_live),
+    )
+    .await?;
     send_json(
         &mut socket,
         op::MEDIA_SINK_WANTS,
