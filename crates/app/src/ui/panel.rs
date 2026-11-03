@@ -268,8 +268,7 @@ impl MessagePanel {
             });
         let name_color = guild
             .and_then(|g| store.member_color(g, message.author.id))
-            .map(hex)
-            .unwrap_or(palette.text);
+            .map_or(palette.text, hex);
         let pictures: Vec<&Attachment> = message
             .attachments
             .iter()

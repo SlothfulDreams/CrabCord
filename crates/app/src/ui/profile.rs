@@ -113,7 +113,7 @@ impl Render for ProfileCard {
             .as_ref()
             .and_then(|p| p.user_profile.as_ref()?.pronouns.clone())
             .filter(|p| !p.is_empty());
-        let banner_color = user.accent_color.map(hex).unwrap_or(palette.accent);
+        let banner_color = user.accent_color.map_or(palette.accent, hex);
         let banner_url = user
             .banner
             .as_deref()
@@ -266,9 +266,10 @@ impl Render for ProfileCard {
                                             .gap_1()
                                             .text_xs()
                                             .child(
-                                                div().size(px(10.)).rounded_full().bg(color
-                                                    .map(hex)
-                                                    .unwrap_or(palette.text_faint)),
+                                                div()
+                                                    .size(px(10.))
+                                                    .rounded_full()
+                                                    .bg(color.map_or(palette.text_faint, hex)),
                                             )
                                             .child(name)
                                     }),

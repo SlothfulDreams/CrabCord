@@ -730,8 +730,7 @@ fn interaction_line(store: &Store, guild: Option<Snowflake>, message: &Message) 
         .unwrap_or_else(|| user.display_name().to_owned());
     let name_color = guild
         .and_then(|g| store.member_color(g, user.id))
-        .map(crate::theme::hex)
-        .unwrap_or(palette.text);
+        .map_or(palette.text, crate::theme::hex);
     let command = interaction
         .get("name")
         .and_then(|n| n.as_str())
@@ -1054,8 +1053,7 @@ impl ChatView {
         let author_id = message.author.id;
         let name_color = guild
             .and_then(|g| store.member_color(g, author_id))
-            .map(crate::theme::hex)
-            .unwrap_or(palette.text);
+            .map_or(palette.text, crate::theme::hex);
         let name = store.author_name(message);
         div()
             .flex()
@@ -1314,8 +1312,7 @@ impl ChatView {
         }
         let name_color = guild
             .and_then(|g| store.member_color(g, reply.author.id))
-            .map(crate::theme::hex)
-            .unwrap_or(palette.text);
+            .map_or(palette.text, crate::theme::hex);
         let text = crabcord_markdown::plain_text(&reply.content);
         let snippet: String = text
             .lines()

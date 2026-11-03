@@ -382,7 +382,7 @@ impl RailView {
                     if items.is_empty() {
                         continue;
                     }
-                    let folder_color = color.map(hex).unwrap_or(palette.accent);
+                    let folder_color = color.map_or(palette.accent, hex);
                     // Uncoloured folders get a neutral backing, which reads in
                     // both themes; tinting it with the accent turns pink in light.
                     let (closed_bg, open_bg) = match color {

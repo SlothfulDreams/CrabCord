@@ -25,8 +25,7 @@ impl Upload {
         Ok(Self {
             name: path
                 .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "file".to_owned()),
+                .map_or_else(|| "file".to_owned(), |n| n.to_string_lossy().into_owned()),
             data: std::fs::read(path)?,
             spoiler: false,
         })

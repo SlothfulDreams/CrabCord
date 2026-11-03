@@ -141,13 +141,11 @@ impl SettingsView {
         let email = me
             .email
             .clone()
-            .map(redact_email)
-            .unwrap_or_else(|| "Not set".to_owned());
+            .map_or_else(|| "Not set".to_owned(), redact_email);
         let phone = me
             .phone
             .as_deref()
-            .map(redact_phone)
-            .unwrap_or_else(|| "Not set".to_owned());
+            .map_or_else(|| "Not set".to_owned(), redact_phone);
         div()
             .flex()
             .flex_col()

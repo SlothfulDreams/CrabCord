@@ -14,13 +14,14 @@ pub fn render_embed(embed: &Embed, index: usize, cx: &MarkdownContext, app: &App
     // Bare image, GIF and video embeds show just the media.
     if matches!(kind, "image" | "gifv") || (kind == "video" && !has_text) {
         let media = embed.thumbnail.as_ref().or(embed.image.as_ref());
-        return media
-            .map(|media| render_media(media, 400, 300).into_any_element())
-            .unwrap_or_else(|| div().into_any_element());
+        return media.map_or_else(
+            || div().into_any_element(),
+            |media| render_media(media, 400, 300).into_any_element(),
+        );
     }
 
     let palette = palette();
-    let accent = embed.color.map(hex).unwrap_or(palette.divider);
+    let accent = embed.color.map_or(palette.divider, hex);
     // Video and article thumbnails are wide, so they go below the text
     // instead of beside it.
     let wide_thumbnail = matches!(kind, "video" | "article");
@@ -182,11 +183,10 @@ pub fn render_media(media: &EmbedMedia, max_w: u32, max_h: u32) -> impl IntoElem
     let palette = palette();
     let original = (media.width.unwrap_or(max_w), media.height.unwrap_or(max_h));
     let (w, h) = fit(original.0, original.1, max_w, max_h);
-    let url = media
-        .proxy_url
-        .as_deref()
-        .map(|proxy| proxied_image(proxy, (w, h), original))
-        .unwrap_or_else(|| media.url.clone());
+    let url = media.proxy_url.as_deref().map_or_else(
+        || media.url.clone(),
+        |proxy| proxied_image(proxy, (w, h), original),
+    );
     // The placeholder lives in the loading state, not on the image: a failed
     // image keeps the image's own style, and embeds often point at images
     // that are gone.

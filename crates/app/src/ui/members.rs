@@ -53,8 +53,7 @@ fn group_label(store: &Store, guild: Snowflake, id: &str, count: u32) -> String 
             .parse()
             .ok()
             .and_then(|role| store.guilds.get(&guild)?.roles.get(&Snowflake(role)))
-            .map(|role| role.name.clone())
-            .unwrap_or_else(|| "Members".to_owned()),
+            .map_or_else(|| "Members".to_owned(), |role| role.name.clone()),
     };
     format!("{} — {count}", name.to_uppercase())
 }
@@ -73,8 +72,7 @@ fn member_row(
     let offline = matches!(status, Status::Offline | Status::Invisible);
     let name_color = guild
         .and_then(|g| store.member_color(g, user))
-        .map(hex)
-        .unwrap_or(palette.text_muted);
+        .map_or(palette.text_muted, hex);
     // Animated avatars play while hovered, as in Discord.
     let url = store
         .user(user)

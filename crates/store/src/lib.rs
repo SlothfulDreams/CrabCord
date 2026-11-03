@@ -984,9 +984,10 @@ impl Store {
         {
             return friend_nick;
         }
-        self.user(user)
-            .map(|u| u.display_name().to_owned())
-            .unwrap_or_else(|| "Unknown User".to_owned())
+        self.user(user).map_or_else(
+            || "Unknown User".to_owned(),
+            |u| u.display_name().to_owned(),
+        )
     }
 
     /// The name shown for a message's author. Webhooks name each message
