@@ -12,12 +12,20 @@ use crate::audio::{Resampler, SAMPLE_RATE, StreamThread, find_device};
 /// The longest Opus frame, 120 ms at 48 kHz, per channel.
 const MAX_FRAME: usize = 5760;
 
-/// The Opus packets in an Ogg stream, in order.
-fn ogg_packets(bytes: &[u8]) -> Vec<Vec<u8>> {
+/// The packets in an Ogg stream, in order, and the last page's granule
+/// position: for Opus, the samples decoded by the end, pre-skip included.
+fn ogg_packets(bytes: &[u8]) -> (Vec<Vec<u8>>, Option<u64>) {
     let mut packets = Vec::new();
     let mut packet = Vec::new();
+    let mut end = None;
     let mut rest = bytes;
     while rest.len() >= 27 && rest.starts_with(b"OggS") {
+        let mut granule = [0; 8];
+        granule.copy_from_slice(&rest[6..14]);
+        // All ones: no packet finishes on this page.
+        end = Some(u64::from_le_bytes(granule))
+            .filter(|&g| g != u64::MAX)
+            .or(end);
         let segments = usize::from(rest[26]);
         let Some(table) = rest.get(27..27 + segments) else {
             break;
@@ -26,7 +34,7 @@ fn ogg_packets(bytes: &[u8]) -> Vec<Vec<u8>> {
         for &length in table {
             let length = usize::from(length);
             let Some(segment) = data.get(..length) else {
-                return packets;
+                return (packets, end);
             };
             packet.extend_from_slice(segment);
             data = &data[length..];
@@ -38,12 +46,12 @@ fn ogg_packets(bytes: &[u8]) -> Vec<Vec<u8>> {
         let used: usize = table.iter().map(|l| usize::from(*l)).sum();
         rest = &rest[27 + segments + used..];
     }
-    packets
+    (packets, end)
 }
 
 /// Decodes an Ogg Opus file to mono samples at 48 kHz.
 pub fn decode(bytes: &[u8]) -> Result<Vec<f32>, VoiceError> {
-    let packets = ogg_packets(bytes);
+    let (packets, end) = ogg_packets(bytes);
     let head = packets
         .first()
         .filter(|p| p.starts_with(b"OpusHead") && p.len() >= 19)
@@ -69,6 +77,14 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<f32>, VoiceError> {
                 .chunks(channels)
                 .map(|f| f.iter().sum::<f32>() / channels as f32),
         );
+    }
+    // The last page marks where the clip ends; past it is encoder padding.
+    // A position inside the pre-skip can't be right, so it's ignored.
+    if let Some(end) = end
+        .and_then(|end| usize::try_from(end).ok())
+        .filter(|&end| end >= pre_skip)
+    {
+        samples.truncate(end);
     }
     samples.drain(..pre_skip.min(samples.len()));
     Ok(samples)
@@ -294,7 +310,7 @@ mod tests {
         let long = vec![7u8; 300];
         let mut bytes = page(&[255], &long[..255]);
         bytes.extend(page(&[45, 3], &[&long[255..], &[1, 2, 3]].concat()));
-        let packets = ogg_packets(&bytes);
+        let (packets, _) = ogg_packets(&bytes);
         assert_eq!(packets, vec![long, vec![1, 2, 3]]);
     }
 }

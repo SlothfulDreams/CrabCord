@@ -93,7 +93,13 @@ pub fn encode(samples: &[f32]) -> Result<VoiceClip, VoiceError> {
     let mut packets = Vec::new();
     let mut out = [0u8; 1275];
     let mut frame = [0f32; FRAME_SAMPLES];
-    for chunk in samples.chunks(FRAME_SAMPLES) {
+    // Opus delays its output by `pre_skip` samples, so encode that much
+    // silence past the end to get the last of the clip out.
+    let frames = (samples.len() + usize::from(pre_skip)).div_ceil(FRAME_SAMPLES);
+    for index in 0..frames {
+        let chunk = samples
+            .get(index * FRAME_SAMPLES..)
+            .map_or(&[][..], |rest| &rest[..rest.len().min(FRAME_SAMPLES)]);
         frame[..chunk.len()].copy_from_slice(chunk);
         frame[chunk.len()..].fill(0.0);
         let length = encoder.encode_float(&frame, &mut out)?;
@@ -123,8 +129,9 @@ fn waveform(samples: &[f32]) -> Vec<u8> {
         .collect()
 }
 
-/// An Ogg Opus stream: the header, the tags, then the audio, with granule
-/// positions counting the 48 kHz samples decoded so far.
+/// An Ogg Opus stream: the header, the tags, then the audio. Each page's
+/// granule position counts the 48 kHz samples decoded by its end, pre-skip
+/// included; the last one marks where the clip ends, trimming the padding.
 fn ogg(packets: &[Vec<u8>], pre_skip: u16, total_samples: u64) -> Vec<u8> {
     let mut head = b"OpusHead".to_vec();
     head.push(1);
@@ -149,7 +156,7 @@ fn ogg(packets: &[Vec<u8>], pre_skip: u16, total_samples: u64) -> Vec<u8> {
     page(&mut out, 0, 0, &[&tags]);
 
     let end = u64::from(pre_skip) + total_samples;
-    let mut granule = u64::from(pre_skip);
+    let mut granule = 0;
     let mut pending: Vec<&[u8]> = Vec::new();
     let mut segments = 0;
     for (index, packet) in packets.iter().enumerate() {
@@ -221,17 +228,11 @@ mod tests {
     }
 
     #[test]
-    fn recorded_clips_decode_to_their_length() {
+    fn recorded_clips_decode_to_exactly_their_length() {
         let samples = tone(1.5);
         let clip = encode(&samples).unwrap();
         let decoded = crate::clip::decode(&clip.ogg).unwrap();
-        assert_eq!(
-            (
-                clip.duration_secs,
-                decoded.len().abs_diff(samples.len()) < FRAME_SAMPLES
-            ),
-            (1.5, true)
-        );
+        assert_eq!((clip.duration_secs, decoded.len()), (1.5, samples.len()));
     }
 
     #[test]
