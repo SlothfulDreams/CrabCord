@@ -214,6 +214,42 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// The soundboard: sounds to play to the call, grouped by server.
+fn soundboard_button(session: &Entity<Session>) -> AnyElement {
+    let session = session.clone();
+    Button::new("soundboard")
+        .ghost()
+        .icon(Icon::new(IconName::Music))
+        .tooltip("Soundboard")
+        .dropdown_menu_with_anchor(Anchor::BottomRight, move |mut menu, _, cx| {
+            let groups = session.update(cx, |s, cx| s.soundboard(cx));
+            if groups.is_empty() {
+                return menu.item(PopupMenuItem::new("Loading sounds…").disabled(true));
+            }
+            for (index, (name, sounds)) in groups.into_iter().enumerate() {
+                if index > 0 {
+                    menu = menu.separator();
+                }
+                menu = menu.label(name);
+                for sound in sounds {
+                    let label = match &sound.emoji_name {
+                        Some(emoji) if sound.emoji_id.is_none() => {
+                            format!("{emoji}  {}", sound.name)
+                        }
+                        _ => sound.name.clone(),
+                    };
+                    let session = session.clone();
+                    menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                        let sound = sound.clone();
+                        session.update(cx, |s, cx| s.send_sound(sound, cx));
+                    }));
+                }
+            }
+            menu.max_h(px(420.)).scrollable(true)
+        })
+        .into_any_element()
+}
+
 /// Camera / screen share menu, or a stop button while sending.
 fn video_button(session: &Entity<Session>, sending: bool) -> AnyElement {
     let palette = palette();
@@ -264,6 +300,9 @@ fn render_voice_panel(session: &Entity<Session>, cx: &App) -> Option<impl IntoEl
     let call = state.voice.as_ref()?;
     let store = &state.store;
     let channel = store.channels.get(&call.channel_id);
+    let can_use_soundboard = store
+        .permissions_in(call.channel_id)
+        .contains(crabcord_api::Permissions::USE_SOUNDBOARD);
     let location = match (channel, call.guild_id.and_then(|g| store.guilds.get(&g))) {
         (Some(channel), Some(guild)) => format!(
             "{} / {}",
@@ -328,6 +367,7 @@ fn render_voice_panel(session: &Entity<Session>, cx: &App) -> Option<impl IntoEl
                             .child(location),
                     ),
             )
+            .when(can_use_soundboard, |s| s.child(soundboard_button(session)))
             .child(video_button(session, call.video_source.is_some()))
             .child(
                 icon_button(

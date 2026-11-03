@@ -62,6 +62,8 @@ pub enum Command {
         limit: u32,
         presences: bool,
     },
+    /// Opcode 31: answered with a SOUNDBOARD_SOUNDS event per guild.
+    RequestSoundboardSounds(Vec<Snowflake>),
     /// Opcode 37: subscribe to typing, activities, threads and member list
     /// ranges for guilds the user is looking at.
     SubscribeGuilds(HashMap<Snowflake, GuildSubscription>),
@@ -127,6 +129,10 @@ impl Command {
                 }
                 json!({ "op": 8, "d": d })
             }
+            Self::RequestSoundboardSounds(guild_ids) => json!({
+                "op": 31,
+                "d": { "guild_ids": guild_ids },
+            }),
             Self::SubscribeGuilds(subscriptions) => json!({
                 "op": 37,
                 "d": { "subscriptions": subscriptions },

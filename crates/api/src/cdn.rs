@@ -24,6 +24,11 @@ pub fn user_avatar(user: Snowflake, hash: &str, size: u32, animate: bool) -> Str
     )
 }
 
+/// A soundboard sound's audio file (MP3 or Ogg Vorbis).
+pub fn soundboard_sound(sound: Snowflake) -> String {
+    format!("{CDN_BASE}/soundboard-sounds/{sound}")
+}
+
 pub fn default_avatar(index: u64) -> String {
     format!("{CDN_BASE}/embed/avatars/{index}.png")
 }

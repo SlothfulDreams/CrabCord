@@ -93,6 +93,21 @@ pub struct GatewayGuild {
     pub partial_updates: Option<PartialGuildUpdates>,
 }
 
+/// A sound on the soundboard: one of Discord's defaults, or a server's.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SoundboardSound {
+    pub sound_id: Snowflake,
+    pub name: String,
+    /// 0 to 1.
+    pub volume: f32,
+    pub emoji_id: Option<Snowflake>,
+    pub emoji_name: Option<String>,
+    /// None for Discord's default sounds.
+    pub guild_id: Option<Snowflake>,
+    pub available: bool,
+}
+
 /// A live stage: a stage channel with a topic, hosted by its speakers.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]

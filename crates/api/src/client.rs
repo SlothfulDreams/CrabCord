@@ -444,6 +444,33 @@ impl Client {
         .await
     }
 
+    /// Discord's built-in soundboard sounds.
+    pub async fn default_sounds(&self) -> Result<Vec<crate::models::SoundboardSound>> {
+        self.get("/soundboard-default-sounds").await
+    }
+
+    /// Plays `sound` to everyone in the call in `channel`.
+    pub async fn send_sound(
+        &self,
+        channel: Snowflake,
+        sound: &crate::models::SoundboardSound,
+    ) -> Result<()> {
+        let mut body = serde_json::json!({
+            "sound_id": sound.sound_id.to_string(),
+            "emoji_id": sound.emoji_id.map(|e| e.to_string()),
+            "emoji_name": sound.emoji_name,
+        });
+        if let Some(guild) = sound.guild_id {
+            body["source_guild_id"] = guild.to_string().into();
+        }
+        self.send_json_discard(
+            Method::POST,
+            &format!("/channels/{channel}/send-soundboard-sound"),
+            body,
+        )
+        .await
+    }
+
     /// Starts a stage in `channel` about `topic`, for the server only.
     pub async fn start_stage(&self, channel: Snowflake, topic: &str) -> Result<()> {
         const GUILD_ONLY: u8 = 2;

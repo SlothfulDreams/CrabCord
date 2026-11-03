@@ -244,6 +244,35 @@ pub struct ModalApplication {
     pub icon: Option<String>,
 }
 
+/// SOUNDBOARD_SOUNDS: a guild's sounds, after Request Soundboard Sounds.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct GuildSoundboardSounds {
+    pub guild_id: Snowflake,
+    pub soundboard_sounds: Vec<SoundboardSound>,
+}
+
+/// GUILD_SOUNDBOARD_SOUND_DELETE.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct SoundboardSoundDelete {
+    pub guild_id: Snowflake,
+    pub sound_id: Snowflake,
+}
+
+/// VOICE_CHANNEL_EFFECT_SEND: someone in your call played a sound or sent
+/// an emoji effect.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct VoiceChannelEffect {
+    pub channel_id: Snowflake,
+    pub guild_id: Option<Snowflake>,
+    pub user_id: Snowflake,
+    pub sound_id: Option<Snowflake>,
+    /// 0 to 1.
+    pub sound_volume: Option<f32>,
+}
+
 /// MESSAGE_POLL_VOTE_ADD and MESSAGE_POLL_VOTE_REMOVE: one per answer.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
@@ -405,6 +434,11 @@ pub enum Event {
     MessageAck(MessageAck),
     ReactionAdd(ReactionEvent),
     PollVoteAdd(PollVoteEvent),
+    SoundboardSounds(GuildSoundboardSounds),
+    SoundboardSoundCreate(SoundboardSound),
+    SoundboardSoundUpdate(SoundboardSound),
+    SoundboardSoundDelete(SoundboardSoundDelete),
+    VoiceChannelEffectSend(VoiceChannelEffect),
     StageInstanceCreate(StageInstance),
     StageInstanceUpdate(StageInstance),
     StageInstanceDelete(StageInstance),
@@ -469,6 +503,11 @@ impl Event {
             "MESSAGE_ACK" => Self::MessageAck(de(&data)?),
             "MESSAGE_REACTION_ADD" => Self::ReactionAdd(de(&data)?),
             "MESSAGE_POLL_VOTE_ADD" => Self::PollVoteAdd(de(&data)?),
+            "SOUNDBOARD_SOUNDS" => Self::SoundboardSounds(de(&data)?),
+            "GUILD_SOUNDBOARD_SOUND_CREATE" => Self::SoundboardSoundCreate(de(&data)?),
+            "GUILD_SOUNDBOARD_SOUND_UPDATE" => Self::SoundboardSoundUpdate(de(&data)?),
+            "GUILD_SOUNDBOARD_SOUND_DELETE" => Self::SoundboardSoundDelete(de(&data)?),
+            "VOICE_CHANNEL_EFFECT_SEND" => Self::VoiceChannelEffectSend(de(&data)?),
             "STAGE_INSTANCE_CREATE" => Self::StageInstanceCreate(de(&data)?),
             "STAGE_INSTANCE_UPDATE" => Self::StageInstanceUpdate(de(&data)?),
             "STAGE_INSTANCE_DELETE" => Self::StageInstanceDelete(de(&data)?),

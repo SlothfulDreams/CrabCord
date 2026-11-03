@@ -75,6 +75,64 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<f32>, VoiceError> {
     Ok(samples)
 }
 
+/// Decodes a soundboard sound (MP3 or Ogg Vorbis) to mono samples at
+/// 48 kHz.
+pub fn decode_sound(bytes: Vec<u8>) -> Result<Vec<f32>, VoiceError> {
+    use symphonia::core::codecs::audio::AudioDecoderOptions;
+    use symphonia::core::formats::probe::Hint;
+    use symphonia::core::formats::{FormatOptions, TrackType};
+    use symphonia::core::io::MediaSourceStream;
+    use symphonia::core::meta::MetadataOptions;
+
+    let unreadable =
+        |err: &dyn std::fmt::Display| VoiceError::Capture(format!("unreadable sound: {err}"));
+    let source = MediaSourceStream::new(Box::new(std::io::Cursor::new(bytes)), Default::default());
+    let mut format = symphonia::default::get_probe()
+        .probe(
+            &Hint::new(),
+            source,
+            FormatOptions::default(),
+            MetadataOptions::default(),
+        )
+        .map_err(|e| unreadable(&e))?;
+    let track = format
+        .default_track(TrackType::Audio)
+        .ok_or_else(|| unreadable(&"no audio track"))?;
+    let track_id = track.id;
+    let params = track
+        .codec_params
+        .as_ref()
+        .and_then(|p| p.audio())
+        .ok_or_else(|| unreadable(&"no audio codec"))?;
+    let mut decoder = symphonia::default::get_codecs()
+        .make_audio_decoder(params, &AudioDecoderOptions::default())
+        .map_err(|e| unreadable(&e))?;
+    let mut mono = Vec::new();
+    let mut rate = SAMPLE_RATE;
+    let mut interleaved: Vec<f32> = Vec::new();
+    while let Ok(Some(packet)) = format.next_packet() {
+        if packet.track_id != track_id {
+            continue;
+        }
+        let Ok(decoded) = decoder.decode(&packet) else {
+            continue;
+        };
+        let spec = decoded.spec();
+        rate = spec.rate();
+        let channels = spec.channels().count().max(1);
+        interleaved.resize(decoded.samples_interleaved(), 0.0);
+        decoded.copy_to_slice_interleaved(&mut interleaved);
+        mono.extend(
+            interleaved
+                .chunks(channels)
+                .map(|f| f.iter().sum::<f32>() / channels as f32),
+        );
+    }
+    let mut samples = Vec::with_capacity(mono.len());
+    Resampler::new(rate, SAMPLE_RATE).process(&mono, &mut samples);
+    Ok(samples)
+}
+
 /// A voice message playing on the speakers; stops when dropped.
 pub struct ClipPlayer {
     stop: Arc<AtomicBool>,

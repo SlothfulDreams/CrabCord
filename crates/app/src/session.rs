@@ -12,7 +12,7 @@ use chrono::{DateTime, Utc};
 use crabcord_api::commands::CommandEntry;
 use crabcord_api::interactions::{ComponentUse, InteractionTarget};
 use crabcord_api::models::{
-    Activity, ActivityType, Invite, Message, PartialEmoji, Status, UserProfile,
+    Activity, ActivityType, Invite, Message, PartialEmoji, SoundboardSound, Status, UserProfile,
 };
 use crabcord_api::{Anchor, Client, CreateMessage, MessagesQuery, Snowflake};
 use crabcord_gateway::{Command, Event, Gateway, GatewayEvent, GuildSubscription};
@@ -195,6 +195,15 @@ pub struct Session {
     command_indexes: HashMap<String, Rc<Vec<CommandEntry>>>,
     /// Index scopes being fetched.
     fetching_indexes: HashSet<String>,
+    /// Discord's built-in sounds, once fetched.
+    default_sounds: Option<Arc<Vec<SoundboardSound>>>,
+    /// Server soundboards, by guild, and whether they've been asked for.
+    guild_sounds: HashMap<Snowflake, Vec<SoundboardSound>>,
+    sounds_requested: bool,
+    /// Sounds decoded for playing, by sound ID.
+    decoded_sounds: HashMap<Snowflake, Arc<[f32]>>,
+    /// Sounds playing on the speakers right now.
+    playing_sounds: Vec<crabcord_voice::clip::ClipPlayer>,
     /// Component interactions waiting on Discord, by nonce.
     pending_interactions: HashMap<String, PendingInteraction>,
     /// Messages whose last component interaction failed.
@@ -291,6 +300,11 @@ impl Session {
             invites: HashMap::new(),
             command_indexes: HashMap::new(),
             fetching_indexes: HashSet::new(),
+            default_sounds: None,
+            guild_sounds: HashMap::new(),
+            sounds_requested: false,
+            decoded_sounds: HashMap::new(),
+            playing_sounds: Vec::new(),
             pending_interactions: HashMap::new(),
             failed_interactions: HashSet::new(),
             profiles: HashMap::new(),
@@ -319,6 +333,24 @@ impl Session {
 
     fn handle_dispatch(&mut self, event: Event, cx: &mut Context<Self>) {
         match &event {
+            Event::SoundboardSounds(update) => {
+                self.guild_sounds
+                    .insert(update.guild_id, update.soundboard_sounds.clone());
+            }
+            Event::SoundboardSoundCreate(sound) | Event::SoundboardSoundUpdate(sound) => {
+                if let Some(guild) = sound.guild_id {
+                    let sounds = self.guild_sounds.entry(guild).or_default();
+                    sounds.retain(|s| s.sound_id != sound.sound_id);
+                    sounds.push(sound.clone());
+                }
+                self.decoded_sounds.remove(&sound.sound_id);
+            }
+            Event::SoundboardSoundDelete(deleted) => {
+                if let Some(sounds) = self.guild_sounds.get_mut(&deleted.guild_id) {
+                    sounds.retain(|s| s.sound_id != deleted.sound_id);
+                }
+            }
+            Event::VoiceChannelEffectSend(effect) => self.on_voice_effect(effect, cx),
             Event::InteractionSuccess(status) => self.settle_interaction(status, false, cx),
             Event::InteractionFailure(status) => self.settle_interaction(status, true, cx),
             Event::InteractionModalCreate(modal) => {
@@ -1012,6 +1044,144 @@ impl Session {
             components,
         );
         self.fire(cx, |client| async move { client.interact(body).await });
+    }
+
+    /// The sounds you can play, grouped and titled: the call's server
+    /// first, then your other servers' (with Nitro), then Discord's own.
+    /// Starts loading whatever isn't here yet.
+    pub fn soundboard(&mut self, cx: &mut Context<Self>) -> Vec<(String, Vec<SoundboardSound>)> {
+        if self.default_sounds.is_none() {
+            self.default_sounds = Some(Arc::default());
+            let client = self.client.clone();
+            cx.spawn(async move |this, cx| {
+                let sounds = on_tokio(async move { client.default_sounds().await }).await;
+                this.update(cx, |this, cx| match sounds {
+                    Ok(sounds) => {
+                        this.default_sounds = Some(Arc::new(sounds));
+                        cx.notify();
+                    }
+                    // Try again next time the soundboard opens.
+                    Err(_) => this.default_sounds = None,
+                })
+                .ok();
+            })
+            .detach();
+        }
+        if !self.sounds_requested {
+            self.sounds_requested = true;
+            let guilds = self.store.guilds.keys().copied().collect();
+            self.gateway.send(Command::RequestSoundboardSounds(guilds));
+        }
+        let call_guild = self.voice.as_ref().and_then(|c| c.guild_id);
+        let nitro = self
+            .store
+            .me
+            .as_ref()
+            .is_some_and(|me| me.premium_type.unwrap_or(0) > 0);
+        let mut groups = Vec::new();
+        let mut guilds: Vec<Snowflake> = self.guild_sounds.keys().copied().collect();
+        guilds.sort_by_key(|g| Some(*g) != call_guild);
+        for guild in guilds {
+            if Some(guild) != call_guild && !nitro {
+                continue;
+            }
+            let sounds: Vec<SoundboardSound> = self.guild_sounds[&guild]
+                .iter()
+                .filter(|s| s.available)
+                .cloned()
+                .collect();
+            let name = self
+                .store
+                .guilds
+                .get(&guild)
+                .map(|g| g.properties.name.clone())
+                .unwrap_or_default();
+            if !sounds.is_empty() {
+                groups.push((name, sounds));
+            }
+        }
+        if let Some(defaults) = self.default_sounds.as_ref().filter(|d| !d.is_empty()) {
+            groups.push(("Default".to_owned(), defaults.to_vec()));
+        }
+        groups
+    }
+
+    /// Plays `sound` to your call, and to you.
+    pub fn send_sound(&mut self, sound: SoundboardSound, cx: &mut Context<Self>) {
+        let Some(channel) = self.voice.as_ref().map(|c| c.channel_id) else {
+            return;
+        };
+        self.play_sound(sound.sound_id, sound.volume, cx);
+        self.fire(cx, move |client| async move {
+            client.send_sound(channel, &sound).await
+        });
+    }
+
+    /// Someone else in your call played a sound.
+    fn on_voice_effect(
+        &mut self,
+        effect: &crabcord_gateway::VoiceChannelEffect,
+        cx: &mut Context<Self>,
+    ) {
+        let in_call = self
+            .voice
+            .as_ref()
+            .is_some_and(|c| c.channel_id == effect.channel_id);
+        let Some(sound) = effect.sound_id else {
+            return;
+        };
+        if !in_call || effect.user_id == self.store.my_id() || self.voice_settings.deafened() {
+            return;
+        }
+        self.play_sound(sound, effect.sound_volume.unwrap_or(1.0), cx);
+    }
+
+    /// Plays a sound on your speakers, downloading it the first time.
+    fn play_sound(&mut self, sound: Snowflake, volume: f32, cx: &mut Context<Self>) {
+        self.playing_sounds.retain(|p| !p.finished());
+        let settings = AppSettings::get(cx);
+        let (output, volume) = (
+            settings.output_device.clone(),
+            volume * settings.output_volume,
+        );
+        let cached = self.decoded_sounds.get(&sound).cloned();
+        cx.spawn(async move |this, cx| {
+            let samples = match cached {
+                Some(samples) => samples,
+                None => {
+                    let url = crabcord_api::cdn::soundboard_sound(sound);
+                    let decoded = on_tokio(async move {
+                        let bytes = crabcord_api::http::fetch_media(&url)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        crabcord_voice::clip::decode_sound(bytes).map_err(|e| e.to_string())
+                    })
+                    .await;
+                    let Ok(samples) = decoded.inspect_err(
+                        |err| tracing::debug!(%sound, "soundboard sound failed: {err}"),
+                    ) else {
+                        return;
+                    };
+                    let samples: Arc<[f32]> = samples.into();
+                    this.update(cx, |this, _| {
+                        this.decoded_sounds.insert(sound, samples.clone());
+                    })
+                    .ok();
+                    samples
+                }
+            };
+            let player = cx
+                .background_executor()
+                .spawn(async move {
+                    crabcord_voice::clip::ClipPlayer::start(samples, 0, output, volume)
+                })
+                .await;
+            if let Ok(player) = player {
+                this.update(cx, |this, _| this.playing_sounds.push(player))
+                    .ok();
+            }
+        })
+        .detach();
     }
 
     /// Asks to speak on a stage, answers an invitation, or (as a stage
