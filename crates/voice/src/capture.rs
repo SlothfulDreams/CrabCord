@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc;
 
+use crate::VoiceError;
 use crate::video::VideoFrame;
 
 /// Frames wider than this are scaled down before encoding.
@@ -71,7 +72,7 @@ pub fn start(
     source: VideoSource,
     fps: u32,
     frames: mpsc::Sender<VideoFrame>,
-) -> Result<Capture, String> {
+) -> Result<Capture, VoiceError> {
     let stop = Arc::new(AtomicBool::new(false));
     let interval = Duration::from_secs_f64(1.0 / fps.max(1) as f64);
     let thread_stop = stop.clone();
@@ -84,8 +85,8 @@ pub fn start(
             }
             VideoSource::Screen(id) => screen_loop(id, interval, &thread_stop, &frames, ready_tx),
         })
-        .map_err(|e| e.to_string())?;
-    ready_rx.recv().map_err(|e| e.to_string())??;
+        .map_err(VoiceError::Thread)?;
+    ready_rx.recv().map_err(|_| VoiceError::ThreadGone)??;
     Ok(Capture { stop })
 }
 
@@ -103,7 +104,7 @@ fn camera_loop(
     interval: Duration,
     stop: &AtomicBool,
     frames: &mpsc::Sender<VideoFrame>,
-    ready: std::sync::mpsc::Sender<Result<(), String>>,
+    ready: std::sync::mpsc::Sender<Result<(), VoiceError>>,
 ) {
     use nokhwa::pixel_format::RgbFormat;
     use nokhwa::utils::{CameraIndex, RequestedFormat, RequestedFormatType};
@@ -113,12 +114,16 @@ fn camera_loop(
     let mut camera = match nokhwa::Camera::new(CameraIndex::Index(index), requested) {
         Ok(camera) => camera,
         Err(err) => {
-            let _ = ready.send(Err(format!("could not open camera: {err}")));
+            let _ = ready.send(Err(VoiceError::Capture(format!(
+                "could not open camera: {err}"
+            ))));
             return;
         }
     };
     if let Err(err) = camera.open_stream() {
-        let _ = ready.send(Err(format!("could not start camera: {err}")));
+        let _ = ready.send(Err(VoiceError::Capture(format!(
+            "could not start camera: {err}"
+        ))));
         return;
     }
     let _ = ready.send(Ok(()));
@@ -162,24 +167,28 @@ fn screen_loop(
     interval: Duration,
     stop: &AtomicBool,
     frames: &mpsc::Sender<VideoFrame>,
-    ready: std::sync::mpsc::Sender<Result<(), String>>,
+    ready: std::sync::mpsc::Sender<Result<(), VoiceError>>,
 ) {
     let monitor = xcap::Monitor::all()
         .ok()
         .and_then(|monitors| monitors.into_iter().find(|m| m.id().ok() == Some(id)));
     let Some(monitor) = monitor else {
-        let _ = ready.send(Err("screen not found".into()));
+        let _ = ready.send(Err(VoiceError::Capture("screen not found".to_owned())));
         return;
     };
     let (recorder, receiver) = match monitor.video_recorder() {
         Ok(pair) => pair,
         Err(err) => {
-            let _ = ready.send(Err(format!("screen capture unavailable: {err}")));
+            let _ = ready.send(Err(VoiceError::Capture(format!(
+                "screen capture unavailable: {err}"
+            ))));
             return;
         }
     };
     if let Err(err) = recorder.start() {
-        let _ = ready.send(Err(format!("screen capture failed: {err}")));
+        let _ = ready.send(Err(VoiceError::Capture(format!(
+            "screen capture failed: {err}"
+        ))));
         return;
     }
     let _ = ready.send(Ok(()));

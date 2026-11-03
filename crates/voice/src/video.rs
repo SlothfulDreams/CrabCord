@@ -11,6 +11,8 @@ use openh264::decoder::Decoder;
 use openh264::encoder::{BitRate, Encoder, EncoderConfig, FrameRate};
 use openh264::formats::{RgbaSliceU8, YUVBuffer, YUVSource};
 
+use crate::VoiceError;
+
 pub const H264_PAYLOAD_TYPE: u8 = 103;
 pub const H264_RTX_PAYLOAD_TYPE: u8 = 104;
 /// RTP clock rate for video.
@@ -177,12 +179,11 @@ pub struct VideoEncoder {
 }
 
 impl VideoEncoder {
-    pub fn new(bitrate_bps: u32, fps: f32) -> Result<Self, String> {
+    pub fn new(bitrate_bps: u32, fps: f32) -> Result<Self, VoiceError> {
         let config = EncoderConfig::new()
             .bitrate(BitRate::from_bps(bitrate_bps))
             .max_frame_rate(FrameRate::from_hz(fps));
-        let encoder = Encoder::with_api_config(openh264::OpenH264API::from_source(), config)
-            .map_err(|e| e.to_string())?;
+        let encoder = Encoder::with_api_config(openh264::OpenH264API::from_source(), config)?;
         Ok(Self { encoder })
     }
 
@@ -191,11 +192,11 @@ impl VideoEncoder {
     }
 
     /// Encodes an RGBA frame. Dimensions are rounded down to even numbers.
-    pub fn encode(&mut self, frame: &VideoFrame) -> Result<Vec<u8>, String> {
+    pub fn encode(&mut self, frame: &VideoFrame) -> Result<Vec<u8>, VoiceError> {
         let width = (frame.width & !1) as usize;
         let height = (frame.height & !1) as usize;
         if width == 0 || height == 0 {
-            return Err("empty frame".into());
+            return Err(VoiceError::EmptyFrame);
         }
         let cropped;
         let data = if width as u32 == frame.width && height as u32 == frame.height {
@@ -205,7 +206,7 @@ impl VideoEncoder {
             &cropped[..]
         };
         let yuv = YUVBuffer::from_rgb8_source(RgbaSliceU8::new(data, (width, height)));
-        let stream = self.encoder.encode(&yuv).map_err(|e| e.to_string())?;
+        let stream = self.encoder.encode(&yuv)?;
         Ok(stream.to_vec())
     }
 }
@@ -224,9 +225,9 @@ pub struct VideoDecoder {
 }
 
 impl VideoDecoder {
-    pub fn new() -> Result<Self, String> {
+    pub fn new() -> Result<Self, VoiceError> {
         Ok(Self {
-            decoder: Decoder::new().map_err(|e| e.to_string())?,
+            decoder: Decoder::new()?,
         })
     }
 

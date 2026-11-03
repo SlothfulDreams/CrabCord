@@ -14,6 +14,8 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
 use tokio::sync::mpsc;
 
+use crate::VoiceError;
+
 pub const SAMPLE_RATE: u32 = 48_000;
 pub const CHANNELS: usize = 2;
 /// Samples per channel in one 20 ms frame.
@@ -263,7 +265,7 @@ impl AudioEngine {
         config: AudioConfig,
         control: Arc<AudioControl>,
         frames: mpsc::UnboundedSender<Captured>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, VoiceError> {
         let mixer = Arc::new(Mutex::new(Mixer::default()));
         let stop = Arc::new(AtomicBool::new(false));
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
@@ -290,9 +292,9 @@ impl AudioEngine {
                         }
                     }
                 })
-                .map_err(|e| e.to_string())?
+                .map_err(VoiceError::Thread)?
         };
-        ready_rx.recv().map_err(|e| e.to_string())??;
+        ready_rx.recv().map_err(|_| VoiceError::ThreadGone)??;
         Ok(Self {
             control,
             mixer,
@@ -349,12 +351,13 @@ fn open_streams(
     control: Arc<AudioControl>,
     mixer: Arc<Mutex<Mixer>>,
     frames: mpsc::UnboundedSender<Captured>,
-) -> Result<(cpal::Stream, cpal::Stream), String> {
-    let input = find_device(true, config.input_device.as_deref()).ok_or("no microphone found")?;
+) -> Result<(cpal::Stream, cpal::Stream), VoiceError> {
+    let input =
+        find_device(true, config.input_device.as_deref()).ok_or(VoiceError::NoMicrophone)?;
     let output =
-        find_device(false, config.output_device.as_deref()).ok_or("no audio output found")?;
+        find_device(false, config.output_device.as_deref()).ok_or(VoiceError::NoSpeaker)?;
 
-    let input_config = input.default_input_config().map_err(|e| e.to_string())?;
+    let input_config = input.default_input_config()?;
     let capture = Capture::new(input_config.sample_rate(), control.clone(), frames)?;
     let input_stream = match input_config.sample_format() {
         SampleFormat::F32 => input_stream::<f32>(&input, &input_config, capture),
@@ -365,10 +368,13 @@ fn open_streams(
         SampleFormat::U16 => input_stream::<u16>(&input, &input_config, capture),
         SampleFormat::U32 => input_stream::<u32>(&input, &input_config, capture),
         SampleFormat::U8 => input_stream::<u8>(&input, &input_config, capture),
-        format => Err(format!("unsupported microphone sample format {format}")),
+        format => Err(VoiceError::SampleFormat {
+            device: "microphone",
+            format,
+        }),
     }?;
 
-    let output_config = output.default_output_config().map_err(|e| e.to_string())?;
+    let output_config = output.default_output_config()?;
     let playback = Playback::new(output_config.sample_rate(), control, mixer);
     let output_stream = match output_config.sample_format() {
         SampleFormat::F32 => output_stream::<f32>(&output, &output_config, playback),
@@ -379,11 +385,14 @@ fn open_streams(
         SampleFormat::U16 => output_stream::<u16>(&output, &output_config, playback),
         SampleFormat::U32 => output_stream::<u32>(&output, &output_config, playback),
         SampleFormat::U8 => output_stream::<u8>(&output, &output_config, playback),
-        format => Err(format!("unsupported speaker sample format {format}")),
+        format => Err(VoiceError::SampleFormat {
+            device: "speaker",
+            format,
+        }),
     }?;
 
-    input_stream.play().map_err(|e| e.to_string())?;
-    output_stream.play().map_err(|e| e.to_string())?;
+    input_stream.play()?;
+    output_stream.play()?;
     Ok((input_stream, output_stream))
 }
 
@@ -393,7 +402,7 @@ fn input_stream<T>(
     device: &cpal::Device,
     config: &cpal::SupportedStreamConfig,
     mut capture: Capture,
-) -> Result<cpal::Stream, String>
+) -> Result<cpal::Stream, VoiceError>
 where
     T: SizedSample,
     f32: FromSample<T>,
@@ -411,7 +420,7 @@ where
             |err| tracing::warn!("input stream error: {err}"),
             None,
         )
-        .map_err(|e| e.to_string())
+        .map_err(VoiceError::from)
 }
 
 /// Mixes in `f32` and plays in the device's own sample format.
@@ -419,7 +428,7 @@ fn output_stream<T>(
     device: &cpal::Device,
     config: &cpal::SupportedStreamConfig,
     mut playback: Playback,
-) -> Result<cpal::Stream, String>
+) -> Result<cpal::Stream, VoiceError>
 where
     T: SizedSample + FromSample<f32>,
 {
@@ -438,7 +447,7 @@ where
             |err| tracing::warn!("output stream error: {err}"),
             None,
         )
-        .map_err(|e| e.to_string())
+        .map_err(VoiceError::from)
 }
 
 struct Capture {
@@ -459,10 +468,9 @@ impl Capture {
         input_rate: u32,
         control: Arc<AudioControl>,
         frames: mpsc::UnboundedSender<Captured>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, VoiceError> {
         let mut encoder =
-            opus::Encoder::new(SAMPLE_RATE, opus::Channels::Stereo, opus::Application::Voip)
-                .map_err(|e| e.to_string())?;
+            opus::Encoder::new(SAMPLE_RATE, opus::Channels::Stereo, opus::Application::Voip)?;
         let _ = encoder.set_bitrate(opus::Bitrate::Bits(64_000));
         let _ = encoder.set_inband_fec(true);
         let _ = encoder.set_packet_loss_perc(5);

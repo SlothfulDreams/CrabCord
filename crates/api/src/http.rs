@@ -261,6 +261,7 @@ static WEBSOCKET_CLIENT: LazyLock<wreq::Client> =
     LazyLock::new(|| chrome().build().expect("websocket client builds"));
 
 pub type WebSocket = wreq::ws::WebSocket;
+pub use wreq::Error as HttpError;
 pub use wreq::ws::message::{CloseCode, CloseFrame, Message};
 
 /// Opens a WebSocket the way the web app's `new WebSocket(url)` does.

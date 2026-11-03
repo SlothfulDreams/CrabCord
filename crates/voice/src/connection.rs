@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use tokio::net::UdpSocket;
 use tokio::sync::{mpsc, oneshot};
 
+use crate::VoiceError;
 use crate::audio::{AudioConfig, AudioControl, AudioEngine, Captured, FRAME_SAMPLES};
 use crate::capture::{self, Capture, VideoSource};
 use crate::dave::{self, Dave, Outgoing};
@@ -107,7 +108,7 @@ impl VoiceConnection {
             );
             let reason = match run.await {
                 Ok(()) => "disconnected".to_owned(),
-                Err(err) => err,
+                Err(err) => err.to_string(),
             };
             let _ = events.send(VoiceEvent::Disconnected(reason));
         });
@@ -137,22 +138,22 @@ impl Drop for VoiceConnection {
     }
 }
 
-async fn send_json(socket: &mut Socket, opcode: u8, data: Value) -> Result<(), String> {
+async fn send_json(socket: &mut Socket, opcode: u8, data: Value) -> Result<(), VoiceError> {
     socket
         .send(WsMessage::text(
             json!({ "op": opcode, "d": data }).to_string(),
         ))
-        .await
-        .map_err(|e| e.to_string())
+        .await?;
+    Ok(())
 }
 
-async fn send_outgoing(socket: &mut Socket, messages: Vec<Outgoing>) -> Result<(), String> {
+async fn send_outgoing(socket: &mut Socket, messages: Vec<Outgoing>) -> Result<(), VoiceError> {
     for message in messages {
         let frame = match message {
             Outgoing::Json(value) => WsMessage::text(value.to_string()),
             Outgoing::Binary(bytes) => WsMessage::binary(bytes),
         };
-        socket.send(frame).await.map_err(|e| e.to_string())?;
+        socket.send(frame).await?;
     }
     Ok(())
 }
@@ -207,7 +208,7 @@ async fn read(socket: &mut Socket) -> Incoming {
 }
 
 /// Reads until `wanted` arrives, handling whatever else shows up first.
-async fn expect(socket: &mut Socket, wanted: u8, dave: &mut Dave) -> Result<Value, String> {
+async fn expect(socket: &mut Socket, wanted: u8, dave: &mut Dave) -> Result<Value, VoiceError> {
     loop {
         match read(socket).await {
             Incoming::Json { op, data, .. } if op == wanted => return Ok(data),
@@ -219,7 +220,7 @@ async fn expect(socket: &mut Socket, wanted: u8, dave: &mut Dave) -> Result<Valu
                 let replies = dave.handle_binary(op, &payload);
                 send_outgoing(socket, replies).await?;
             }
-            Incoming::Closed(reason) => return Err(reason),
+            Incoming::Closed(reason) => return Err(VoiceError::Closed(reason)),
             _ => {}
         }
     }
@@ -243,14 +244,14 @@ struct Handshake {
 }
 
 /// Opens the voice WebSocket and UDP socket and negotiates the session.
-async fn handshake(info: &VoiceInfo, dave: &mut Dave) -> Result<Handshake, String> {
+async fn handshake(info: &VoiceInfo, dave: &mut Dave) -> Result<Handshake, VoiceError> {
     let endpoint = info
         .endpoint
         .trim_start_matches("wss://")
         .trim_end_matches('/');
     let mut socket = crabcord_api::http::websocket(&format!("wss://{endpoint}/?v=8"))
         .await
-        .map_err(|e| format!("voice connect failed: {e}"))?;
+        .map_err(VoiceError::Connect)?;
 
     let hello = expect(&mut socket, op::HELLO, dave).await?;
     let heartbeat_interval =
@@ -281,21 +282,20 @@ async fn handshake(info: &VoiceInfo, dave: &mut Dave) -> Result<Handshake, Strin
         .as_u64()
         .unwrap_or(u64::from(ssrc) + 2) as u32;
     let modes: Vec<String> = serde_json::from_value(ready["modes"].clone()).unwrap_or_default();
-    let mode = Mode::choose(&modes).ok_or("voice server offered no supported encryption mode")?;
+    let mode = Mode::choose(&modes).ok_or(VoiceError::NoEncryptionMode)?;
     let server: SocketAddr = format!(
         "{}:{}",
         ready["ip"].as_str().unwrap_or_default(),
         ready["port"].as_u64().unwrap_or_default()
     )
-    .parse()
-    .map_err(|e| format!("bad voice server address: {e}"))?;
+    .parse()?;
 
     let udp = UdpSocket::bind("0.0.0.0:0")
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(VoiceError::Udp)?;
     let (address, port) = discovery::discover(&udp, server, ssrc)
         .await
-        .map_err(|e| format!("IP discovery failed: {e}"))?;
+        .map_err(VoiceError::Discovery)?;
     send_json(
         &mut socket,
         op::SELECT_PROTOCOL,
@@ -321,9 +321,7 @@ async fn handshake(info: &VoiceInfo, dave: &mut Dave) -> Result<Handshake, Strin
     let description = expect(&mut socket, op::SESSION_DESCRIPTION, dave).await?;
     let key: Vec<u8> =
         serde_json::from_value(description["secret_key"].clone()).unwrap_or_default();
-    let key: [u8; 32] = key
-        .try_into()
-        .map_err(|_| "voice server sent an invalid key")?;
+    let key: [u8; 32] = key.try_into().map_err(|_| VoiceError::InvalidKey)?;
     let mode = description["mode"]
         .as_str()
         .and_then(Mode::from_name)
@@ -415,7 +413,7 @@ async fn run(
     mut commands: mpsc::UnboundedReceiver<Command>,
     mut dropped: oneshot::Receiver<()>,
     events: mpsc::UnboundedSender<VoiceEvent>,
-) -> Result<(), String> {
+) -> Result<(), VoiceError> {
     let mut dave = Dave::new(info.user_id, info.channel_id);
     // Leaving during the handshake ends it here, before the microphone opens.
     let Handshake {
@@ -435,9 +433,7 @@ async fn run(
     let (frames_tx, mut frames) = mpsc::unbounded_channel();
     let engine = {
         let control = control.clone();
-        tokio::task::spawn_blocking(move || AudioEngine::start(audio, control, frames_tx))
-            .await
-            .map_err(|e| e.to_string())??
+        tokio::task::spawn_blocking(move || AudioEngine::start(audio, control, frames_tx)).await??
     };
     // Left while the audio devices opened: close them again straight away.
     if !matches!(dropped.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
@@ -491,7 +487,7 @@ async fn run(
                                 true
                             }
                             Err(err) => {
-                                let _ = events.send(VoiceEvent::VideoError(err));
+                                let _ = events.send(VoiceEvent::VideoError(err.to_string()));
                                 false
                             }
                         };
@@ -538,7 +534,7 @@ async fn run(
                         timestamp = timestamp.wrapping_add(FRAME_SAMPLES as u32);
                         let _ = udp.send_to(&packet, server).await;
                     }
-                    None => return Err("audio stopped".into()),
+                    None => return Err(VoiceError::AudioStopped),
                 }
             }
             received = udp.recv_from(&mut buffer) => {
@@ -565,7 +561,7 @@ async fn run(
             }
             incoming = read(&mut socket) => {
                 match incoming {
-                    Incoming::Closed(reason) => return Err(reason),
+                    Incoming::Closed(reason) => return Err(VoiceError::Closed(reason)),
                     Incoming::Binary { op, payload, seq } => {
                         seq_ack = i64::from(seq);
                         let replies = dave.handle_binary(op, &payload);
@@ -645,10 +641,9 @@ const VIDEO_FPS: u32 = 30;
 async fn start_video(
     source: VideoSource,
     frames: mpsc::Sender<VideoFrame>,
-) -> Result<(Capture, VideoEncoder), String> {
-    let capture = tokio::task::spawn_blocking(move || capture::start(source, VIDEO_FPS, frames))
-        .await
-        .map_err(|e| e.to_string())??;
+) -> Result<(Capture, VideoEncoder), VoiceError> {
+    let capture =
+        tokio::task::spawn_blocking(move || capture::start(source, VIDEO_FPS, frames)).await??;
     let encoder = VideoEncoder::new(VIDEO_BITRATE, VIDEO_FPS as f32)?;
     Ok((capture, encoder))
 }
