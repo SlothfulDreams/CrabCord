@@ -204,6 +204,9 @@ pub struct Session {
     command_indexes: HashMap<String, Rc<Vec<CommandEntry>>>,
     /// Index scopes being fetched.
     fetching_indexes: HashSet<String>,
+    /// Indexes that couldn't be fetched; text naming no known command is
+    /// then sent as a message rather than held back.
+    failed_indexes: HashSet<String>,
     /// Push-to-talk outside CrabCord's window, while that mode is on.
     global_ptt: Option<crate::global_ptt::GlobalPtt>,
     _settings: Subscription,
@@ -322,6 +325,7 @@ impl Session {
             invites: HashMap::new(),
             command_indexes: HashMap::new(),
             fetching_indexes: HashSet::new(),
+            failed_indexes: HashSet::new(),
             global_ptt: None,
             _settings: cx.observe_global::<AppSettings>(Self::sync_global_ptt),
             recording: None,
@@ -874,19 +878,32 @@ impl Session {
     /// The slash commands usable in `channel`: the server's (or the DM's)
     /// and your own apps'. Starts fetching any index not loaded yet.
     pub fn commands(&mut self, channel: Snowflake, cx: &mut Context<Self>) -> Vec<CommandEntry> {
-        let guild = self.store.channels.get(&channel).and_then(|c| c.guild_id);
-        let place = match guild {
-            Some(guild) => format!("/guilds/{guild}"),
-            None => format!("/channels/{channel}"),
-        };
         let mut commands = Vec::new();
-        for scope in [place, "/users/@me".to_owned()] {
+        for scope in self.command_scopes(channel) {
             match self.command_indexes.get(&scope) {
                 Some(entries) => commands.extend(entries.iter().cloned()),
                 None => self.fetch_command_index(scope, cx),
             }
         }
         commands
+    }
+
+    /// Where `channel`'s commands come from: its server (or DM) and your
+    /// own apps.
+    fn command_scopes(&self, channel: Snowflake) -> [String; 2] {
+        let guild = self.store.channels.get(&channel).and_then(|c| c.guild_id);
+        let place = match guild {
+            Some(guild) => format!("/guilds/{guild}"),
+            None => format!("/channels/{channel}"),
+        };
+        [place, "/users/@me".to_owned()]
+    }
+
+    /// Whether every index for `channel` has loaded or given up.
+    fn commands_settled(&self, channel: Snowflake) -> bool {
+        self.command_scopes(channel).iter().all(|scope| {
+            self.command_indexes.contains_key(scope) || self.failed_indexes.contains(scope)
+        })
     }
 
     fn fetch_command_index(&mut self, scope: String, cx: &mut Context<Self>) {
@@ -902,6 +919,7 @@ impl Session {
                         let entries = Rc::new(crabcord_api::commands::entries(&index));
                         this.update(cx, |this, _| {
                             this.fetching_indexes.remove(&scope);
+                            this.failed_indexes.remove(&scope);
                             this.command_indexes.insert(scope, entries);
                         })
                         .ok();
@@ -916,8 +934,11 @@ impl Session {
                 }
                 cx.background_executor().timer(COMMAND_INDEX_RETRY).await;
             }
-            this.update(cx, |this, _| this.fetching_indexes.remove(&scope))
-                .ok();
+            this.update(cx, |this, _| {
+                this.fetching_indexes.remove(&scope);
+                this.failed_indexes.insert(scope);
+            })
+            .ok();
         })
         .detach();
     }
@@ -932,6 +953,11 @@ impl Session {
     ) -> anyhow::Result<bool> {
         let commands = self.commands(channel, cx);
         let Some((entry, args)) = crabcord_api::commands::resolve(&commands, text) else {
+            // It may name a command that hasn't loaded yet; don't post it.
+            anyhow::ensure!(
+                self.commands_settled(channel),
+                "Commands are still loading. Try again in a moment."
+            );
             return Ok(false);
         };
         let options = crabcord_api::commands::parse_options(entry, args)?;
