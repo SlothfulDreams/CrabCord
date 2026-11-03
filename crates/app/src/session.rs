@@ -76,6 +76,10 @@ fn shift_poll_votes(
 /// Tries at fetching a slash command index Discord is still building.
 const COMMAND_INDEX_ATTEMPTS: usize = 4;
 const COMMAND_INDEX_RETRY: Duration = Duration::from_secs(5);
+/// How long a button or menu waits for its app before showing it failed.
+/// Apps must answer within 3 seconds, after which Discord reports failure
+/// itself, so a longer silence means the gateway's reply was lost.
+const INTERACTION_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Waits before each retry of a failed invite lookup.
 const INVITE_RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(30)];
@@ -445,6 +449,11 @@ impl Session {
     /// before have to be asked for again.
     fn on_ready(&mut self, cx: &mut Context<Self>) {
         self.requested_members.clear();
+        // Replies to the old session's interactions won't reach this one.
+        let stranded: Vec<String> = self.pending_interactions.keys().cloned().collect();
+        for nonce in stranded {
+            self.settle_interaction_nonce(&nonce, true, cx);
+        }
         self.start_rpc(cx);
         if !self.subscriptions.is_empty() {
             self.gateway
@@ -1039,12 +1048,15 @@ impl Session {
         let client = self.client.clone();
         cx.spawn(async move |this, cx| {
             let result = on_tokio(async move { client.interact(body).await }).await;
-            if result.is_err() {
-                this.update(cx, |this, cx| {
-                    this.settle_interaction_nonce(&nonce, true, cx)
-                })
-                .ok();
+            if result.is_ok() {
+                cx.background_executor().timer(INTERACTION_TIMEOUT).await;
             }
+            // Settling twice does nothing, so this only catches replies that
+            // never came.
+            this.update(cx, |this, cx| {
+                this.settle_interaction_nonce(&nonce, true, cx)
+            })
+            .ok();
         })
         .detach();
     }
