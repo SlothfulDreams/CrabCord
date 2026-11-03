@@ -99,6 +99,16 @@ fn discord_dark(theme: &mut gpui_kit::component::Theme) {
     theme.button_secondary_hover = grey(0.16);
     theme.button_secondary_active = grey(0.2);
     theme.button_secondary_foreground = palette.text;
+    // Discord's green "success" buttons.
+    let positive = hex(0x248046);
+    theme.success = positive;
+    theme.success_hover = hex(0x1a6334);
+    theme.success_active = hex(0x15562b);
+    theme.success_foreground = gpui_kit::white();
+    theme.button_success = positive;
+    theme.button_success_hover = hex(0x1a6334);
+    theme.button_success_active = hex(0x15562b);
+    theme.button_success_foreground = gpui_kit::white();
     theme.danger = critical;
     theme.danger_hover = critical.opacity(0.9);
     theme.danger_active = critical.opacity(0.8);
