@@ -1,7 +1,14 @@
-//! Polls attached to messages, drawn read-only: results appear once the
-//! user has voted or the poll has closed, as in Discord.
+//! Polls attached to messages. As in Discord, you pick answers and press
+//! Vote; results show once you've voted, chosen to see them, or the poll
+//! has closed.
+
+use std::rc::Rc;
 
 use chrono::{DateTime, Utc};
+use crabcord_api::Snowflake;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{Disableable as _, Icon, Sizable as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde_json::Value;
@@ -9,7 +16,24 @@ use serde_json::Value;
 use super::format_count;
 use crate::theme::palette;
 
-pub fn render_poll(poll: &Value) -> Option<Div> {
+/// What a chat needs to let you vote; pins and search show polls without it.
+pub struct PollActions {
+    pub message: Snowflake,
+    /// Answers picked but not yet voted for.
+    pub picked: Vec<u64>,
+    /// Whether you asked to see the results without voting.
+    pub results_shown: bool,
+    pub on_pick: OnPick,
+    /// Sends the vote; with no answers, takes it back.
+    pub on_vote: OnVote,
+    pub on_show_results: OnShowResults,
+}
+
+pub type OnPick = Rc<dyn Fn(u64, &mut Window, &mut App)>;
+pub type OnVote = Rc<dyn Fn(Vec<u64>, &mut Window, &mut App)>;
+pub type OnShowResults = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+
+pub fn render_poll(poll: &Value, actions: Option<PollActions>) -> Option<Div> {
     let palette = palette();
     let question = poll["question"]["text"].as_str()?.to_owned();
     let answers = poll["answers"].as_array()?;
@@ -36,7 +60,10 @@ pub fn render_poll(poll: &Value) -> Option<Div> {
         .and_then(|e| e.parse::<DateTime<Utc>>().ok());
     let closed = results["is_finalized"].as_bool().unwrap_or(false)
         || expiry.is_some_and(|e| e <= Utc::now());
-    let show_results = voted || closed;
+    let show_results = voted || closed || actions.as_ref().is_some_and(|a| a.results_shown);
+    let multiselect = poll["allow_multiselect"].as_bool() == Some(true);
+    let voting = actions.as_ref().filter(|_| !show_results);
+    let message = actions.as_ref().map_or(0, |a| a.message.0);
 
     let rows = answers.iter().filter_map(|answer| {
         let id = answer["answer_id"].as_u64()?;
@@ -55,8 +82,12 @@ pub fn render_poll(poll: &Value) -> Option<Div> {
             .map(|(_, count, mine)| (*count, *mine))
             .unwrap_or_default();
         let percent = (count * 100).checked_div(total).unwrap_or(0);
+        let picked = voting.is_some_and(|a| a.picked.contains(&id));
         Some(
             div()
+                .id(ElementId::Name(
+                    format!("poll-answer-{message}-{id}").into(),
+                ))
                 .relative()
                 .h(px(44.))
                 .px_3()
@@ -64,14 +95,21 @@ pub fn render_poll(poll: &Value) -> Option<Div> {
                 .overflow_hidden()
                 .bg(palette.input)
                 .border_1()
-                .border_color(if mine {
+                .border_color(if mine || picked {
                     palette.accent
                 } else {
                     palette.divider
                 })
                 .flex()
                 .items_center()
-                .justify_between()
+                .gap_2()
+                .when_some(voting, |s, actions| {
+                    let on_pick = actions.on_pick.clone();
+                    s.cursor_pointer()
+                        .hover(|s| s.bg(palette.hover))
+                        .on_click(move |_, window, cx| on_pick(id, window, cx))
+                        .child(pick_mark(picked, multiselect))
+                })
                 .when(show_results, |s| {
                     s.child(
                         div()
@@ -83,7 +121,7 @@ pub fn render_poll(poll: &Value) -> Option<Div> {
                             .bg(palette.accent.opacity(if mine { 0.35 } else { 0.15 })),
                     )
                 })
-                .child(div().relative().truncate().child(label))
+                .child(div().relative().flex_1().min_w_0().truncate().child(label))
                 .when(show_results, |s| {
                     s.child(
                         div()
@@ -120,17 +158,105 @@ pub fn render_poll(poll: &Value) -> Option<Div> {
             .gap_2()
             .child(div().font_weight(FontWeight::SEMIBOLD).child(question))
             .when(!show_results, |s| {
-                s.child(div().text_xs().text_color(palette.text_muted).child(
-                    if poll["allow_multiselect"].as_bool() == Some(true) {
-                        "Select one or more answers"
-                    } else {
-                        "Select one answer"
-                    },
-                ))
+                s.child(
+                    div()
+                        .text_xs()
+                        .text_color(palette.text_muted)
+                        .child(if multiselect {
+                            "Select one or more answers"
+                        } else {
+                            "Select one answer"
+                        }),
+                )
             })
             .children(rows)
-            .child(div().text_sm().text_color(palette.text_muted).child(footer)),
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_sm()
+                            .text_color(palette.text_muted)
+                            .child(footer),
+                    )
+                    .children(
+                        actions
+                            .filter(|_| !closed)
+                            .map(|actions| poll_buttons(&actions, voted, show_results)),
+                    ),
+            ),
     )
+}
+
+/// A radio button, or a checkbox when several answers may be picked.
+fn pick_mark(picked: bool, multiselect: bool) -> Div {
+    let palette = palette();
+    div()
+        .relative()
+        .flex_none()
+        .size(px(18.))
+        .when(multiselect, |s| s.rounded_sm())
+        .when(!multiselect, |s| s.rounded_full())
+        .border_2()
+        .border_color(if picked {
+            palette.accent
+        } else {
+            palette.text_faint
+        })
+        .when(picked, |s| s.bg(palette.accent))
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(picked, |s| {
+            s.child(
+                Icon::new(IconName::Check)
+                    .size_3()
+                    .text_color(gpui_kit::white()),
+            )
+        })
+}
+
+/// Show results and Vote while choosing; Remove Vote after voting.
+fn poll_buttons(actions: &PollActions, voted: bool, show_results: bool) -> Div {
+    let message = actions.message;
+    let row = div().flex_none().flex().gap_2();
+    if voted {
+        let on_vote = actions.on_vote.clone();
+        return row.child(
+            Button::new(ElementId::Name(format!("poll-remove-{message}").into()))
+                .ghost()
+                .small()
+                .label("Remove Vote")
+                .on_click(move |_, window, cx| on_vote(Vec::new(), window, cx)),
+        );
+    }
+    let on_show = actions.on_show_results.clone();
+    let on_vote = actions.on_vote.clone();
+    let picked = actions.picked.clone();
+    row.child(
+        Button::new(ElementId::Name(format!("poll-results-{message}").into()))
+            .ghost()
+            .small()
+            .label(if show_results {
+                "Back to Voting"
+            } else {
+                "Show Results"
+            })
+            .on_click(move |_, window, cx| on_show(!show_results, window, cx)),
+    )
+    .when(!show_results, |s| {
+        s.child(
+            Button::new(ElementId::Name(format!("poll-vote-{message}").into()))
+                .primary()
+                .small()
+                .label("Vote")
+                .disabled(picked.is_empty())
+                .on_click(move |_, window, cx| on_vote(picked.clone(), window, cx)),
+        )
+    })
 }
 
 /// "3d left", "5h left" or "12m left".

@@ -310,6 +310,8 @@ impl Store {
                 }
                 Change::Messages(event.channel_id)
             }
+            Event::PollVoteAdd(event) => self.on_poll_vote(&event, 1),
+            Event::PollVoteRemove(event) => self.on_poll_vote(&event, -1),
             Event::ReactionAddMany(event) => {
                 let my_id = self.my_id();
                 if let Some(cache) = self.messages.get_mut(&event.channel_id) {
@@ -752,6 +754,14 @@ impl Store {
         } else {
             map.remove(&state.user_id);
         }
+    }
+
+    fn on_poll_vote(&mut self, event: &crabcord_gateway::PollVoteEvent, delta: i64) -> Change {
+        let mine = event.user_id == self.my_id();
+        if let Some(cache) = self.messages.get_mut(&event.channel_id) {
+            cache.poll_vote(event.message_id, event.answer_id, delta, mine);
+        }
+        Change::Messages(event.channel_id)
     }
 
     fn on_message_create(&mut self, message: Message) -> Change {

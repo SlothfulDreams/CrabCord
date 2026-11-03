@@ -212,6 +212,17 @@ pub struct ReactionEvent {
     pub kind: u8,
 }
 
+/// MESSAGE_POLL_VOTE_ADD and MESSAGE_POLL_VOTE_REMOVE: one per answer.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct PollVoteEvent {
+    pub user_id: Snowflake,
+    pub channel_id: Snowflake,
+    pub message_id: Snowflake,
+    pub guild_id: Option<Snowflake>,
+    pub answer_id: u64,
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct ReactionAddMany {
@@ -361,6 +372,8 @@ pub enum Event {
     MessageDeleteBulk(MessageDeleteBulk),
     MessageAck(MessageAck),
     ReactionAdd(ReactionEvent),
+    PollVoteAdd(PollVoteEvent),
+    PollVoteRemove(PollVoteEvent),
     ReactionAddMany(ReactionAddMany),
     ReactionRemove(ReactionEvent),
     ReactionRemoveAll(ReactionRemoveAll),
@@ -416,6 +429,8 @@ impl Event {
             "MESSAGE_DELETE_BULK" => Self::MessageDeleteBulk(de(&data)?),
             "MESSAGE_ACK" => Self::MessageAck(de(&data)?),
             "MESSAGE_REACTION_ADD" => Self::ReactionAdd(de(&data)?),
+            "MESSAGE_POLL_VOTE_ADD" => Self::PollVoteAdd(de(&data)?),
+            "MESSAGE_POLL_VOTE_REMOVE" => Self::PollVoteRemove(de(&data)?),
             "MESSAGE_REACTION_ADD_MANY" => Self::ReactionAddMany(de(&data)?),
             "MESSAGE_REACTION_REMOVE" => Self::ReactionRemove(de(&data)?),
             "MESSAGE_REACTION_REMOVE_ALL" => Self::ReactionRemoveAll(de(&data)?),

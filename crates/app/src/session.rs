@@ -45,6 +45,21 @@ enum Jump {
     Present,
 }
 
+/// Moves your poll votes on `message` from the `from` answers to `to`.
+fn shift_poll_votes(
+    cache: &mut crabcord_store::MessageCache,
+    message: Snowflake,
+    from: &[u64],
+    to: &[u64],
+) {
+    for answer in from.iter().filter(|a| !to.contains(a)) {
+        cache.poll_vote(message, *answer, -1, true);
+    }
+    for answer in to.iter().filter(|a| !from.contains(a)) {
+        cache.poll_vote(message, *answer, 1, true);
+    }
+}
+
 /// Waits before each retry of a failed invite lookup.
 const INVITE_RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(30)];
 
@@ -721,6 +736,37 @@ impl Session {
     /// Marks a channel read locally right away and tells Discord shortly
     /// after, so a busy channel produces one ack per few seconds instead of
     /// one per message.
+    /// Votes for `answers` on a poll (none takes the vote back). The counts
+    /// change straight away, as in Discord, and change back if the vote
+    /// is refused.
+    pub fn vote_poll(
+        &mut self,
+        channel: Snowflake,
+        message: Snowflake,
+        answers: Vec<u64>,
+        cx: &mut Context<Self>,
+    ) {
+        let cache = self.store.messages_mut(channel);
+        let previous = cache.my_poll_votes(message);
+        shift_poll_votes(cache, message, &previous, &answers);
+        cx.emit(SessionEvent::Changed(Change::Messages(channel)));
+        let client = self.client.clone();
+        cx.spawn(async move |this, cx| {
+            let wanted = answers.clone();
+            let result =
+                on_tokio(async move { client.vote_poll(channel, message, &wanted).await }).await;
+            this.update(cx, |this, cx| {
+                if Self::report(result, cx).is_none() {
+                    let cache = this.store.messages_mut(channel);
+                    shift_poll_votes(cache, message, &answers, &previous);
+                    cx.emit(SessionEvent::Changed(Change::Messages(channel)));
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub fn ack(&mut self, channel: Snowflake, cx: &mut Context<Self>) {
         let Some(message) = self.store.mark_read(channel) else {
             return;

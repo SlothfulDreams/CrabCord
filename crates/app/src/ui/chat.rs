@@ -1,6 +1,6 @@
 //! A channel's message list and composer.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -32,7 +32,7 @@ use super::image_cache::with_image_cache;
 use super::invites::render_invite;
 use super::markdown::{LinkTarget, MarkdownContext, OnLink, render_markdown};
 use super::menus::copy_item;
-use super::poll::render_poll;
+use super::poll::{PollActions, render_poll};
 use super::sidebar::channel_icon;
 use super::uploads::{FREE_UPLOAD_LIMIT, Upload, open_image_viewer, upload_chip};
 use super::{author_tag, tip};
@@ -112,6 +112,10 @@ pub struct ChatView {
     reply_to: Option<Snowflake>,
     editing: Option<Snowflake>,
     revealed_spoilers: HashSet<Snowflake>,
+    /// Poll answers picked but not yet voted for, by message.
+    poll_picks: HashMap<Snowflake, Vec<u64>>,
+    /// Polls whose results you chose to see before voting.
+    poll_results: HashSet<Snowflake>,
     uploads: Vec<Upload>,
     picker: Option<(Entity<EmojiPicker>, PickerTarget, Subscription)>,
     completion: Option<Completion>,
@@ -276,6 +280,8 @@ impl ChatView {
             reply_to: None,
             editing: None,
             revealed_spoilers: HashSet::new(),
+            poll_picks: HashMap::new(),
+            poll_results: HashSet::new(),
             uploads: Vec::new(),
             picker: None,
             completion: None,
@@ -1092,6 +1098,67 @@ impl ChatView {
     }
 
     /// The message text, attachments, stickers, embeds and reactions.
+    /// Picking, voting and showing results on a message's poll.
+    fn poll_actions(&self, message: &Message, cx: &Context<Self>) -> PollActions {
+        let id = message.id;
+        let multiselect = message
+            .poll
+            .as_ref()
+            .and_then(|p| p["allow_multiselect"].as_bool())
+            .unwrap_or(false);
+        let view = cx.weak_entity();
+        let on_pick = {
+            let view = view.clone();
+            Rc::new(move |answer: u64, _: &mut Window, cx: &mut App| {
+                view.update(cx, |this, cx| {
+                    let picks = this.poll_picks.entry(id).or_default();
+                    if let Some(index) = picks.iter().position(|a| *a == answer) {
+                        picks.remove(index);
+                    } else if multiselect {
+                        picks.push(answer);
+                    } else {
+                        *picks = vec![answer];
+                    }
+                    this.invalidate_rows(cx);
+                })
+                .ok();
+            }) as super::poll::OnPick
+        };
+        let on_vote = {
+            let view = view.clone();
+            Rc::new(move |answers: Vec<u64>, _: &mut Window, cx: &mut App| {
+                view.update(cx, |this, cx| {
+                    this.poll_picks.remove(&id);
+                    this.poll_results.remove(&id);
+                    let channel = this.channel;
+                    this.session
+                        .update(cx, |s, cx| s.vote_poll(channel, id, answers, cx));
+                    this.invalidate_rows(cx);
+                })
+                .ok();
+            }) as super::poll::OnVote
+        };
+        let on_show_results = Rc::new(move |shown: bool, _: &mut Window, cx: &mut App| {
+            view.update(cx, |this, cx| {
+                if shown {
+                    this.poll_results.insert(id);
+                } else {
+                    this.poll_results.remove(&id);
+                }
+                this.invalidate_rows(cx);
+            })
+            .ok();
+        }) as super::poll::OnShowResults;
+        PollActions {
+            message: id,
+            picked: self.poll_picks.get(&id).cloned().unwrap_or_default(),
+            results_shown: self.poll_results.contains(&id),
+            on_pick,
+            on_vote,
+            on_show_results,
+        }
+    }
+
     fn render_message_body(
         &self,
         store: &Store,
@@ -1181,7 +1248,12 @@ impl ChatView {
                     .iter()
                     .map(|snapshot| render_forward(&snapshot.message, &markdown, cx)),
             )
-            .children(message.poll.as_ref().and_then(render_poll))
+            .children(
+                message
+                    .poll
+                    .as_ref()
+                    .and_then(|poll| render_poll(poll, Some(self.poll_actions(message, cx)))),
+            )
             .children(render_attachments(&message.attachments))
             .children(message.sticker_items.iter().map(render_sticker))
             .when(message.flags & Message::FLAG_SUPPRESS_EMBEDS == 0, |s| {

@@ -337,7 +337,12 @@ impl MessagePanel {
                     .iter()
                     .map(|snapshot| render_forward(&snapshot.message, &markdown, cx)),
             )
-            .children(message.poll.as_ref().and_then(render_poll))
+            .children(
+                message
+                    .poll
+                    .as_ref()
+                    .and_then(|poll| render_poll(poll, None)),
+            )
             // Pictures show as thumbnails; anything else is counted.
             .when(!pictures.is_empty(), |s| {
                 s.child(

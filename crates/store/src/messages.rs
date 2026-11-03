@@ -178,6 +178,56 @@ impl MessageCache {
         }
     }
 
+    /// Counts one vote for (`delta` 1) or against (-1) a poll answer. Your
+    /// own votes are applied once, whether from the optimistic update or
+    /// the gateway's echo of it.
+    pub fn poll_vote(&mut self, message: Snowflake, answer: u64, delta: i64, mine: bool) {
+        let Some(poll) = self.find_mut(message).and_then(|m| m.poll.as_mut()) else {
+            return;
+        };
+        if !poll["results"].is_object() {
+            poll["results"] = serde_json::json!({ "answer_counts": [], "is_finalized": false });
+        }
+        if !poll["results"]["answer_counts"].is_array() {
+            poll["results"]["answer_counts"] = serde_json::json!([]);
+        }
+        let Some(counts) = poll["results"]["answer_counts"].as_array_mut() else {
+            return;
+        };
+        let index = match counts.iter().position(|c| c["id"].as_u64() == Some(answer)) {
+            Some(index) => index,
+            None => {
+                counts.push(serde_json::json!({ "id": answer, "count": 0, "me_voted": false }));
+                counts.len() - 1
+            }
+        };
+        let entry = &mut counts[index];
+        if mine {
+            let voted = entry["me_voted"].as_bool().unwrap_or(false);
+            if voted == (delta > 0) {
+                return;
+            }
+            entry["me_voted"] = (delta > 0).into();
+        }
+        let count = entry["count"].as_i64().unwrap_or(0);
+        entry["count"] = (count + delta).max(0).into();
+    }
+
+    /// The poll answers you have voted for on a message.
+    pub fn my_poll_votes(&self, message: Snowflake) -> Vec<u64> {
+        self.find(message)
+            .and_then(|m| m.poll.as_ref())
+            .and_then(|p| p["results"]["answer_counts"].as_array())
+            .map(|counts| {
+                counts
+                    .iter()
+                    .filter(|c| c["me_voted"].as_bool() == Some(true))
+                    .filter_map(|c| c["id"].as_u64())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     pub fn add_reaction(
         &mut self,
         message: Snowflake,
@@ -326,6 +376,53 @@ mod tests {
         assert!(!cache.has_more_after);
         assert!(cache.push(msg(50)));
         assert_eq!(cache.last().unwrap().id.0, 50);
+    }
+
+    fn poll_cache() -> MessageCache {
+        let mut cache = MessageCache::default();
+        let mut message = msg(1);
+        message.poll = Some(serde_json::json!({
+            "answers": [{ "answer_id": 1 }, { "answer_id": 2 }],
+            "results": { "answer_counts": [{ "id": 2, "count": 3, "me_voted": false }] }
+        }));
+        cache.set_latest(vec![message], 50);
+        cache
+    }
+
+    fn poll_count(cache: &MessageCache, answer: u64) -> i64 {
+        cache.find(Snowflake(1)).unwrap().poll.as_ref().unwrap()["results"]["answer_counts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"].as_u64() == Some(answer))
+            .map_or(0, |c| c["count"].as_i64().unwrap())
+    }
+
+    #[test]
+    fn own_poll_vote_and_its_echo_count_once() {
+        let mut cache = poll_cache();
+        cache.poll_vote(Snowflake(1), 1, 1, true);
+        cache.poll_vote(Snowflake(1), 1, 1, true);
+        assert_eq!(poll_count(&cache, 1), 1);
+    }
+
+    #[test]
+    fn other_peoples_poll_votes_always_count() {
+        let mut cache = poll_cache();
+        cache.poll_vote(Snowflake(1), 2, 1, false);
+        cache.poll_vote(Snowflake(1), 2, 1, false);
+        assert_eq!(poll_count(&cache, 2), 5);
+    }
+
+    #[test]
+    fn taking_back_a_poll_vote_clears_it() {
+        let mut cache = poll_cache();
+        cache.poll_vote(Snowflake(1), 2, 1, true);
+        cache.poll_vote(Snowflake(1), 2, -1, true);
+        assert_eq!(
+            (poll_count(&cache, 2), cache.my_poll_votes(Snowflake(1))),
+            (3, vec![])
+        );
     }
 
     #[test]

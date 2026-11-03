@@ -419,6 +419,23 @@ impl Client {
         .await
     }
 
+    /// Votes for `answers` on a message's poll; an empty list takes the
+    /// vote back. The web client sends answer IDs as strings.
+    pub async fn vote_poll(
+        &self,
+        channel: Snowflake,
+        message: Snowflake,
+        answers: &[u64],
+    ) -> Result<()> {
+        let answer_ids: Vec<String> = answers.iter().map(u64::to_string).collect();
+        self.send_json_discard(
+            Method::PUT,
+            &format!("/channels/{channel}/polls/{message}/answers/@me"),
+            serde_json::json!({ "answer_ids": answer_ids }),
+        )
+        .await
+    }
+
     pub async fn add_reaction(
         &self,
         channel: Snowflake,
