@@ -419,6 +419,14 @@ impl Client {
         .await
     }
 
+    /// A slash command index: `/guilds/{id}`, `/channels/{id}` (DMs) or
+    /// `/users/@me` followed by `/application-command-index`. Null while
+    /// Discord is still building it (a 202); ask again shortly.
+    pub async fn command_index(&self, scope: &str) -> Result<serde_json::Value> {
+        self.get(&format!("{scope}/application-command-index"))
+            .await
+    }
+
     /// Sends an interaction built by [`crate::interactions`]. Discord
     /// answers on the gateway with INTERACTION_SUCCESS or _FAILURE.
     pub async fn interact(&self, body: serde_json::Value) -> Result<()> {

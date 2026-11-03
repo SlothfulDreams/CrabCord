@@ -23,7 +23,7 @@ use gpui_kit::component::{Icon, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::autocomplete::{Completion, complete, render_suggestions};
+use super::autocomplete::{Completion, complete, complete_command, render_suggestions};
 use super::avatar::{avatar, avatar_on};
 use super::components::{ComponentActions, render_components};
 use super::embeds::render_embed;
@@ -459,7 +459,9 @@ impl ChatView {
             }
             InputEvent::Change => {
                 self.update_completion(cx);
-                let empty = composer.read(cx).value().is_empty();
+                let text = composer.read(cx).value();
+                // Like Discord, slash commands don't show you as typing.
+                let empty = text.is_empty() || text.starts_with('/');
                 let due = self
                     .last_typing
                     .is_none_or(|t| t.elapsed() > TYPING_INTERVAL);
@@ -492,6 +494,22 @@ impl ChatView {
             });
             self.invalidate_rows(cx);
             return;
+        }
+        if content.starts_with('/') && self.uploads.is_empty() {
+            let ran = self
+                .session
+                .update(cx, |session, cx| session.run_command(channel, &content, cx));
+            match ran {
+                Ok(true) => return,
+                Ok(false) => {}
+                Err(problem) => {
+                    // Put the command back so it can be fixed.
+                    self.composer
+                        .update(cx, |state, cx| state.set_value(content, window, cx));
+                    cx.emit(ChatEvent::Notify(problem.into()));
+                    return;
+                }
+            }
         }
         let mut request = CreateMessage::text(content);
         for upload in self.uploads.drain(..) {
@@ -1508,7 +1526,15 @@ impl ChatView {
         let cursor = state.cursor();
         let previous = self.completion.take();
         let had_completion = previous.is_some();
-        self.completion = complete(self.store(cx), self.channel, &text, cursor).map(|mut c| {
+        let channel = self.channel;
+        let commands = text
+            .starts_with('/')
+            .then(|| self.session.update(cx, |s, cx| s.commands(channel, cx)));
+        let found = match &commands {
+            Some(commands) => complete_command(commands, &text, cursor),
+            None => complete(self.store(cx), self.channel, &text, cursor),
+        };
+        self.completion = found.map(|mut c| {
             // Keep the highlighted row while the list stays the same length.
             if let Some(previous) = previous
                 && previous.suggestions.len() == c.suggestions.len()

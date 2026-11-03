@@ -3,11 +3,13 @@
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
+use std::rc::Rc;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
+use crabcord_api::commands::CommandEntry;
 use crabcord_api::interactions::{ComponentUse, InteractionTarget};
 use crabcord_api::models::{
     Activity, ActivityType, Invite, Message, PartialEmoji, Status, UserProfile,
@@ -65,6 +67,10 @@ fn shift_poll_votes(
         cache.poll_vote(message, *answer, 1, true);
     }
 }
+
+/// Tries at fetching a slash command index Discord is still building.
+const COMMAND_INDEX_ATTEMPTS: usize = 4;
+const COMMAND_INDEX_RETRY: Duration = Duration::from_secs(5);
 
 /// Waits before each retry of a failed invite lookup.
 const INVITE_RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(30)];
@@ -169,6 +175,10 @@ pub struct Session {
     last_game_presence: Option<Instant>,
     /// Invite previews by code, so each code is fetched once.
     invites: HashMap<String, InvitePreview>,
+    /// Slash commands by index scope (see `Client::command_index`).
+    command_indexes: HashMap<String, Rc<Vec<CommandEntry>>>,
+    /// Index scopes being fetched.
+    fetching_indexes: HashSet<String>,
     /// Component interactions waiting on Discord, by nonce.
     pending_interactions: HashMap<String, PendingInteraction>,
     /// Messages whose last component interaction failed.
@@ -263,6 +273,8 @@ impl Session {
             assets: Default::default(),
             last_game_presence: None,
             invites: HashMap::new(),
+            command_indexes: HashMap::new(),
+            fetching_indexes: HashSet::new(),
             pending_interactions: HashMap::new(),
             failed_interactions: HashSet::new(),
             profiles: HashMap::new(),
@@ -766,6 +778,91 @@ impl Session {
     /// Marks a channel read locally right away and tells Discord shortly
     /// after, so a busy channel produces one ack per few seconds instead of
     /// one per message.
+    /// The slash commands usable in `channel`: the server's (or the DM's)
+    /// and your own apps'. Starts fetching any index not loaded yet.
+    pub fn commands(&mut self, channel: Snowflake, cx: &mut Context<Self>) -> Vec<CommandEntry> {
+        let guild = self.store.channels.get(&channel).and_then(|c| c.guild_id);
+        let place = match guild {
+            Some(guild) => format!("/guilds/{guild}"),
+            None => format!("/channels/{channel}"),
+        };
+        let mut commands = Vec::new();
+        for scope in [place, "/users/@me".to_owned()] {
+            match self.command_indexes.get(&scope) {
+                Some(entries) => commands.extend(entries.iter().cloned()),
+                None => self.fetch_command_index(scope, cx),
+            }
+        }
+        commands
+    }
+
+    fn fetch_command_index(&mut self, scope: String, cx: &mut Context<Self>) {
+        if !self.fetching_indexes.insert(scope.clone()) {
+            return;
+        }
+        let client = self.client.clone();
+        cx.spawn(async move |this, cx| {
+            for _ in 0..COMMAND_INDEX_ATTEMPTS {
+                let (client, path) = (client.clone(), scope.clone());
+                match on_tokio(async move { client.command_index(&path).await }).await {
+                    Ok(index) if !index.is_null() => {
+                        let entries = Rc::new(crabcord_api::commands::entries(&index));
+                        this.update(cx, |this, _| {
+                            this.fetching_indexes.remove(&scope);
+                            this.command_indexes.insert(scope, entries);
+                        })
+                        .ok();
+                        return;
+                    }
+                    // Still being built: Discord asks to try again shortly.
+                    Ok(_) => {}
+                    Err(err) => {
+                        tracing::debug!(%scope, "command index failed: {err}");
+                        break;
+                    }
+                }
+                cx.background_executor().timer(COMMAND_INDEX_RETRY).await;
+            }
+            this.update(cx, |this, _| this.fetching_indexes.remove(&scope))
+                .ok();
+        })
+        .detach();
+    }
+
+    /// Runs `text` as a slash command if it names one. Ok(false) means it
+    /// isn't a command and should be sent as a message.
+    pub fn run_command(
+        &mut self,
+        channel: Snowflake,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<bool, String> {
+        let commands = self.commands(channel, cx);
+        let Some((entry, args)) = crabcord_api::commands::resolve(&commands, text) else {
+            return Ok(false);
+        };
+        let options = crabcord_api::commands::parse_options(entry, args)?;
+        let session_id = self
+            .store
+            .session_id
+            .clone()
+            .ok_or("Not connected to Discord")?;
+        let guild_id = self.store.channels.get(&channel).and_then(|c| c.guild_id);
+        let body = crabcord_api::commands::command_interaction(
+            InteractionTarget {
+                application_id: entry.application_id,
+                channel_id: channel,
+                guild_id,
+                session_id: &session_id,
+                nonce: interaction_nonce(),
+            },
+            entry,
+            options,
+        );
+        self.fire(cx, |client| async move { client.interact(body).await });
+        Ok(true)
+    }
+
     /// Sends a button press or menu choice on `message` to its app. The
     /// component shows as working until the gateway says how it went.
     pub fn use_component(

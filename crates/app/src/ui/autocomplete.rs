@@ -1,5 +1,7 @@
-//! Composer autocomplete for `@mentions`, `#channels` and `:emoji:`.
+//! Composer autocomplete for `@mentions`, `#channels`, `:emoji:` and
+//! `/commands` with their options.
 
+use crabcord_api::commands::CommandEntry;
 use crabcord_api::models::ChannelType;
 use crabcord_api::{Permissions, Snowflake};
 use crabcord_store::Store;
@@ -28,6 +30,80 @@ pub struct Completion {
     pub range: std::ops::Range<usize>,
     pub suggestions: Vec<Suggestion>,
     pub selected: usize,
+}
+
+/// Slash command suggestions: commands while the name is being typed,
+/// then the chosen command's options not given yet.
+pub fn complete_command(
+    commands: &[CommandEntry],
+    text: &str,
+    cursor: usize,
+) -> Option<Completion> {
+    let before = text.get(..cursor)?;
+    let suggestions: Vec<Suggestion> = match crabcord_api::commands::resolve(commands, before) {
+        None => {
+            let query = before.strip_prefix('/')?.to_lowercase();
+            commands
+                .iter()
+                .filter(|c| c.name.starts_with(&query))
+                .take(MAX_SUGGESTIONS)
+                .map(|c| Suggestion {
+                    label: format!("/{}", c.name),
+                    detail: Some(if c.application_name.is_empty() {
+                        c.description.clone()
+                    } else {
+                        format!("{} · {}", c.description, c.application_name)
+                    }),
+                    image: None,
+                    glyph: None,
+                    replacement: format!("/{} ", c.name),
+                })
+                .collect()
+        }
+        Some((entry, args)) => {
+            // Not while an option's value is being typed.
+            let word = args.rsplit(' ').next().unwrap_or_default();
+            if word.contains(':') {
+                return None;
+            }
+            entry
+                .options
+                .iter()
+                .filter_map(|option| {
+                    let name = option["name"].as_str()?;
+                    let given = args.contains(&format!("{name}:"));
+                    (!given && name.starts_with(word)).then(|| Suggestion {
+                        label: format!("{name}:"),
+                        detail: Some(format!(
+                            "{}{}",
+                            option["description"].as_str().unwrap_or_default(),
+                            if option["required"].as_bool() == Some(true) {
+                                " (required)"
+                            } else {
+                                ""
+                            }
+                        )),
+                        image: None,
+                        glyph: None,
+                        replacement: format!("{name}:"),
+                    })
+                })
+                .take(MAX_SUGGESTIONS)
+                .collect()
+        }
+    };
+    if suggestions.is_empty() {
+        return None;
+    }
+    let start = match crabcord_api::commands::resolve(commands, before) {
+        None => 0,
+        Some(_) => before.rfind(' ').map_or(before.len(), |i| i + 1),
+    };
+    Some(Completion {
+        range: start..cursor,
+        suggestions,
+        selected: 0,
+    })
 }
 
 /// Finds the word being typed before `cursor` and, if it starts with a

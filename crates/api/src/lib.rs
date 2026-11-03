@@ -2,6 +2,7 @@
 
 pub mod cdn;
 mod client;
+pub mod commands;
 mod error;
 pub mod http;
 pub mod interactions;
