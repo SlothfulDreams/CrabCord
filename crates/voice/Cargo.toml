@@ -12,6 +12,7 @@ chacha20poly1305 = "0.11.0"
 cpal = "0.18.2"
 crabcord-api.workspace = true
 davey = "0.2.0-beta.1"
+ffmpeg-next = { version = "9.0.0", default-features = false, features = ["codec", "format", "software-scaling"], optional = true }
 futures-util = "0.3.34"
 nokhwa = { version = "0.10.11", features = ["input-native"] }
 openh264 = "0.9.9"
@@ -24,6 +25,11 @@ thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["rt", "net", "time", "sync", "macros"] }
 tracing.workspace = true
 xcap = "0.9.8"
+
+[features]
+# Encode video on the GPU through FFmpeg (VAAPI, NVENC, Quick Sync,
+# VideoToolbox, AMF or Media Foundation). Needs FFmpeg's libraries.
+hardware-encoding = ["dep:ffmpeg-next"]
 
 [lints]
 workspace = true

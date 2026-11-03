@@ -40,6 +40,10 @@ futures-util = "0.3.34"
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
 libc = "0.2.191"
 
+[features]
+# Encode camera and screen video on the GPU; needs FFmpeg's libraries.
+hardware-encoding = ["crabcord-voice/hardware-encoding"]
+
 [lints]
 workspace = true
 

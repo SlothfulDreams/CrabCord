@@ -7,6 +7,8 @@ mod connection;
 pub mod dave;
 pub mod discovery;
 mod error;
+#[cfg(feature = "hardware-encoding")]
+mod hardware;
 pub mod rtp;
 mod simulcast;
 pub mod video;

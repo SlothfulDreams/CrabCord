@@ -174,8 +174,22 @@ impl std::fmt::Debug for VideoFrame {
     }
 }
 
+/// Encodes on the GPU when it can, and with OpenH264 otherwise.
 pub struct VideoEncoder {
     encoder: Encoder,
+    #[cfg(feature = "hardware-encoding")]
+    hardware: Hardware,
+}
+
+/// The GPU encoder, opened at the first frame's size and reopened when the
+/// size changes.
+#[cfg(feature = "hardware-encoding")]
+struct Hardware {
+    encoder: Option<crate::hardware::HardwareEncoder>,
+    /// Set once no hardware encoder works, so it isn't retried each frame.
+    unavailable: bool,
+    bitrate: u32,
+    fps: u32,
 }
 
 impl VideoEncoder {
@@ -184,11 +198,58 @@ impl VideoEncoder {
             .bitrate(BitRate::from_bps(bitrate_bps))
             .max_frame_rate(FrameRate::from_hz(fps));
         let encoder = Encoder::with_api_config(openh264::OpenH264API::from_source(), config)?;
-        Ok(Self { encoder })
+        Ok(Self {
+            encoder,
+            #[cfg(feature = "hardware-encoding")]
+            hardware: Hardware {
+                encoder: None,
+                unavailable: false,
+                bitrate: bitrate_bps,
+                fps: fps as u32,
+            },
+        })
     }
 
     pub fn request_keyframe(&mut self) {
         self.encoder.force_intra_frame();
+        #[cfg(feature = "hardware-encoding")]
+        if let Some(encoder) = &mut self.hardware.encoder {
+            encoder.request_keyframe();
+        }
+    }
+
+    /// Encodes on the GPU, or None to fall back to OpenH264.
+    #[cfg(feature = "hardware-encoding")]
+    fn encode_on_gpu(&mut self, rgba: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
+        let hardware = &mut self.hardware;
+        if hardware.unavailable {
+            return None;
+        }
+        if hardware
+            .encoder
+            .as_ref()
+            .is_none_or(|e| e.size() != (width, height))
+        {
+            hardware.encoder = crate::hardware::HardwareEncoder::open(
+                width,
+                height,
+                hardware.bitrate,
+                hardware.fps,
+            );
+            hardware.unavailable = hardware.encoder.is_none();
+        }
+        let encoder = hardware.encoder.as_mut()?;
+        match encoder.encode(rgba) {
+            Ok(encoded) => Some(encoded),
+            Err(err) => {
+                tracing::warn!(encoder = encoder.name(), %err, "hardware encoding failed");
+                hardware.encoder = None;
+                hardware.unavailable = true;
+                // OpenH264 picks up mid-stream, so it starts on a keyframe.
+                self.encoder.force_intra_frame();
+                None
+            }
+        }
     }
 
     /// Encodes an RGBA frame. Dimensions are rounded down to even numbers.
@@ -205,6 +266,10 @@ impl VideoEncoder {
             cropped = crop(&frame.rgba, frame.width as usize, width, height);
             &cropped[..]
         };
+        #[cfg(feature = "hardware-encoding")]
+        if let Some(encoded) = self.encode_on_gpu(data, width as u32, height as u32) {
+            return Ok(encoded);
+        }
         let yuv = YUVBuffer::from_rgb8_source(RgbaSliceU8::new(data, (width, height)));
         let stream = self.encoder.encode(&yuv)?;
         Ok(stream.to_vec())
