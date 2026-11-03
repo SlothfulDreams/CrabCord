@@ -172,7 +172,15 @@ where
     F::Output: Send + 'static,
 {
     let handle = runtime().spawn(future);
-    async move { handle.await.expect("tokio task panicked") }
+    async move {
+        match handle.await.map_err(tokio::task::JoinError::try_into_panic) {
+            Ok(output) => output,
+            // Carry the task's own panic over rather than a new one.
+            Err(Ok(panic)) => std::panic::resume_unwind(panic),
+            // Only at shutdown, when the runtime cancels what's left.
+            Err(Err(cancelled)) => panic!("{cancelled}"),
+        }
+    }
 }
 
 impl Session {

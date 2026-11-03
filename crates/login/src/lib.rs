@@ -65,6 +65,10 @@ pub enum LoginError {
     Spawn(#[from] std::io::Error),
     #[error("the login window was closed")]
     Cancelled,
+    /// The helper started but could not open its window or web view; its
+    /// reason is on stderr.
+    #[error("the login window could not be opened")]
+    WindowFailed,
 }
 
 /// Opens the login window and blocks until the user logs in or closes it.
@@ -88,8 +92,19 @@ pub fn request_token() -> Result<String, LoginError> {
             break;
         }
     }
-    let _ = child.wait();
-    token.ok_or(LoginError::Cancelled)
+    let status = child.wait()?;
+    match token {
+        Some(token) => Ok(token),
+        None if status.success() => Err(LoginError::Cancelled),
+        None => Err(LoginError::WindowFailed),
+    }
+}
+
+/// Ends the helper process after a setup failure, which
+/// [`request_token`] reports as [`LoginError::WindowFailed`].
+fn fail(what: &str, err: impl std::fmt::Display) -> ! {
+    eprintln!("login helper: {what}: {err}");
+    std::process::exit(1)
 }
 
 /// Entry point of the helper process. Never returns.
@@ -104,7 +119,7 @@ pub fn run_helper() -> ! {
         .with_title("Log in to Discord — CrabCord")
         .with_inner_size(tao::dpi::LogicalSize::new(960.0, 760.0))
         .build(&event_loop)
-        .expect("failed to create login window");
+        .unwrap_or_else(|err| fail("could not create the login window", err));
 
     let builder = wry::WebViewBuilder::new()
         .with_url(LOGIN_URL)
@@ -123,9 +138,12 @@ pub fn run_helper() -> ! {
     let webview = {
         use tao::platform::unix::WindowExtUnix as _;
         use wry::WebViewBuilderExtUnix as _;
-        builder.build_gtk(window.default_vbox().expect("tao window has a vbox"))
+        let Some(vbox) = window.default_vbox() else {
+            fail("could not create the login window", "it has no GTK box")
+        };
+        builder.build_gtk(vbox)
     };
-    let webview = webview.expect("failed to create login webview");
+    let webview = webview.unwrap_or_else(|err| fail("could not create the login web view", err));
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;

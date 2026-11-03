@@ -7,8 +7,15 @@
 use base64::Engine as _;
 use serde::Serialize;
 
-/// A Chrome stable release used to estimate the current version.
-const CHROME_ANCHOR: (u32, i32, u32, u32) = (142, 2025, 10, 28);
+/// A known Chrome stable release: its major version and release date. The
+/// date is checked at compile time.
+const CHROME_ANCHOR: (u32, chrono::NaiveDate) = (
+    142,
+    match chrono::NaiveDate::from_ymd_opt(2025, 10, 28) {
+        Some(date) => date,
+        None => panic!("invalid Chrome anchor date"),
+    },
+);
 
 /// Chrome ships a new major version every four weeks.
 const CHROME_CADENCE_DAYS: i64 = 28;
@@ -101,8 +108,7 @@ pub fn chrome_major() -> u32 {
 }
 
 fn chrome_major_on(today: chrono::NaiveDate) -> u32 {
-    let (major, year, month, day) = CHROME_ANCHOR;
-    let anchor = chrono::NaiveDate::from_ymd_opt(year, month, day).expect("valid anchor date");
+    let (major, anchor) = CHROME_ANCHOR;
     let releases = (today - anchor).num_days().max(0) / CHROME_CADENCE_DAYS;
     (major + releases as u32).saturating_sub(1).max(major)
 }

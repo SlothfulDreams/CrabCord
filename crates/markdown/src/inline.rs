@@ -39,7 +39,9 @@ fn parse_into(source: &str, out: &mut Vec<Inline>, depth: usize) {
             continue;
         }
 
-        let c = rest.chars().next().expect("index is in bounds");
+        let Some(c) = rest.chars().next() else {
+            break;
+        };
         text.push(c);
         index += c.len_utf8();
     }
