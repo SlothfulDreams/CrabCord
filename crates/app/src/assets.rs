@@ -48,6 +48,55 @@ gpui_kit::assets::icon_assets!(
     ]
 );
 
+/// Discord draws solid icons; these filled Material Symbols (Apache-2.0, see
+/// `icons/filled/LICENSE`) are served at the paths of the Lucide outlines
+/// they replace, so `Icon::new(IconName::…)` picks them up unchanged.
+macro_rules! filled {
+    ($name:literal) => {
+        (
+            concat!("icons/", $name, ".svg"),
+            include_bytes!(concat!("../icons/filled/", $name, ".svg")) as &[u8],
+        )
+    };
+}
+const FILLED: &[(&str, &[u8])] = &[
+    filled!("ban"),
+    filled!("bell"),
+    filled!("circle-plus"),
+    filled!("copy"),
+    filled!("ellipsis"),
+    filled!("external-link"),
+    filled!("face-slightly-smiling-plus"),
+    filled!("file"),
+    filled!("folder"),
+    filled!("forward"),
+    filled!("headphone-off"),
+    filled!("headphones"),
+    filled!("image"),
+    filled!("inbox"),
+    filled!("log-out"),
+    filled!("megaphone"),
+    filled!("message-circle"),
+    filled!("messages-square"),
+    filled!("mic"),
+    filled!("mic-off"),
+    filled!("paperclip"),
+    filled!("pencil"),
+    filled!("phone"),
+    filled!("phone-off"),
+    filled!("pin"),
+    filled!("play"),
+    filled!("reply"),
+    filled!("send"),
+    filled!("settings"),
+    filled!("shield-check"),
+    filled!("trash"),
+    filled!("user-plus"),
+    filled!("users"),
+    filled!("video"),
+    filled!("volume-2"),
+];
+
 /// The CrabCord glyph (the app icon without its tile), tinted like an icon.
 pub const LOGO: &str = "icons/crabcord.svg";
 
@@ -57,6 +106,9 @@ impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         if path == LOGO {
             return Ok(Some(Cow::Borrowed(include_bytes!("../icons/crabcord.svg"))));
+        }
+        if let Some((_, bytes)) = FILLED.iter().find(|(filled, _)| *filled == path) {
+            return Ok(Some(Cow::Borrowed(bytes)));
         }
         if let Some(bytes) = AppIcons.load(path)? {
             return Ok(Some(bytes));
