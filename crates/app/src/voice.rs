@@ -69,6 +69,11 @@ impl VoiceCall {
         }
     }
 
+    /// The call's voice session, which its Go Live streams identify with.
+    pub fn session_id(&self) -> Option<&str> {
+        self.session_id.as_deref()
+    }
+
     pub fn set_session_id(&mut self, session_id: String) {
         self.session_id = Some(session_id);
     }

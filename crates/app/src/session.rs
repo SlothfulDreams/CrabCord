@@ -1279,7 +1279,11 @@ impl Session {
     /// whichever order they come.
     fn connect_stream(&mut self, key: &str, cx: &mut Context<Self>) {
         let me = self.store.my_id();
-        let session_id = self.store.session_id.clone();
+        let session_id = self
+            .voice
+            .as_ref()
+            .and_then(|call| call.session_id())
+            .map(str::to_owned);
         let settings = AppSettings::get(cx);
         let audio = AudioConfig {
             input_device: None,
