@@ -53,8 +53,9 @@ static NEXT_CONNECTION: AtomicU64 = AtomicU64::new(1);
 async fn read_frame<S: AsyncRead + Unpin>(stream: &mut S) -> std::io::Result<(u32, Value)> {
     let mut header = [0u8; 8];
     stream.read_exact(&mut header).await?;
-    let opcode = u32::from_le_bytes(header[..4].try_into().unwrap());
-    let len = u32::from_le_bytes(header[4..].try_into().unwrap()) as usize;
+    let [o0, o1, o2, o3, l0, l1, l2, l3] = header;
+    let opcode = u32::from_le_bytes([o0, o1, o2, o3]);
+    let len = u32::from_le_bytes([l0, l1, l2, l3]) as usize;
     if len > MAX_PAYLOAD {
         return Err(std::io::Error::other("frame too large"));
     }

@@ -154,8 +154,11 @@ impl Transport {
             header_len += 4;
         }
 
-        let counter_start = packet.len() - NONCE_SUFFIX_LEN;
-        let counter = u32::from_be_bytes(packet[counter_start..].try_into().unwrap());
+        let (sealed, counter) = packet
+            .split_last_chunk::<NONCE_SUFFIX_LEN>()
+            .ok_or(TransportError::TooShort)?;
+        let counter = u32::from_be_bytes(*counter);
+        let counter_start = sealed.len();
         let tag_start = counter_start
             .checked_sub(16)
             .ok_or(TransportError::TooShort)?;
@@ -164,7 +167,9 @@ impl Transport {
         }
         let aad = &packet[..header_len];
         let mut body = packet[header_len..tag_start].to_vec();
-        let tag: [u8; 16] = packet[tag_start..counter_start].try_into().unwrap();
+        let tag: [u8; 16] = packet[tag_start..counter_start]
+            .try_into()
+            .map_err(|_| TransportError::TooShort)?;
 
         let ok = match &self.cipher {
             Cipher::Aes(cipher) => {
@@ -203,8 +208,8 @@ impl Transport {
 
         Ok(Packet {
             sequence: u16::from_be_bytes([packet[2], packet[3]]),
-            timestamp: u32::from_be_bytes(packet[4..8].try_into().unwrap()),
-            ssrc: u32::from_be_bytes(packet[8..12].try_into().unwrap()),
+            timestamp: u32::from_be_bytes([packet[4], packet[5], packet[6], packet[7]]),
+            ssrc: u32::from_be_bytes([packet[8], packet[9], packet[10], packet[11]]),
             payload_type: packet[1] & 0x7f,
             marker: packet[1] & 0x80 != 0,
             payload: body,

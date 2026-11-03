@@ -77,7 +77,10 @@ pub fn request_token() -> Result<String, LoginError> {
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .spawn()?;
-    let stdout = child.stdout.take().expect("stdout is piped");
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| std::io::Error::other("login helper has no stdout"))?;
     let mut token = None;
     for line in BufReader::new(stdout).lines() {
         if let Ok(captured) = serde_json::from_str::<Captured>(&line?) {
@@ -129,8 +132,9 @@ pub fn run_helper() -> ! {
         let _keep_alive = &webview;
         match event {
             Event::UserEvent(message) => {
-                if let Ok(captured) = serde_json::from_str::<Captured>(&message) {
-                    println!("{}", serde_json::to_string(&captured).unwrap());
+                // Pass on only messages that really carry a token.
+                if serde_json::from_str::<Captured>(&message).is_ok() {
+                    println!("{message}");
                     *control_flow = ControlFlow::Exit;
                 }
             }
