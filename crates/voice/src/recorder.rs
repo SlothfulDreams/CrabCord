@@ -24,50 +24,49 @@ pub struct VoiceClip {
 
 /// The microphone being recorded; stops when finished or dropped.
 pub struct Recorder {
-    /// Mono samples at 48 kHz so far.
-    samples: Arc<Mutex<Vec<f32>>>,
+    /// The clip so far, encoded as it comes in. None once finished.
+    clip: Arc<Mutex<Option<ClipEncoder>>>,
     stream: StreamThread,
 }
 
 impl Recorder {
     /// Starts recording from the microphone named `input`, or the default.
     pub fn start(input: Option<String>, gain: f32) -> Result<Self, VoiceError> {
-        let samples = Arc::new(Mutex::new(Vec::new()));
+        let clip = Arc::new(Mutex::new(Some(ClipEncoder::new()?)));
         let stream = {
-            let samples = samples.clone();
+            let clip = clip.clone();
             StreamThread::spawn("crabcord-record", move || {
-                open(input.as_deref(), gain, samples)
+                open(input.as_deref(), gain, clip)
             })?
         };
-        Ok(Self { samples, stream })
+        Ok(Self { clip, stream })
     }
 
     /// How long the recording is so far.
     pub fn seconds(&self) -> f64 {
-        let samples = self.samples.lock().unwrap_or_else(PoisonError::into_inner);
-        samples.len() as f64 / f64::from(SAMPLE_RATE)
+        let clip = self.clip.lock().unwrap_or_else(PoisonError::into_inner);
+        clip.as_ref().map_or(0.0, ClipEncoder::seconds)
     }
 
-    /// Stops recording and encodes the clip.
+    /// Stops recording and finishes the clip.
     pub fn finish(self) -> Result<VoiceClip, VoiceError> {
-        let Self { samples, stream } = self;
+        let Self { clip, stream } = self;
         drop(stream);
-        let samples = std::mem::take(&mut *samples.lock().unwrap_or_else(PoisonError::into_inner));
-        encode(&samples)
+        let clip = clip.lock().unwrap_or_else(PoisonError::into_inner).take();
+        clip.ok_or(VoiceError::ThreadGone)?.finish()
     }
 }
 
 fn open(
     input: Option<&str>,
     gain: f32,
-    samples: Arc<Mutex<Vec<f32>>>,
+    clip: Arc<Mutex<Option<ClipEncoder>>>,
 ) -> Result<cpal::Stream, VoiceError> {
     use cpal::traits::{DeviceTrait as _, StreamTrait as _};
     let device = crate::audio::find_device(true, input).ok_or(VoiceError::NoMicrophone)?;
     let config = device.default_input_config()?;
     let mut resampler = Resampler::new(config.sample_rate(), SAMPLE_RATE);
     let (mut mono, mut resampled) = (Vec::new(), Vec::new());
-    let limit = (MAX_SECONDS * f64::from(SAMPLE_RATE)) as usize;
     let stream = crate::audio::input_stream_for(&device, &config, move |data, channels| {
         mono.clear();
         mono.extend(
@@ -76,9 +75,12 @@ fn open(
         );
         resampled.clear();
         resampler.process(&mono, &mut resampled);
-        let mut samples = samples.lock().unwrap_or_else(PoisonError::into_inner);
-        let room = limit.saturating_sub(samples.len());
-        samples.extend_from_slice(&resampled[..resampled.len().min(room)]);
+        let mut clip = clip.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(clip) = clip.as_mut()
+            && let Err(err) = clip.push(&resampled)
+        {
+            tracing::warn!("voice message encoding failed: {err}");
+        }
     })?;
     stream.play()?;
     Ok(stream)
@@ -86,44 +88,115 @@ fn open(
 
 /// Encodes mono 48 kHz samples as an Ogg Opus clip.
 pub fn encode(samples: &[f32]) -> Result<VoiceClip, VoiceError> {
-    let mut encoder =
-        opus::Encoder::new(SAMPLE_RATE, opus::Channels::Mono, opus::Application::Voip)?;
-    encoder.set_bitrate(opus::Bitrate::Bits(BITRATE))?;
-    let pre_skip = u16::try_from(encoder.get_lookahead()?).unwrap_or(312);
-    let mut packets = Vec::new();
-    let mut out = [0u8; 1275];
-    let mut frame = [0f32; FRAME_SAMPLES];
-    // Opus delays its output by `pre_skip` samples, so encode that much
-    // silence past the end to get the last of the clip out.
-    let frames = (samples.len() + usize::from(pre_skip)).div_ceil(FRAME_SAMPLES);
-    for index in 0..frames {
-        let chunk = samples
-            .get(index * FRAME_SAMPLES..)
-            .map_or(&[][..], |rest| &rest[..rest.len().min(FRAME_SAMPLES)]);
-        frame[..chunk.len()].copy_from_slice(chunk);
-        frame[chunk.len()..].fill(0.0);
-        let length = encoder.encode_float(&frame, &mut out)?;
-        packets.push(out[..length].to_vec());
-    }
-    Ok(VoiceClip {
-        ogg: ogg(&packets, pre_skip, samples.len() as u64),
-        duration_secs: samples.len() as f64 / f64::from(SAMPLE_RATE),
-        waveform: waveform(samples),
-    })
+    let mut clip = ClipEncoder::new()?;
+    clip.push(samples)?;
+    clip.finish()
 }
 
-/// The loudness across the clip: the peak of each stretch, square-rooted
-/// so quiet speech still shows, as up to 256 bytes.
-fn waveform(samples: &[f32]) -> Vec<u8> {
-    if samples.is_empty() {
-        return Vec::new();
+/// A clip encoded as it's recorded, so only compressed audio is kept:
+/// about 7 MB for 20 minutes instead of 230 MB of samples.
+pub struct ClipEncoder {
+    encoder: opus::Encoder,
+    pre_skip: u16,
+    /// Samples waiting for a full Opus frame.
+    pending: Vec<f32>,
+    packets: Vec<Vec<u8>>,
+    /// Samples taken in, up to Discord's limit.
+    samples: usize,
+    /// The loudest sample of each 100 ms, for the waveform.
+    peaks: Vec<f32>,
+    peak: f32,
+    peak_samples: usize,
+}
+
+/// Samples per waveform point before merging: 100 ms.
+const PEAK_WINDOW: usize = SAMPLE_RATE as usize / 10;
+
+impl ClipEncoder {
+    pub fn new() -> Result<Self, VoiceError> {
+        let mut encoder =
+            opus::Encoder::new(SAMPLE_RATE, opus::Channels::Mono, opus::Application::Voip)?;
+        encoder.set_bitrate(opus::Bitrate::Bits(BITRATE))?;
+        let pre_skip = u16::try_from(encoder.get_lookahead()?).unwrap_or(312);
+        Ok(Self {
+            encoder,
+            pre_skip,
+            pending: Vec::with_capacity(FRAME_SAMPLES),
+            packets: Vec::new(),
+            samples: 0,
+            peaks: Vec::new(),
+            peak: 0.0,
+            peak_samples: 0,
+        })
     }
-    // A point per 100 ms, merged down to the most Discord keeps.
-    let window = (SAMPLE_RATE as usize / 10).max(samples.len().div_ceil(WAVEFORM_POINTS));
-    samples
-        .chunks(window)
+
+    pub fn seconds(&self) -> f64 {
+        self.samples as f64 / f64::from(SAMPLE_RATE)
+    }
+
+    /// Adds samples, encoding each full frame. Past [`MAX_SECONDS`] the
+    /// rest is dropped.
+    pub fn push(&mut self, samples: &[f32]) -> Result<(), VoiceError> {
+        let limit = (MAX_SECONDS * f64::from(SAMPLE_RATE)) as usize;
+        let samples = &samples[..samples.len().min(limit.saturating_sub(self.samples))];
+        self.samples += samples.len();
+        for &sample in samples {
+            self.peak = self.peak.max(sample.abs());
+            self.peak_samples += 1;
+            if self.peak_samples == PEAK_WINDOW {
+                self.peaks.push(std::mem::take(&mut self.peak));
+                self.peak_samples = 0;
+            }
+        }
+        let mut rest = samples;
+        while !rest.is_empty() {
+            let take = (FRAME_SAMPLES - self.pending.len()).min(rest.len());
+            self.pending.extend_from_slice(&rest[..take]);
+            rest = &rest[take..];
+            if self.pending.len() == FRAME_SAMPLES {
+                self.encode_pending()?;
+            }
+        }
+        Ok(())
+    }
+
+    fn encode_pending(&mut self) -> Result<(), VoiceError> {
+        self.pending.resize(FRAME_SAMPLES, 0.0);
+        let mut out = [0u8; 1275];
+        let length = self.encoder.encode_float(&self.pending, &mut out)?;
+        self.packets.push(out[..length].to_vec());
+        self.pending.clear();
+        Ok(())
+    }
+
+    pub fn finish(mut self) -> Result<VoiceClip, VoiceError> {
+        if self.peak_samples > 0 {
+            self.peaks.push(self.peak);
+        }
+        // Opus delays its output by `pre_skip` samples, so encode that much
+        // silence past the end to get the last of the clip out.
+        let encoded = self.packets.len() * FRAME_SAMPLES;
+        let needed = self.samples + usize::from(self.pre_skip);
+        let padding = needed.saturating_sub(encoded).div_ceil(FRAME_SAMPLES);
+        for _ in 0..padding {
+            self.encode_pending()?;
+        }
+        Ok(VoiceClip {
+            ogg: ogg(&self.packets, self.pre_skip, self.samples as u64),
+            duration_secs: self.seconds(),
+            waveform: waveform(&self.peaks),
+        })
+    }
+}
+
+/// The loudness across the clip from its 100 ms peaks, merged down to the
+/// 256 points Discord keeps and square-rooted so quiet speech still shows.
+fn waveform(peaks: &[f32]) -> Vec<u8> {
+    let group = peaks.len().div_ceil(WAVEFORM_POINTS).max(1);
+    peaks
+        .chunks(group)
         .map(|chunk| {
-            let peak = chunk.iter().fold(0f32, |peak, s| peak.max(s.abs()));
+            let peak = chunk.iter().fold(0f32, |loudest, &p| loudest.max(p));
             (peak.min(1.0).sqrt() * 255.0).round() as u8
         })
         .collect()
@@ -236,6 +309,18 @@ mod tests {
     }
 
     #[test]
+    fn clips_pushed_in_pieces_decode_to_exactly_their_length() {
+        let samples = tone(1.2);
+        let mut clip = ClipEncoder::new().unwrap();
+        // Uneven pieces, as the microphone delivers them.
+        for piece in samples.chunks(441) {
+            clip.push(piece).unwrap();
+        }
+        let decoded = crate::clip::decode(&clip.finish().unwrap().ogg).unwrap();
+        assert_eq!(decoded.len(), samples.len());
+    }
+
+    #[test]
     fn ogg_pages_carry_valid_checksums() {
         let clip = encode(&tone(0.5)).unwrap();
         let mut rest = &clip.ogg[..];
@@ -260,8 +345,8 @@ mod tests {
     fn waveforms_follow_loudness_and_fit_discords_limit() {
         let mut samples = tone(1.0);
         samples.extend(std::iter::repeat_n(0.0, SAMPLE_RATE as usize));
-        let short = waveform(&samples);
-        let long = waveform(&tone(60.0));
+        let short = encode(&samples).unwrap().waveform;
+        let long = encode(&tone(60.0)).unwrap().waveform;
         assert_eq!(
             (
                 short.len(),
