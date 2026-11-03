@@ -121,8 +121,12 @@ pub struct ChatView {
     poll_results: HashSet<Snowflake>,
     /// The voice message playing, if any.
     clip: Option<PlayingClip>,
-    /// Voice messages decoded so far, and where paused ones stopped.
+    /// Where paused voice messages stopped, and the decoded audio of the
+    /// one last played (a long clip is hundreds of megabytes).
     clips: HashMap<Snowflake, ClipState>,
+    /// The voice message last asked to play, so one that finishes
+    /// downloading after you picked another stays quiet.
+    wanted_clip: Option<Snowflake>,
     /// Redraws the playing voice message's progress.
     _clip_timer: Option<Task<()>>,
     /// Options ticked in multi-choice menus, by message and menu.
@@ -304,6 +308,7 @@ impl ChatView {
             menu_picks: HashMap::new(),
             clip: None,
             clips: HashMap::new(),
+            wanted_clip: None,
             _clip_timer: None,
             uploads: Vec::new(),
             picker: None,
@@ -1203,10 +1208,12 @@ impl ChatView {
             let position = playing.player.position();
             self.clips.entry(playing.attachment).or_default().position = position;
             if playing.attachment == id {
+                self.wanted_clip = None;
                 self.invalidate_rows(cx);
                 return;
             }
         }
+        self.wanted_clip = Some(id);
         let state = self.clips.entry(id).or_default();
         if state.loading {
             return;
@@ -1228,11 +1235,11 @@ impl ChatView {
                 let state = this.clips.entry(id).or_default();
                 state.loading = false;
                 match decoded {
-                    Ok(samples) => {
-                        let samples: Arc<[f32]> = samples.into();
-                        state.samples = Some(samples.clone());
-                        this.start_clip(id, samples, 0, cx);
+                    Ok(samples) if this.wanted_clip == Some(id) => {
+                        this.start_clip(id, samples.into(), 0, cx);
                     }
+                    // You moved on while it downloaded.
+                    Ok(_) => this.invalidate_rows(cx),
                     Err(err) => {
                         cx.emit(ChatEvent::Notify(
                             format!("Couldn't play the voice message: {err}").into(),
@@ -1255,6 +1262,13 @@ impl ChatView {
         from: usize,
         cx: &mut Context<Self>,
     ) {
+        // Only the clip playing keeps its audio; others decode again.
+        for (other, state) in &mut self.clips {
+            if *other != id {
+                state.samples = None;
+            }
+        }
+        self.clips.entry(id).or_default().samples = Some(samples.clone());
         let settings = AppSettings::get(cx);
         let (output, volume) = (settings.output_device.clone(), settings.output_volume);
         // Restart from the top once a clip has played through.
