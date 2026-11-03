@@ -21,7 +21,10 @@ pub use connection::{CAPABILITIES, GATEWAY_URL};
 pub use events::*;
 
 /// Lifecycle notifications plus dispatched events.
-#[allow(clippy::large_enum_variant)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "moved once through a channel; boxing the dispatch would only add an allocation"
+)]
 #[derive(Debug)]
 pub enum GatewayEvent {
     /// A socket was opened and the handshake is in progress.

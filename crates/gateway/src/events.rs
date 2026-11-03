@@ -325,8 +325,10 @@ pub struct PassiveUpdateV2 {
     pub updated_members: Vec<Member>,
 }
 
-// Events are moved once through a channel, so boxing every variant buys nothing.
-#[allow(clippy::large_enum_variant)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "events are moved once through a channel, so boxing every variant buys nothing"
+)]
 #[derive(Debug, Clone)]
 pub enum Event {
     Ready(Box<Ready>),

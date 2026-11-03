@@ -27,6 +27,11 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 [workspace.lints.clippy]
 dbg_macro = "deny"
 todo = "deny"
+# Outside tests, handle the failure or state the invariant with `expect`.
+unwrap_used = "deny"
+redundant_clone = "deny"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
 
 [profile.dev]
 debug = "limited"
