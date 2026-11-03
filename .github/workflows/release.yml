@@ -23,7 +23,7 @@ jobs:
       - name: Archive
         run: |
           mkdir -p dist/crabcord
-          cp target/release/crabcord packaging/linux/crabcord.desktop packaging/icon.svg LICENSE dist/crabcord/
+          cp target/release/crabcord packaging/linux/io.github.slothfuldreams.crabcord.desktop packaging/icon.svg LICENSE dist/crabcord/
           tar -C dist -czf crabcord-linux-x86_64.tar.gz crabcord
       - uses: softprops/action-gh-release@v2
         with:
