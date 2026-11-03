@@ -20,8 +20,6 @@ pub struct GoLive {
     pub connection: Option<VoiceConnection>,
     /// The newest frame: the stream when watching, a preview when sending.
     pub frame: Option<Arc<RenderImage>>,
-    /// Frames replaced since the last redraw, to free.
-    pub retired: Vec<Arc<RenderImage>>,
 }
 
 impl GoLive {
@@ -33,7 +31,6 @@ impl GoLive {
             rtc: None,
             connection: None,
             frame: None,
-            retired: Vec::new(),
         }
     }
 }

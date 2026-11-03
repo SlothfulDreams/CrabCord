@@ -1230,12 +1230,11 @@ impl Session {
         };
         match event {
             VoiceEvent::VideoFrame { user_id, frame } if user_id == stream.owner.0 => {
-                if let Some(image) = crate::voice::to_render_image(&frame) {
-                    stream.retired.extend(stream.frame.replace(image));
-                }
-                let retired = std::mem::take(&mut stream.retired);
-                for image in retired {
-                    cx.drop_image(image, None);
+                // Each frame replaces the last; free the old one.
+                if let Some(old) = crate::voice::to_render_image(&frame)
+                    .and_then(|image| stream.frame.replace(image))
+                {
+                    cx.drop_image(old, None);
                 }
                 cx.notify();
                 true
@@ -2387,12 +2386,7 @@ async fn resolve_assets(
 
 /// Frees the textures of a call's video frames, shown and replaced.
 fn release_stream(stream: &mut GoLive, cx: &mut App) {
-    for image in stream
-        .frame
-        .take()
-        .into_iter()
-        .chain(stream.retired.drain(..))
-    {
+    if let Some(image) = stream.frame.take() {
         cx.drop_image(image, None);
     }
 }
