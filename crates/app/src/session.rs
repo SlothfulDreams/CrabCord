@@ -13,7 +13,8 @@ use chrono::{DateTime, Utc};
 use crabcord_api::commands::CommandEntry;
 use crabcord_api::interactions::{ComponentUse, InteractionTarget};
 use crabcord_api::models::{
-    Activity, ActivityType, Invite, Message, PartialEmoji, SoundboardSound, Status, UserProfile,
+    Activity, ActivityType, Invite, Message, MessageReference, PartialEmoji, SoundboardSound,
+    Status, UserProfile,
 };
 use crabcord_api::{Anchor, Client, CreateMessage, MessagesQuery, Snowflake};
 use crabcord_gateway::{Command, Event, Gateway, GatewayEvent, GuildSubscription};
@@ -204,6 +205,9 @@ pub struct Session {
     /// Push-to-talk outside CrabCord's window, while that mode is on.
     global_ptt: Option<crate::global_ptt::GlobalPtt>,
     _settings: Subscription,
+    /// A voice message being recorded, and the channel it's for.
+    pub recording: Option<(Snowflake, crabcord_voice::recorder::Recorder)>,
+    _recording_tick: Option<Task<()>>,
     /// Your Go Live stream, and the stream you're watching.
     pub streaming: Option<GoLive>,
     pub watching: Option<GoLive>,
@@ -318,6 +322,8 @@ impl Session {
             fetching_indexes: HashSet::new(),
             global_ptt: None,
             _settings: cx.observe_global::<AppSettings>(Self::sync_global_ptt),
+            recording: None,
+            _recording_tick: None,
             streaming: None,
             watching: None,
             _stream_events: None,
@@ -1092,6 +1098,92 @@ impl Session {
         self.global_ptt = wanted
             .then(|| crate::global_ptt::GlobalPtt::start(self.voice_settings.control.clone()))
             .flatten();
+    }
+
+    /// Starts recording a voice message for `channel`.
+    pub fn start_recording(&mut self, channel: Snowflake, cx: &mut Context<Self>) {
+        let settings = AppSettings::get(cx);
+        let (input, gain) = (settings.input_device.clone(), settings.input_volume);
+        self.recording = None;
+        cx.spawn(async move |this, cx| {
+            let started = cx
+                .background_spawn(
+                    async move { crabcord_voice::recorder::Recorder::start(input, gain) },
+                )
+                .await;
+            this.update(cx, |this, cx| match started {
+                Ok(recorder) => {
+                    this.recording = Some((channel, recorder));
+                    this.tick_recording(cx);
+                    cx.notify();
+                }
+                Err(err) => cx.emit(SessionEvent::Error(
+                    format!("Couldn't record a voice message: {err}").into(),
+                )),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Redraws the recording's timer, and sends it at Discord's limit.
+    fn tick_recording(&mut self, cx: &mut Context<Self>) {
+        self._recording_tick = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
+                let going = this
+                    .update(cx, |this, cx| {
+                        let Some((_, recorder)) = &this.recording else {
+                            return false;
+                        };
+                        if recorder.seconds() >= crabcord_voice::recorder::MAX_SECONDS {
+                            this.send_recording(None, cx);
+                            return false;
+                        }
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !going {
+                    break;
+                }
+            }
+        }));
+    }
+
+    pub fn cancel_recording(&mut self, cx: &mut Context<Self>) {
+        self.recording = None;
+        self._recording_tick = None;
+        cx.notify();
+    }
+
+    /// Stops recording and sends the voice message, replying if asked.
+    pub fn send_recording(&mut self, reply: Option<MessageReference>, cx: &mut Context<Self>) {
+        let Some((channel, recorder)) = self.recording.take() else {
+            return;
+        };
+        self._recording_tick = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let clip = cx.background_spawn(async move { recorder.finish() }).await;
+            this.update(cx, |this, cx| match clip {
+                Ok(clip) if clip.duration_secs >= 0.5 => {
+                    let mut request =
+                        CreateMessage::voice_message(clip.ogg, clip.duration_secs, &clip.waveform);
+                    request.message_reference = reply;
+                    this.send_message(channel, request, cx);
+                }
+                // Too short to be anything but a misclick.
+                Ok(_) => {}
+                Err(err) => cx.emit(SessionEvent::Error(
+                    format!("Couldn't record a voice message: {err}").into(),
+                )),
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Starts streaming `source` (a screen) to your call.

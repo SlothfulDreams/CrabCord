@@ -136,6 +136,8 @@ pub struct ChatView {
     hovered: Option<Snowflake>,
     /// Whether the call stage for this channel is up.
     showing_call: bool,
+    /// Whether the composer shows a voice message recording.
+    showing_recording: bool,
     /// Runs of blocked users' messages the user chose to see.
     shown_blocked: HashSet<Snowflake>,
     /// Messages (by id and edit) already scanned for invite links.
@@ -213,16 +215,22 @@ impl ChatView {
                     this.mark_read(cx);
                 }
             }),
-            // The call stage follows voice events, which change no store data.
+            // The call stage and a recording's timer follow session state
+            // that isn't store data.
             cx.observe(&session, |this, session, cx| {
                 let channel = this.channel;
+                let session = session.read(cx);
                 let in_call = session
-                    .read(cx)
                     .voice
                     .as_ref()
                     .is_some_and(|call| call.channel_id == channel);
-                if in_call || this.showing_call {
+                let recording = session
+                    .recording
+                    .as_ref()
+                    .is_some_and(|(recording, _)| *recording == channel);
+                if in_call || this.showing_call || recording || this.showing_recording {
                     this.showing_call = in_call;
+                    this.showing_recording = recording;
                     cx.notify();
                 }
             }),
@@ -303,6 +311,7 @@ impl ChatView {
             pending_jump: None,
             hovered: None,
             showing_call: false,
+            showing_recording: false,
             invites_checked: HashSet::new(),
             shown_blocked: HashSet::new(),
             unread_after,
@@ -2718,6 +2727,20 @@ impl ChatView {
                 .into_any_element();
         }
 
+        let session = self.session.read(cx);
+        if let Some((channel, recorder)) = &session.recording
+            && *channel == self.channel
+        {
+            return self.render_recording(recorder.seconds(), cx);
+        }
+        let can_record = self
+            .store(cx)
+            .permissions_in(self.channel)
+            .contains(Permissions::SEND_VOICE_MESSAGES)
+            && self.uploads.is_empty()
+            && self.editing.is_none()
+            && self.composer.read(cx).value().is_empty();
+
         let upload_chips = self.uploads.iter().enumerate().map(|(index, upload)| {
             upload_chip(
                 index,
@@ -2809,6 +2832,17 @@ impl ChatView {
                         cx,
                     ))
                     .child(div().flex_1().min_w_0().child(textarea))
+                    .when(can_record, |s| {
+                        s.child(
+                            composer_button("record-voice", IconName::Mic)
+                                .tooltip(tip("Record a Voice Message"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    let channel = this.channel;
+                                    this.session
+                                        .update(cx, |s, cx| s.start_recording(channel, cx));
+                                })),
+                        )
+                    })
                     .child(
                         composer_button("emoji-button", IconName::FaceSlightlySmilingPlus)
                             .tooltip(tip("Select Emoji"))
@@ -2816,6 +2850,57 @@ impl ChatView {
                                 this.open_picker(PickerTarget::Composer, window, cx)
                             })),
                     ),
+            )
+            .into_any_element()
+    }
+
+    /// The composer while a voice message records: a timer, and buttons to
+    /// throw it away or send it.
+    fn render_recording(&self, seconds: f64, cx: &Context<Self>) -> AnyElement {
+        let palette = palette();
+        let elapsed = seconds as u64;
+        div()
+            .h(px(52.))
+            .rounded_lg()
+            .border_1()
+            .border_color(palette.divider)
+            .bg(palette.input)
+            .px_2()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(
+                composer_button("discard-voice", IconName::Trash)
+                    .tooltip(tip("Discard"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.session.update(cx, |s, cx| s.cancel_recording(cx));
+                    })),
+            )
+            .child(div().size(px(10.)).rounded_full().bg(palette.danger))
+            .child(
+                div()
+                    .flex_1()
+                    .text_sm()
+                    .text_color(palette.text)
+                    .child(format!("Recording… {}:{:02}", elapsed / 60, elapsed % 60)),
+            )
+            .child(
+                Button::new("send-voice")
+                    .small()
+                    .primary()
+                    .label("Send")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let channel = this.channel;
+                        let reply = this.reply_to.take().map(|reply| MessageReference {
+                            message_id: Some(reply),
+                            channel_id: Some(channel),
+                            fail_if_not_exists: Some(false),
+                            ..Default::default()
+                        });
+                        this.session.update(cx, |s, cx| s.send_recording(reply, cx));
+                        this.list.scroll_to_end();
+                        cx.notify();
+                    })),
             )
             .into_any_element()
     }

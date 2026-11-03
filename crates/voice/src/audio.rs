@@ -385,16 +385,28 @@ fn open_input(
     let input =
         find_device(true, config.input_device.as_deref()).ok_or(VoiceError::NoMicrophone)?;
     let input_config = input.default_input_config()?;
-    let capture = Capture::new(input_config.sample_rate(), control, frames)?;
-    match input_config.sample_format() {
-        SampleFormat::F32 => input_stream::<f32>(&input, &input_config, capture),
-        SampleFormat::F64 => input_stream::<f64>(&input, &input_config, capture),
-        SampleFormat::I16 => input_stream::<i16>(&input, &input_config, capture),
-        SampleFormat::I32 => input_stream::<i32>(&input, &input_config, capture),
-        SampleFormat::I8 => input_stream::<i8>(&input, &input_config, capture),
-        SampleFormat::U16 => input_stream::<u16>(&input, &input_config, capture),
-        SampleFormat::U32 => input_stream::<u32>(&input, &input_config, capture),
-        SampleFormat::U8 => input_stream::<u8>(&input, &input_config, capture),
+    let mut capture = Capture::new(input_config.sample_rate(), control, frames)?;
+    input_stream_for(&input, &input_config, move |samples, channels| {
+        capture.push(samples, channels);
+    })
+}
+
+/// Opens the microphone in its own sample format, handing `push` each
+/// buffer as `f32` with its channel count.
+pub(crate) fn input_stream_for(
+    device: &cpal::Device,
+    config: &cpal::SupportedStreamConfig,
+    push: impl FnMut(&[f32], usize) + Send + 'static,
+) -> Result<cpal::Stream, VoiceError> {
+    match config.sample_format() {
+        SampleFormat::F32 => input_stream::<f32>(device, config, push),
+        SampleFormat::F64 => input_stream::<f64>(device, config, push),
+        SampleFormat::I16 => input_stream::<i16>(device, config, push),
+        SampleFormat::I32 => input_stream::<i32>(device, config, push),
+        SampleFormat::I8 => input_stream::<i8>(device, config, push),
+        SampleFormat::U16 => input_stream::<u16>(device, config, push),
+        SampleFormat::U32 => input_stream::<u32>(device, config, push),
+        SampleFormat::U8 => input_stream::<u8>(device, config, push),
         format => Err(VoiceError::SampleFormat {
             device: "microphone",
             format,
@@ -432,7 +444,7 @@ fn open_output(
 fn input_stream<T>(
     device: &cpal::Device,
     config: &cpal::SupportedStreamConfig,
-    mut capture: Capture,
+    mut push: impl FnMut(&[f32], usize) + Send + 'static,
 ) -> Result<cpal::Stream, VoiceError>
 where
     T: SizedSample,
@@ -446,7 +458,7 @@ where
             move |data: &[T], _| {
                 samples.clear();
                 samples.extend(data.iter().map(|s| s.to_sample::<f32>()));
-                capture.push(&samples, channels);
+                push(&samples, channels);
             },
             |err| tracing::warn!("input stream error: {err}"),
             None,

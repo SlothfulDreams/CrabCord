@@ -370,8 +370,11 @@ impl Client {
                 serde_json::to_string(&*message).expect("message serializes"),
             );
             for (index, file) in message.files.iter().enumerate() {
-                let part = wreq::multipart::Part::bytes(file.data.clone())
+                let mut part = wreq::multipart::Part::bytes(file.data.clone())
                     .file_name(file.filename.clone());
+                if let Some(mime) = file.content_type {
+                    part = part.mime_str(mime).expect("content types are valid");
+                }
                 form = form.part(format!("files[{index}]"), part);
             }
             form
@@ -1062,9 +1065,38 @@ impl CreateMessage {
         self.attachments.push(AttachmentMeta {
             id: self.files.len() as u32,
             filename: filename.clone(),
+            ..Default::default()
         });
-        self.files.push(UploadFile { filename, data });
+        self.files.push(UploadFile {
+            filename,
+            data,
+            content_type: None,
+        });
         self
+    }
+
+    /// A voice message: an Ogg Opus clip with its length and waveform
+    /// (levels 0-255), as the web client sends one.
+    pub fn voice_message(ogg: Vec<u8>, duration_secs: f64, waveform: &[u8]) -> Self {
+        use base64::Engine as _;
+        let filename = "voice-message.ogg".to_owned();
+        Self {
+            content: String::new(),
+            nonce: Some(Snowflake::nonce().to_string()),
+            flags: crate::models::Message::FLAG_IS_VOICE_MESSAGE,
+            attachments: vec![AttachmentMeta {
+                id: 0,
+                filename: filename.clone(),
+                duration_secs: Some(duration_secs),
+                waveform: Some(base64::engine::general_purpose::STANDARD.encode(waveform)),
+            }],
+            files: vec![UploadFile {
+                filename,
+                data: ogg,
+                content_type: Some("audio/ogg"),
+            }],
+            ..Default::default()
+        }
     }
 }
 
@@ -1074,16 +1106,22 @@ pub struct AllowedMentions {
     pub replied_user: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct AttachmentMeta {
     pub id: u32,
     pub filename: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_secs: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waveform: Option<String>,
 }
 
 #[derive(Debug, Clone)]
 pub struct UploadFile {
     pub filename: String,
     pub data: Vec<u8>,
+    /// Sent as the part's type; otherwise Discord goes by the extension.
+    pub content_type: Option<&'static str>,
 }
 
 #[cfg(test)]
@@ -1103,5 +1141,28 @@ mod tests {
         assert_eq!(json["content"], "hi");
         assert_eq!(json["attachments"][0]["filename"], "SPOILER_a.png");
         assert!(json.get("files").is_none());
+    }
+
+    #[test]
+    fn voice_messages_carry_their_length_and_waveform() {
+        let msg = CreateMessage::voice_message(vec![1], 2.5, &[0, 255]);
+        let json = serde_json::to_value(&msg).unwrap();
+        assert_eq!(
+            (
+                json["flags"].clone(),
+                json["attachments"][0].clone(),
+                msg.files[0].content_type
+            ),
+            (
+                serde_json::json!(8192),
+                serde_json::json!({
+                    "id": 0,
+                    "filename": "voice-message.ogg",
+                    "duration_secs": 2.5,
+                    "waveform": "AP8=",
+                }),
+                Some("audio/ogg")
+            )
+        );
     }
 }
