@@ -447,6 +447,10 @@ impl Session {
             Event::Ready(_) | Event::GuildCreate(_) | Event::EmbeddedActivityUpdate(_)
         );
         let change = self.store.apply(event);
+        if is_ready {
+            // The new store starts without app names; fetch them again.
+            self.requested_app_names.clear();
+        }
         if activities {
             self.load_app_names(cx);
         }
@@ -1608,6 +1612,13 @@ impl Session {
             let length = Duration::from_secs_f64(
                 samples.len() as f64 / f64::from(crabcord_voice::audio::SAMPLE_RATE),
             );
+            // Deafening while it downloaded silences it.
+            let deafened = this
+                .update(cx, |this, _| this.voice_settings.deafened())
+                .unwrap_or(true);
+            if deafened {
+                return;
+            }
             let player = cx
                 .background_executor()
                 .spawn(async move {
@@ -2028,6 +2039,9 @@ impl Session {
         let control = &self.voice_settings.control;
         let deafened = !control.deafened.load(Ordering::Relaxed);
         control.deafened.store(deafened, Ordering::Relaxed);
+        if deafened {
+            self.playing_sounds.clear();
+        }
         self.send_voice_state(cx);
     }
 
