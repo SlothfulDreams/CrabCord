@@ -13,8 +13,9 @@ pub fn load() -> Option<u32> {
 
 pub fn save(build: u32) {
     let Some(path) = path() else { return };
-    let saved = std::fs::create_dir_all(path.parent().expect("path has a parent"))
-        .and_then(|()| std::fs::write(&path, build.to_string()));
+    let Some(dir) = path.parent() else { return };
+    let saved =
+        std::fs::create_dir_all(dir).and_then(|()| std::fs::write(&path, build.to_string()));
     if let Err(err) = saved {
         tracing::warn!("could not save the build number: {err}");
     }

@@ -35,7 +35,7 @@ impl Accounts {
 
     fn save(&self) -> Result<()> {
         let path = Self::path().context("no config directory")?;
-        std::fs::create_dir_all(path.parent().expect("path has a parent"))?;
+        std::fs::create_dir_all(path.parent().context("config path has no parent")?)?;
         std::fs::write(path, serde_json::to_vec_pretty(self)?)?;
         Ok(())
     }

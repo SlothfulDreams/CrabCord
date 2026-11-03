@@ -200,9 +200,16 @@ impl AppSettings {
         let Some(path) = Self::path() else {
             return;
         };
-        let result = std::fs::create_dir_all(path.parent().expect("has parent")).and_then(|_| {
-            std::fs::write(&path, serde_json::to_vec_pretty(self).unwrap_or_default())
-        });
+        let Some(dir) = path.parent() else {
+            return;
+        };
+        // A settings file that failed to serialize is left as it was.
+        let result = serde_json::to_vec_pretty(self)
+            .map_err(std::io::Error::other)
+            .and_then(|json| {
+                std::fs::create_dir_all(dir)?;
+                std::fs::write(&path, json)
+            });
         if let Err(err) = result {
             tracing::warn!("could not save settings: {err}");
         }
