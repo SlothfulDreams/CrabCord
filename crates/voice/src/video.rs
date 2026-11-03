@@ -211,6 +211,33 @@ impl VideoEncoder {
     }
 }
 
+/// Shrinks a frame by `factor`, averaging each block of pixels.
+pub fn shrink(frame: &VideoFrame, factor: u32) -> VideoFrame {
+    let (width, height) = (frame.width / factor, frame.height / factor);
+    let (f, stride) = (factor as usize, frame.width as usize * 4);
+    let area = (f * f) as u32;
+    let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
+    for y in 0..height as usize {
+        for x in 0..width as usize {
+            let mut sum = [0u32; 4];
+            for dy in 0..f {
+                let row = (y * f + dy) * stride + x * f * 4;
+                for pixel in frame.rgba[row..row + f * 4].as_chunks::<4>().0 {
+                    for (total, value) in sum.iter_mut().zip(pixel) {
+                        *total += u32::from(*value);
+                    }
+                }
+            }
+            rgba.extend(sum.map(|total| (total / area) as u8));
+        }
+    }
+    VideoFrame {
+        width,
+        height,
+        rgba,
+    }
+}
+
 fn crop(rgba: &[u8], stride: usize, width: usize, height: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(width * height * 4);
     for row in 0..height {
@@ -312,6 +339,29 @@ mod tests {
             frame = depacketizer.push(index as u16, 1, index == packets.len() - 1, packet);
         }
         assert!(frame.is_none());
+    }
+
+    #[test]
+    fn shrinking_averages_each_block() {
+        let frame = VideoFrame {
+            width: 2,
+            height: 2,
+            rgba: [
+                [0, 0, 0, 255],
+                [100, 0, 0, 255],
+                [0, 200, 0, 255],
+                [100, 200, 40, 255],
+            ]
+            .concat(),
+        };
+        assert_eq!(
+            shrink(&frame, 2),
+            VideoFrame {
+                width: 1,
+                height: 1,
+                rgba: vec![50, 100, 10, 255],
+            }
+        );
     }
 
     #[test]

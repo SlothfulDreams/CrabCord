@@ -8,6 +8,7 @@ pub mod dave;
 pub mod discovery;
 mod error;
 pub mod rtp;
+mod simulcast;
 pub mod video;
 pub use capture::VideoSource;
 pub use connection::{VoiceConnection, VoiceEvent, VoiceInfo};
