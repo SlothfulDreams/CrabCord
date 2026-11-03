@@ -33,7 +33,7 @@ build() {
 package() {
   cd CrabCord
   install -Dm755 target/release/crabcord "$pkgdir/usr/bin/crabcord"
-  install -Dm644 packaging/linux/crabcord.desktop "$pkgdir/usr/share/applications/crabcord.desktop"
+  install -Dm644 packaging/linux/io.github.slothfuldreams.crabcord.desktop "$pkgdir/usr/share/applications/io.github.slothfuldreams.crabcord.desktop"
   install -Dm644 packaging/icon.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/crabcord.svg"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

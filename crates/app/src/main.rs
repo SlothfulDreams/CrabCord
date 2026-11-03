@@ -64,7 +64,8 @@ fn main() {
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(940.), px(500.))),
-                app_id: Some("crabcord".into()),
+                // Matches the desktop entry, which portals look the app up by.
+                app_id: Some("io.github.slothfuldreams.crabcord".into()),
                 window_decorations: Some(WindowDecorations::Client),
                 ..gpui_kit::component::TitleBar::window_options()
             };

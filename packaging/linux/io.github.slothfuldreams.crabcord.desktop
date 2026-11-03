@@ -8,5 +8,5 @@ Icon=crabcord
 Terminal=false
 Categories=Network;InstantMessaging;Chat;
 Keywords=discord;chat;voice;
-StartupWMClass=crabcord
+StartupWMClass=io.github.slothfuldreams.crabcord
 MimeType=x-scheme-handler/discord;
