@@ -8,6 +8,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use crate::go_live::{GoLive, stream_key};
 use chrono::{DateTime, Utc};
 use crabcord_api::commands::CommandEntry;
 use crabcord_api::interactions::{ComponentUse, InteractionTarget};
@@ -18,6 +19,7 @@ use crabcord_api::{Anchor, Client, CreateMessage, MessagesQuery, Snowflake};
 use crabcord_gateway::{Command, Event, Gateway, GatewayEvent, GuildSubscription};
 use crabcord_store::{Change, PendingMessage, Store};
 use crabcord_voice::audio::AudioConfig;
+use crabcord_voice::{VideoSource, VoiceConnection, VoiceEvent, VoiceInfo};
 
 use crate::settings::AppSettings;
 use crate::voice::{VoiceCall, VoiceSettings};
@@ -202,6 +204,11 @@ pub struct Session {
     /// Push-to-talk outside CrabCord's window, while that mode is on.
     global_ptt: Option<crate::global_ptt::GlobalPtt>,
     _settings: Subscription,
+    /// Your Go Live stream, and the stream you're watching.
+    pub streaming: Option<GoLive>,
+    pub watching: Option<GoLive>,
+    _stream_events: Option<Task<()>>,
+    _watch_events: Option<Task<()>>,
     /// Apps whose names have been asked for, to label their activities.
     requested_app_names: HashSet<Snowflake>,
     /// Discord's built-in sounds, once fetched.
@@ -311,6 +318,10 @@ impl Session {
             fetching_indexes: HashSet::new(),
             global_ptt: None,
             _settings: cx.observe_global::<AppSettings>(Self::sync_global_ptt),
+            streaming: None,
+            watching: None,
+            _stream_events: None,
+            _watch_events: None,
             requested_app_names: HashSet::new(),
             default_sounds: None,
             guild_sounds: HashMap::new(),
@@ -347,6 +358,11 @@ impl Session {
 
     fn handle_dispatch(&mut self, event: Event, cx: &mut Context<Self>) {
         match &event {
+            Event::StreamCreate(stream) | Event::StreamUpdate(stream) => {
+                self.on_stream(stream, cx);
+            }
+            Event::StreamServerUpdate(server) => self.on_stream_server(server, cx),
+            Event::StreamDelete(deleted) => self.end_stream(&deleted.stream_key, cx),
             Event::SoundboardSounds(update) => {
                 self.guild_sounds
                     .insert(update.guild_id, update.soundboard_sounds.clone());
@@ -1078,6 +1094,189 @@ impl Session {
             .flatten();
     }
 
+    /// Starts streaming `source` (a screen) to your call.
+    pub fn go_live(&mut self, source: VideoSource, cx: &mut Context<Self>) {
+        let Some(call) = self.voice.as_ref() else {
+            return;
+        };
+        let (guild, channel, me) = (call.guild_id, call.channel_id, self.store.my_id());
+        self.stop_streaming(cx);
+        self.streaming = Some(GoLive::new(
+            stream_key(guild, channel, me),
+            me,
+            Some(source),
+        ));
+        self.gateway.send(Command::CreateStream {
+            guild_id: guild,
+            channel_id: channel,
+        });
+        cx.notify();
+    }
+
+    pub fn stop_streaming(&mut self, cx: &mut Context<Self>) {
+        if let Some(mut stream) = self.streaming.take() {
+            self.gateway.send(Command::DeleteStream(stream.key.clone()));
+            release_stream(&mut stream, cx);
+            self._stream_events = None;
+            cx.notify();
+        }
+    }
+
+    /// Starts watching `owner`'s stream in your call.
+    pub fn watch_stream(&mut self, owner: Snowflake, cx: &mut Context<Self>) {
+        let Some(call) = self.voice.as_ref() else {
+            return;
+        };
+        let key = stream_key(call.guild_id, call.channel_id, owner);
+        self.stop_watching(cx);
+        self.gateway.send(Command::WatchStream(key.clone()));
+        self.watching = Some(GoLive::new(key, owner, None));
+        cx.notify();
+    }
+
+    pub fn stop_watching(&mut self, cx: &mut Context<Self>) {
+        if let Some(mut stream) = self.watching.take() {
+            self.gateway.send(Command::DeleteStream(stream.key.clone()));
+            release_stream(&mut stream, cx);
+            self._watch_events = None;
+            cx.notify();
+        }
+    }
+
+    /// The stream (yours or the one you watch) with this key.
+    fn stream_mut(&mut self, key: &str) -> Option<(&mut GoLive, bool)> {
+        if let Some(stream) = self.streaming.as_mut().filter(|s| s.key == key) {
+            return Some((stream, true));
+        }
+        self.watching
+            .as_mut()
+            .filter(|s| s.key == key)
+            .map(|s| (s, false))
+    }
+
+    fn on_stream(&mut self, stream: &crabcord_gateway::Stream, cx: &mut Context<Self>) {
+        let rtc = stream.rtc_server_id.zip(stream.rtc_channel_id);
+        if let Some((ours, _)) = self.stream_mut(&stream.stream_key)
+            && rtc.is_some()
+        {
+            ours.rtc = rtc;
+            cx.notify();
+        }
+    }
+
+    /// Connects (or reconnects) a stream once Discord assigns its server.
+    fn on_stream_server(
+        &mut self,
+        server: &crabcord_gateway::StreamServer,
+        cx: &mut Context<Self>,
+    ) {
+        let me = self.store.my_id();
+        let session_id = self.store.session_id.clone();
+        let settings = AppSettings::get(cx);
+        let audio = AudioConfig {
+            input_device: None,
+            output_device: settings.output_device.clone(),
+            capture: false,
+        };
+        let control = self.voice_settings.control.clone();
+        let Some((stream, sending)) = self.stream_mut(&server.stream_key) else {
+            return;
+        };
+        // No endpoint: the old server is gone and another is coming.
+        stream.connection = None;
+        let (Some(endpoint), Some((server_id, channel_id)), Some(session_id)) =
+            (server.endpoint.clone(), stream.rtc, session_id)
+        else {
+            return;
+        };
+        let info = VoiceInfo {
+            endpoint,
+            token: server.token.clone(),
+            session_id,
+            server_id: server_id.0,
+            channel_id: channel_id.0,
+            user_id: me.0,
+            go_live: true,
+        };
+        let (connection, mut events) =
+            VoiceConnection::connect(runtime().handle(), info, audio, control);
+        if let Some(source) = stream.source.clone() {
+            connection.set_video(Some(source));
+        }
+        stream.connection = Some(connection);
+        let key = server.stream_key.clone();
+        let task = cx.spawn(async move |this, cx| {
+            while let Some(event) = events.recv().await {
+                let open = this
+                    .update(cx, |this, cx| this.on_stream_media(&key, event, cx))
+                    .unwrap_or(false);
+                if !open {
+                    break;
+                }
+            }
+        });
+        if sending {
+            self._stream_events = Some(task);
+        } else {
+            self._watch_events = Some(task);
+        }
+        cx.notify();
+    }
+
+    /// A frame or status from a stream's connection; false once it's over.
+    fn on_stream_media(&mut self, key: &str, event: VoiceEvent, cx: &mut Context<Self>) -> bool {
+        let Some((stream, sending)) = self.stream_mut(key) else {
+            return false;
+        };
+        match event {
+            VoiceEvent::VideoFrame { user_id, frame } if user_id == stream.owner.0 => {
+                if let Some(image) = crate::voice::to_render_image(&frame) {
+                    stream.retired.extend(stream.frame.replace(image));
+                }
+                let retired = std::mem::take(&mut stream.retired);
+                for image in retired {
+                    cx.drop_image(image, None);
+                }
+                cx.notify();
+                true
+            }
+            VoiceEvent::VideoError(err) => {
+                cx.emit(SessionEvent::Error(
+                    format!("Couldn't go live: {err}").into(),
+                ));
+                self.stop_streaming(cx);
+                false
+            }
+            VoiceEvent::Disconnected(reason) => {
+                tracing::warn!(key, reason, "stream connection ended");
+                if sending {
+                    self.stop_streaming(cx);
+                } else {
+                    self.stop_watching(cx);
+                }
+                false
+            }
+            _ => true,
+        }
+    }
+
+    /// A stream ended: Discord's word, or its connection dropped.
+    fn end_stream(&mut self, key: &str, cx: &mut Context<Self>) {
+        if self.streaming.as_ref().is_some_and(|s| s.key == key) {
+            if let Some(mut stream) = self.streaming.take() {
+                release_stream(&mut stream, cx);
+            }
+            self._stream_events = None;
+        }
+        if self.watching.as_ref().is_some_and(|s| s.key == key) {
+            if let Some(mut stream) = self.watching.take() {
+                release_stream(&mut stream, cx);
+            }
+            self._watch_events = None;
+        }
+        cx.notify();
+    }
+
     /// Fetches the names of apps with activities running, once each.
     fn load_app_names(&mut self, cx: &mut Context<Self>) {
         let missing: Vec<(Snowflake, Option<Snowflake>)> = self
@@ -1582,6 +1781,8 @@ impl Session {
     }
 
     pub fn leave_voice(&mut self, cx: &mut Context<Self>) {
+        self.stop_streaming(cx);
+        self.stop_watching(cx);
         let Some(mut call) = self.voice.take() else {
             return;
         };
@@ -2185,6 +2386,17 @@ async fn resolve_assets(
 }
 
 /// Frees the textures of a call's video frames, shown and replaced.
+fn release_stream(stream: &mut GoLive, cx: &mut App) {
+    for image in stream
+        .frame
+        .take()
+        .into_iter()
+        .chain(stream.retired.drain(..))
+    {
+        cx.drop_image(image, None);
+    }
+}
+
 fn release_video(call: &mut VoiceCall, cx: &mut App) {
     let retired = call.retired.drain(..);
     for image in call.videos.drain().map(|(_, image)| image).chain(retired) {

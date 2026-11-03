@@ -11,7 +11,7 @@ use crabcord_voice::{VideoFrame, VideoSource, VoiceConnection, VoiceEvent, Voice
 use gpui_kit::RenderImage;
 
 /// Converts an RGBA frame to the BGRA image GPUI renders.
-fn to_render_image(frame: &VideoFrame) -> Option<Arc<RenderImage>> {
+pub(crate) fn to_render_image(frame: &VideoFrame) -> Option<Arc<RenderImage>> {
     let mut bgra = frame.rgba.clone();
     for pixel in bgra.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);

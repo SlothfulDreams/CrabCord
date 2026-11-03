@@ -3,6 +3,7 @@ mod actions;
 mod assets;
 mod build_number;
 mod global_ptt;
+mod go_live;
 mod lottie;
 mod media_cache;
 mod media_http;

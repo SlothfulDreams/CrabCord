@@ -47,6 +47,12 @@ pub fn render_call_stage(
     }
     // People with video first, then everyone else.
     participants.sort_by_key(|user| (!call.videos.contains_key(user), *user != me));
+    let live: Vec<Snowflake> = store
+        .voice_members(channel)
+        .iter()
+        .filter(|s| s.self_stream)
+        .map(|s| s.user_id)
+        .collect();
 
     let any_video = !call.videos.is_empty();
     let tile_width = if any_video { px(320.) } else { px(160.) };
@@ -75,6 +81,8 @@ pub fn render_call_stage(
                 ))
                 .into_any_element(),
         };
+        let is_live = live.contains(&user);
+        let watch = session.clone();
         div()
             .relative()
             .w(tile_width)
@@ -102,7 +110,106 @@ pub fn render_call_stage(
                     .text_color(gpui_kit::white())
                     .child(name),
             )
+            .when(is_live, |s| {
+                s.child(
+                    div()
+                        .absolute()
+                        .top_2()
+                        .right_2()
+                        .px_1p5()
+                        .rounded_sm()
+                        .bg(palette.danger)
+                        .text_xs()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(gpui_kit::white())
+                        .child("LIVE"),
+                )
+            })
+            .when(is_live && user != me, |s| {
+                s.child(
+                    div().absolute().bottom_2().right_2().child(
+                        Button::new(SharedString::from(format!("watch-{user}")))
+                            .small()
+                            .primary()
+                            .label("Watch Stream")
+                            .on_click(move |_, _, cx| {
+                                watch.update(cx, |s, cx| s.watch_stream(user, cx))
+                            }),
+                    ),
+                )
+            })
     });
+    // The stream being watched, or your own while live, large above.
+    let feature = state
+        .watching
+        .as_ref()
+        .map(|w| (w, false))
+        .or_else(|| state.streaming.as_ref().map(|s| (s, true)))
+        .map(|(stream, mine)| {
+            let stop = session.clone();
+            let title = if mine {
+                "Your stream".to_owned()
+            } else {
+                format!(
+                    "{}'s stream",
+                    store.display_name(call.guild_id, stream.owner)
+                )
+            };
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .w(px(720.))
+                        .h(px(405.))
+                        .rounded_lg()
+                        .overflow_hidden()
+                        .bg(gpui_kit::black())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(match stream.frame.clone() {
+                            Some(frame) => img(frame)
+                                .size_full()
+                                .object_fit(ObjectFit::Contain)
+                                .into_any_element(),
+                            None => div()
+                                .text_sm()
+                                .text_color(gpui_kit::white().opacity(0.6))
+                                .child("Connecting to the stream…")
+                                .into_any_element(),
+                        }),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(div().text_sm().text_color(gpui_kit::white()).child(title))
+                        .child(
+                            Button::new("stop-stream-view")
+                                .small()
+                                .secondary()
+                                .label(if mine {
+                                    "Stop Streaming"
+                                } else {
+                                    "Stop Watching"
+                                })
+                                .on_click(move |_, _, cx| {
+                                    stop.update(cx, |s, cx| {
+                                        if mine {
+                                            s.stop_streaming(cx)
+                                        } else {
+                                            s.stop_watching(cx)
+                                        }
+                                    })
+                                }),
+                        ),
+                )
+        });
 
     Some(
         div()
@@ -113,6 +220,7 @@ pub fn render_call_stage(
             .flex_wrap()
             .justify_center()
             .gap_3()
+            .children(feature)
             .children(tiles)
             .children(
                 store

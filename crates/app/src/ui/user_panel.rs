@@ -214,6 +214,47 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// Go Live: a menu of screens to stream, or a stop button while live.
+fn go_live_button(session: &Entity<Session>, live: bool) -> AnyElement {
+    let palette = palette();
+    let session = session.clone();
+    if live {
+        return icon_button(
+            "stop-stream",
+            IconName::Monitor,
+            palette.danger,
+            palette.danger,
+        )
+        .tooltip(tip("Stop Streaming"))
+        .on_click(move |_, _, cx| session.update(cx, |s, cx| s.stop_streaming(cx)))
+        .into_any_element();
+    }
+    Button::new("go-live")
+        .ghost()
+        .icon(Icon::new(IconName::Monitor))
+        .tooltip("Go Live")
+        .dropdown_menu_with_anchor(Anchor::BottomRight, move |mut menu, _, _| {
+            let screens = crabcord_voice::capture::screens();
+            if screens.is_empty() {
+                return menu.item(PopupMenuItem::new("No screens found").disabled(true));
+            }
+            for screen in screens {
+                let session = session.clone();
+                let source = screen.source;
+                menu = menu.item(
+                    PopupMenuItem::new(format!("Stream {}", screen.name)).on_click(
+                        move |_, _, cx| {
+                            let source = source.clone();
+                            session.update(cx, |s, cx| s.go_live(source, cx));
+                        },
+                    ),
+                );
+            }
+            menu
+        })
+        .into_any_element()
+}
+
 /// The soundboard: sounds to play to the call, grouped by server.
 fn soundboard_button(session: &Entity<Session>) -> AnyElement {
     let session = session.clone();
@@ -300,9 +341,9 @@ fn render_voice_panel(session: &Entity<Session>, cx: &App) -> Option<impl IntoEl
     let call = state.voice.as_ref()?;
     let store = &state.store;
     let channel = store.channels.get(&call.channel_id);
-    let can_use_soundboard = store
-        .permissions_in(call.channel_id)
-        .contains(crabcord_api::Permissions::USE_SOUNDBOARD);
+    let permissions = store.permissions_in(call.channel_id);
+    let can_use_soundboard = permissions.contains(crabcord_api::Permissions::USE_SOUNDBOARD);
+    let can_stream = permissions.contains(crabcord_api::Permissions::STREAM);
     let location = match (channel, call.guild_id.and_then(|g| store.guilds.get(&g))) {
         (Some(channel), Some(guild)) => format!(
             "{} / {}",
@@ -368,6 +409,9 @@ fn render_voice_panel(session: &Entity<Session>, cx: &App) -> Option<impl IntoEl
                     ),
             )
             .when(can_use_soundboard, |s| s.child(soundboard_button(session)))
+            .when(can_stream, |s| {
+                s.child(go_live_button(session, state.streaming.is_some()))
+            })
             .child(video_button(session, call.video_source.is_some()))
             .child(
                 icon_button(

@@ -62,6 +62,15 @@ pub enum Command {
         limit: u32,
         presences: bool,
     },
+    /// Opcode 18: go live in a voice channel (`guild_id` None for a DM call).
+    CreateStream {
+        guild_id: Option<Snowflake>,
+        channel_id: Snowflake,
+    },
+    /// Opcode 19: stop streaming, or stop watching someone's stream.
+    DeleteStream(String),
+    /// Opcode 20: start watching the stream with this key.
+    WatchStream(String),
     /// Opcode 31: answered with a SOUNDBOARD_SOUNDS event per guild.
     RequestSoundboardSounds(Vec<Snowflake>),
     /// Opcode 37: subscribe to typing, activities, threads and member list
@@ -129,6 +138,26 @@ impl Command {
                 }
                 json!({ "op": 8, "d": d })
             }
+            Self::CreateStream {
+                guild_id,
+                channel_id,
+            } => json!({
+                "op": 18,
+                "d": {
+                    "type": if guild_id.is_some() { "guild" } else { "call" },
+                    "guild_id": guild_id,
+                    "channel_id": channel_id,
+                    "preferred_region": null,
+                },
+            }),
+            Self::DeleteStream(stream_key) => json!({
+                "op": 19,
+                "d": { "stream_key": stream_key },
+            }),
+            Self::WatchStream(stream_key) => json!({
+                "op": 20,
+                "d": { "stream_key": stream_key },
+            }),
             Self::RequestSoundboardSounds(guild_ids) => json!({
                 "op": 31,
                 "d": { "guild_ids": guild_ids },

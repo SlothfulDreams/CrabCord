@@ -244,6 +244,38 @@ pub struct ModalApplication {
     pub icon: Option<String>,
 }
 
+/// STREAM_CREATE and STREAM_UPDATE: a Go Live stream.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Stream {
+    /// `guild:{guild}:{channel}:{owner}` or `call:{channel}:{owner}`.
+    pub stream_key: String,
+    /// The stream's own voice server and channel, which its connection
+    /// uses in place of the call's (STREAM_CREATE only).
+    pub rtc_server_id: Option<Snowflake>,
+    pub rtc_channel_id: Option<Snowflake>,
+    pub viewer_ids: Vec<Snowflake>,
+    pub paused: bool,
+}
+
+/// STREAM_SERVER_UPDATE: where a stream's media connection goes. A null
+/// endpoint means the server went away and another is being found.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct StreamServer {
+    pub stream_key: String,
+    pub token: String,
+    pub endpoint: Option<String>,
+}
+
+/// STREAM_DELETE: a stream ended, or can't be watched.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct StreamDelete {
+    pub stream_key: String,
+    pub reason: String,
+}
+
 /// SOUNDBOARD_SOUNDS: a guild's sounds, after Request Soundboard Sounds.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
@@ -434,6 +466,10 @@ pub enum Event {
     MessageAck(MessageAck),
     ReactionAdd(ReactionEvent),
     PollVoteAdd(PollVoteEvent),
+    StreamCreate(Stream),
+    StreamUpdate(Stream),
+    StreamServerUpdate(StreamServer),
+    StreamDelete(StreamDelete),
     EmbeddedActivityUpdate(EmbeddedActivity),
     SoundboardSounds(GuildSoundboardSounds),
     SoundboardSoundCreate(SoundboardSound),
@@ -504,6 +540,10 @@ impl Event {
             "MESSAGE_ACK" => Self::MessageAck(de(&data)?),
             "MESSAGE_REACTION_ADD" => Self::ReactionAdd(de(&data)?),
             "MESSAGE_POLL_VOTE_ADD" => Self::PollVoteAdd(de(&data)?),
+            "STREAM_CREATE" => Self::StreamCreate(de(&data)?),
+            "STREAM_UPDATE" => Self::StreamUpdate(de(&data)?),
+            "STREAM_SERVER_UPDATE" => Self::StreamServerUpdate(de(&data)?),
+            "STREAM_DELETE" => Self::StreamDelete(de(&data)?),
             "EMBEDDED_ACTIVITY_UPDATE_V2" => Self::EmbeddedActivityUpdate(de(&data)?),
             "SOUNDBOARD_SOUNDS" => Self::SoundboardSounds(de(&data)?),
             "GUILD_SOUNDBOARD_SOUND_CREATE" => Self::SoundboardSoundCreate(de(&data)?),
