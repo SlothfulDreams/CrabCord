@@ -48,8 +48,8 @@ pub struct HardwareEncoder {
     encoder: encoder::Video,
     scaler: scaling::Context,
     rgba: frame::Video,
+    /// Staging for VAAPI, which takes frames in GPU memory.
     nv12: frame::Video,
-    /// VAAPI takes frames in GPU memory, uploaded from `nv12`.
     gpu_frames: Option<GpuFrames>,
     pts: i64,
     keyframe: bool,
@@ -155,10 +155,19 @@ impl HardwareEncoder {
         for (y, line) in rgba.chunks_exact(row).enumerate() {
             data[y * stride..y * stride + row].copy_from_slice(line);
         }
-        self.scaler.run(&self.rgba, &mut self.nv12)?;
         let mut input = match &self.gpu_frames {
-            Some(frames) => frames.upload(&self.nv12)?,
-            None => self.nv12.clone(),
+            // Uploading copies, so one staging frame serves every frame.
+            Some(frames) => {
+                self.scaler.run(&self.rgba, &mut self.nv12)?;
+                frames.upload(&self.nv12)?
+            }
+            // The encoder may hold on to a frame, so each gets its own.
+            None => {
+                let (width, height) = self.size();
+                let mut nv12 = frame::Video::new(Pixel::NV12, width, height);
+                self.scaler.run(&self.rgba, &mut nv12)?;
+                nv12
+            }
         };
         input.set_pts(Some(self.pts));
         self.pts += 1;
