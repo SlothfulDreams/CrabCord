@@ -24,22 +24,107 @@ impl ThemeChoice {
             ThemeChoice::Light => gpui_kit::component::ThemeMode::Light,
         };
         gpui_kit::component::Theme::change(mode, None, cx);
-        // Primary buttons, switches and sliders take CrabCord's accent.
-        let accent = crate::theme::palette().accent;
-        gpui_kit::component::Theme::update(cx, |theme| {
-            theme.primary = accent;
-            theme.primary_hover = accent.opacity(0.9);
-            theme.primary_active = accent.opacity(0.8);
-            theme.primary_foreground = gpui_kit::white();
-            theme.button_primary = accent;
-            theme.button_primary_hover = accent.opacity(0.9);
-            theme.button_primary_active = accent.opacity(0.8);
-            theme.button_primary_foreground = gpui_kit::white();
-            theme.slider_bar = accent;
-            theme.switch_thumb = gpui_kit::white();
-            theme.slider_thumb = gpui_kit::white();
-        });
+        match self {
+            ThemeChoice::Dark => gpui_kit::component::Theme::update(cx, discord_dark),
+            ThemeChoice::Light => {
+                // Primary buttons, switches and sliders take the accent.
+                let accent = crate::theme::palette().accent;
+                gpui_kit::component::Theme::update(cx, |theme| {
+                    theme.primary = accent;
+                    theme.primary_hover = accent.opacity(0.9);
+                    theme.primary_active = accent.opacity(0.8);
+                    theme.primary_foreground = gpui_kit::white();
+                    theme.button_primary = accent;
+                    theme.button_primary_hover = accent.opacity(0.9);
+                    theme.button_primary_active = accent.opacity(0.8);
+                    theme.button_primary_foreground = gpui_kit::white();
+                    theme.slider_bar = accent;
+                    theme.switch_thumb = gpui_kit::white();
+                    theme.slider_thumb = gpui_kit::white();
+                });
+            }
+        }
     }
+}
+
+/// gpui-kit's components in Discord's dark theme: borderless filled buttons,
+/// faint outlines, 8px corners and no shadows. Translucent greys are
+/// Discord's own overlays, so they read the same on any surface.
+fn discord_dark(theme: &mut gpui_kit::component::Theme) {
+    use crate::theme::hex;
+    let palette = crate::theme::palette();
+    let grey = |alpha: f32| hex(0x97979f).opacity(alpha);
+    let brand = palette.accent;
+    let brand_hover = hex(0x4450bb);
+    let brand_active = hex(0x3a43a2);
+    let critical = hex(0xd22d39);
+
+    theme.background = palette.chat;
+    theme.foreground = palette.text;
+    theme.border = grey(0.12);
+    theme.input = grey(0.2);
+    theme.ring = brand;
+    theme.caret = palette.text;
+    theme.selection = brand.opacity(0.4);
+    theme.muted = palette.input;
+    theme.muted_foreground = palette.text_muted;
+    theme.accent = grey(0.12);
+    theme.accent_foreground = palette.text;
+    theme.popover = hex(0x3c3d45);
+    theme.popover_foreground = palette.text;
+    theme.overlay = gpui_kit::black().opacity(0.7);
+    theme.link = palette.link;
+    theme.link_hover = palette.link;
+    theme.link_active = palette.link;
+
+    theme.primary = brand;
+    theme.primary_hover = brand_hover;
+    theme.primary_active = brand_active;
+    theme.primary_foreground = gpui_kit::white();
+    theme.button_primary = brand;
+    theme.button_primary_hover = brand_hover;
+    theme.button_primary_active = brand_active;
+    theme.button_primary_foreground = gpui_kit::white();
+    theme.secondary = grey(0.12);
+    theme.secondary_hover = grey(0.16);
+    theme.secondary_active = grey(0.2);
+    theme.secondary_foreground = palette.text;
+    theme.button = grey(0.12);
+    theme.button_hover = grey(0.16);
+    theme.button_active = grey(0.2);
+    theme.button_foreground = palette.text;
+    theme.button_secondary = grey(0.12);
+    theme.button_secondary_hover = grey(0.16);
+    theme.button_secondary_active = grey(0.2);
+    theme.button_secondary_foreground = palette.text;
+    theme.danger = critical;
+    theme.danger_hover = critical.opacity(0.9);
+    theme.danger_active = critical.opacity(0.8);
+    theme.danger_foreground = gpui_kit::white();
+    theme.button_danger = critical;
+    theme.button_danger_hover = critical.opacity(0.9);
+    theme.button_danger_active = critical.opacity(0.8);
+    theme.button_danger_foreground = gpui_kit::white();
+
+    theme.colors.list = gpui_kit::transparent_black();
+    theme.list_hover = grey(0.12);
+    theme.list_active = grey(0.2);
+    theme.list_active_border = gpui_kit::transparent_black();
+    theme.switch = gpui_kit::black().opacity(0.3);
+    theme.switch_thumb = gpui_kit::white();
+    theme.slider_bar = brand;
+    theme.slider_thumb = gpui_kit::white();
+    theme.scrollbar = gpui_kit::transparent_black();
+    theme.scrollbar_thumb = hex(0x7b7c85).opacity(0.6);
+    theme.scrollbar_thumb_hover = hex(0x7b7c85);
+    theme.tab_bar = gpui_kit::transparent_black();
+    theme.tab = gpui_kit::transparent_black();
+    theme.tab_active = grey(0.2);
+    theme.tab_foreground = palette.text_muted;
+    theme.tab_active_foreground = palette.text;
+    theme.radius = gpui_kit::px(8.);
+    theme.radius_lg = gpui_kit::px(12.);
+    theme.shadow = false;
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
