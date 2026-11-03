@@ -117,8 +117,10 @@ impl ServerSettingsView {
             bans: None,
             focus_handle,
         };
-        if let Some(first) = this.sections(cx).first() {
-            this.section = *first;
+        // Through `open`, so a first page that loads its data (Invites or
+        // Bans, for those who may only manage those) starts loading.
+        if let Some(&first) = this.sections(cx).first() {
+            this.open(first, cx);
         }
         this
     }
