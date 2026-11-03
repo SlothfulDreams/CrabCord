@@ -1,12 +1,10 @@
 //! Recording voice messages: the microphone as mono Ogg Opus, with the
 //! waveform Discord draws.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::thread::JoinHandle;
 
 use crate::VoiceError;
-use crate::audio::{FRAME_SAMPLES, Resampler, SAMPLE_RATE};
+use crate::audio::{FRAME_SAMPLES, Resampler, SAMPLE_RATE, StreamThread};
 
 /// Discord stops voice messages at 20 minutes.
 pub const MAX_SECONDS: f64 = 20.0 * 60.0;
@@ -26,45 +24,22 @@ pub struct VoiceClip {
 
 /// The microphone being recorded; stops when finished or dropped.
 pub struct Recorder {
-    stop: Arc<AtomicBool>,
     /// Mono samples at 48 kHz so far.
     samples: Arc<Mutex<Vec<f32>>>,
-    thread: Option<JoinHandle<()>>,
+    stream: StreamThread,
 }
 
 impl Recorder {
     /// Starts recording from the microphone named `input`, or the default.
     pub fn start(input: Option<String>, gain: f32) -> Result<Self, VoiceError> {
-        let stop = Arc::new(AtomicBool::new(false));
         let samples = Arc::new(Mutex::new(Vec::new()));
-        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
-        let thread = {
-            let (stop, samples) = (stop.clone(), samples.clone());
-            std::thread::Builder::new()
-                .name("crabcord-record".into())
-                .spawn(move || {
-                    // cpal streams must stay on the thread that created them.
-                    match open(input.as_deref(), gain, samples) {
-                        Ok(stream) => {
-                            let _ = ready_tx.send(Ok(()));
-                            while !stop.load(Ordering::Relaxed) {
-                                std::thread::sleep(std::time::Duration::from_millis(50));
-                            }
-                            drop(stream);
-                        }
-                        Err(err) => {
-                            let _ = ready_tx.send(Err(err));
-                        }
-                    }
-                })
-                .map_err(VoiceError::Thread)?
+        let stream = {
+            let samples = samples.clone();
+            StreamThread::spawn("crabcord-record", move || {
+                open(input.as_deref(), gain, samples)
+            })?
         };
-        ready_rx.recv().map_err(|_| VoiceError::ThreadGone)??;
-        Ok(Self {
-            stop,
-            samples,
-            thread: Some(thread),
-        })
+        Ok(Self { samples, stream })
     }
 
     /// How long the recording is so far.
@@ -74,24 +49,11 @@ impl Recorder {
     }
 
     /// Stops recording and encodes the clip.
-    pub fn finish(mut self) -> Result<VoiceClip, VoiceError> {
-        self.halt();
-        let samples =
-            std::mem::take(&mut *self.samples.lock().unwrap_or_else(PoisonError::into_inner));
+    pub fn finish(self) -> Result<VoiceClip, VoiceError> {
+        let Self { samples, stream } = self;
+        drop(stream);
+        let samples = std::mem::take(&mut *samples.lock().unwrap_or_else(PoisonError::into_inner));
         encode(&samples)
-    }
-
-    fn halt(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
-    }
-}
-
-impl Drop for Recorder {
-    fn drop(&mut self) {
-        self.halt();
     }
 }
 
@@ -276,23 +238,21 @@ mod tests {
     fn ogg_pages_carry_valid_checksums() {
         let clip = encode(&tone(0.5)).unwrap();
         let mut rest = &clip.ogg[..];
-        let mut pages = 0;
+        let mut valid = Vec::new();
         while !rest.is_empty() {
             let segments = usize::from(rest[26]);
-            let length = 27
-                + segments
-                + rest[27..27 + segments]
-                    .iter()
-                    .map(|&s| usize::from(s))
-                    .sum::<usize>();
-            let mut page = rest[..length].to_vec();
+            let body: usize = rest[27..27 + segments]
+                .iter()
+                .map(|&s| usize::from(s))
+                .sum();
+            let mut page = rest[..27 + segments + body].to_vec();
             let stored = u32::from_le_bytes([page[22], page[23], page[24], page[25]]);
             page[22..26].fill(0);
-            assert_eq!(crc(&page), stored);
-            rest = &rest[length..];
-            pages += 1;
+            valid.push(crc(&page) == stored);
+            rest = &rest[page.len()..];
         }
-        assert_eq!(pages, 3);
+        // The header, the tags and one page of audio.
+        assert_eq!(valid, [true, true, true]);
     }
 
     #[test]

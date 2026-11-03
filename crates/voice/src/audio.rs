@@ -258,14 +258,65 @@ struct Mixer {
     speakers: HashMap<u32, Speaker>,
 }
 
+/// A thread holding cpal streams open; cpal streams must stay on the
+/// thread that created them. Dropping it closes them.
+pub(crate) struct StreamThread {
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl StreamThread {
+    /// Runs `open` on a new thread named `name` and keeps the streams it
+    /// returns playing; fails with `open`'s error.
+    pub(crate) fn spawn<S>(
+        name: &str,
+        open: impl FnOnce() -> Result<S, VoiceError> + Send + 'static,
+    ) -> Result<Self, VoiceError> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let thread = {
+            let stop = stop.clone();
+            std::thread::Builder::new()
+                .name(name.into())
+                .spawn(move || match open() {
+                    Ok(streams) => {
+                        let _ = ready_tx.send(Ok(()));
+                        while !stop.load(Ordering::Relaxed) {
+                            std::thread::sleep(std::time::Duration::from_millis(50));
+                        }
+                        drop(streams);
+                    }
+                    Err(err) => {
+                        let _ = ready_tx.send(Err(err));
+                    }
+                })
+                .map_err(VoiceError::Thread)?
+        };
+        ready_rx.recv().map_err(|_| VoiceError::ThreadGone)??;
+        Ok(Self {
+            stop,
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for StreamThread {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
 pub struct AudioEngine {
     pub control: Arc<AudioControl>,
     /// Keeps the frame channel open when nothing captures into it, so the
     /// connection doesn't read its closing as the audio having stopped.
     _idle_frames: Option<mpsc::UnboundedSender<Captured>>,
     mixer: Arc<Mutex<Mixer>>,
-    stop: Arc<AtomicBool>,
-    thread: Option<std::thread::JoinHandle<()>>,
+    /// None only in tests, which feed the mixer directly.
+    _streams: Option<StreamThread>,
 }
 
 impl AudioEngine {
@@ -277,41 +328,18 @@ impl AudioEngine {
         frames: mpsc::UnboundedSender<Captured>,
     ) -> Result<Self, VoiceError> {
         let mixer = Arc::new(Mutex::new(Mixer::default()));
-        let stop = Arc::new(AtomicBool::new(false));
-        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
         let idle_frames = (!config.capture).then(|| frames.clone());
-
-        let thread = {
-            let control = control.clone();
-            let mixer = mixer.clone();
-            let stop = stop.clone();
-            std::thread::Builder::new()
-                .name("crabcord-audio".into())
-                .spawn(move || {
-                    // cpal streams must stay on the thread that created them.
-                    let streams = open_streams(&config, control, mixer, frames);
-                    match streams {
-                        Ok(streams) => {
-                            let _ = ready_tx.send(Ok(()));
-                            while !stop.load(Ordering::Relaxed) {
-                                std::thread::sleep(std::time::Duration::from_millis(50));
-                            }
-                            drop(streams);
-                        }
-                        Err(err) => {
-                            let _ = ready_tx.send(Err(err));
-                        }
-                    }
-                })
-                .map_err(VoiceError::Thread)?
+        let streams = {
+            let (control, mixer) = (control.clone(), mixer.clone());
+            StreamThread::spawn("crabcord-audio", move || {
+                open_streams(&config, control, mixer, frames)
+            })?
         };
-        ready_rx.recv().map_err(|_| VoiceError::ThreadGone)??;
         Ok(Self {
             control,
             _idle_frames: idle_frames,
             mixer,
-            stop,
-            thread: Some(thread),
+            _streams: Some(streams),
         })
     }
 
@@ -346,15 +374,6 @@ impl AudioEngine {
             .unwrap_or_else(PoisonError::into_inner)
             .speakers
             .remove(&ssrc);
-    }
-}
-
-impl Drop for AudioEngine {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
     }
 }
 
@@ -726,8 +745,7 @@ mod tests {
             control: control.clone(),
             _idle_frames: None,
             mixer: mixer.clone(),
-            stop: Arc::new(AtomicBool::new(true)),
-            thread: None,
+            _streams: None,
         };
         let mut encoder =
             opus::Encoder::new(SAMPLE_RATE, opus::Channels::Stereo, opus::Application::Voip)

@@ -1,14 +1,13 @@
 //! Voice messages: Ogg Opus clips decoded and played on the speakers.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::thread::JoinHandle;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
 
 use crate::VoiceError;
-use crate::audio::{Resampler, SAMPLE_RATE, find_device};
+use crate::audio::{Resampler, SAMPLE_RATE, StreamThread, find_device};
 
 /// The longest Opus frame, 120 ms at 48 kHz, per channel.
 const MAX_FRAME: usize = 5760;
@@ -135,11 +134,10 @@ pub fn decode_sound(bytes: Vec<u8>) -> Result<Vec<f32>, VoiceError> {
 
 /// A voice message playing on the speakers; stops when dropped.
 pub struct ClipPlayer {
-    stop: Arc<AtomicBool>,
     /// How far it has played, in 48 kHz samples.
     played: Arc<AtomicUsize>,
     total: usize,
-    thread: Option<JoinHandle<()>>,
+    _stream: StreamThread,
 }
 
 impl ClipPlayer {
@@ -151,37 +149,18 @@ impl ClipPlayer {
         output: Option<String>,
         volume: f32,
     ) -> Result<Self, VoiceError> {
-        let stop = Arc::new(AtomicBool::new(false));
         let played = Arc::new(AtomicUsize::new(from));
         let total = samples.len();
-        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
-        let thread = {
-            let (stop, played) = (stop.clone(), played.clone());
-            std::thread::Builder::new()
-                .name("crabcord-clip".into())
-                .spawn(move || {
-                    // cpal streams must stay on the thread that created them.
-                    match open(&samples, from, output.as_deref(), volume, played) {
-                        Ok(stream) => {
-                            let _ = ready_tx.send(Ok(()));
-                            while !stop.load(Ordering::Relaxed) {
-                                std::thread::sleep(std::time::Duration::from_millis(50));
-                            }
-                            drop(stream);
-                        }
-                        Err(err) => {
-                            let _ = ready_tx.send(Err(err));
-                        }
-                    }
-                })
-                .map_err(VoiceError::Thread)?
+        let stream = {
+            let played = played.clone();
+            StreamThread::spawn("crabcord-clip", move || {
+                open(&samples, from, output.as_deref(), volume, played)
+            })?
         };
-        ready_rx.recv().map_err(|_| VoiceError::ThreadGone)??;
         Ok(Self {
-            stop,
             played,
             total,
-            thread: Some(thread),
+            _stream: stream,
         })
     }
 
@@ -192,15 +171,6 @@ impl ClipPlayer {
 
     pub fn finished(&self) -> bool {
         self.position() >= self.total
-    }
-}
-
-impl Drop for ClipPlayer {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
     }
 }
 
