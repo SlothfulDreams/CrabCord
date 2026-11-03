@@ -8,6 +8,8 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use anyhow::Context as _;
+
 use crate::go_live::{GoLive, stream_key};
 use chrono::{DateTime, Utc};
 use crabcord_api::commands::CommandEntry;
@@ -927,7 +929,7 @@ impl Session {
         channel: Snowflake,
         text: &str,
         cx: &mut Context<Self>,
-    ) -> Result<bool, String> {
+    ) -> anyhow::Result<bool> {
         let commands = self.commands(channel, cx);
         let Some((entry, args)) = crabcord_api::commands::resolve(&commands, text) else {
             return Ok(false);
@@ -937,7 +939,7 @@ impl Session {
             .store
             .session_id
             .clone()
-            .ok_or("Not connected to Discord")?;
+            .context("Not connected to Discord")?;
         let guild_id = self.store.channels.get(&channel).and_then(|c| c.guild_id);
         let body = crabcord_api::commands::command_interaction(
             InteractionTarget {
@@ -1069,7 +1071,7 @@ impl Session {
             .channels
             .get(&modal.channel_id)
             .and_then(|c| c.guild_id);
-        let components = modal
+        let components: Vec<_> = modal
             .components
             .iter()
             .map(|c| crabcord_api::interactions::modal_answer(c, values))
@@ -1084,7 +1086,7 @@ impl Session {
             },
             modal.id,
             &modal.custom_id,
-            components,
+            &components,
         );
         self.fire(cx, |client| async move { client.interact(body).await });
     }
@@ -1513,10 +1515,8 @@ impl Session {
                 None => {
                     let url = crabcord_api::cdn::soundboard_sound(sound);
                     let decoded = on_tokio(async move {
-                        let bytes = crabcord_api::http::fetch_media(&url)
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        crabcord_voice::clip::decode_sound(bytes).map_err(|e| e.to_string())
+                        let bytes = crabcord_api::http::fetch_media(&url).await?;
+                        anyhow::Ok(crabcord_voice::clip::decode_sound(bytes)?)
                     })
                     .await;
                     let Ok(samples) = decoded.inspect_err(
@@ -1704,13 +1704,13 @@ impl Session {
             .get(&guild)
             .map(|g| g.channels.iter().chain(&g.threads).copied().collect())
             .unwrap_or_default();
-        let pending: Vec<Snowflake> = channels
+        let store = &mut self.store;
+        let acks: Vec<(Snowflake, Snowflake)> = channels
             .into_iter()
-            .filter(|c| self.store.is_unread(*c) || self.store.mention_count(*c) > 0)
-            .collect();
-        let acks: Vec<(Snowflake, Snowflake)> = pending
-            .into_iter()
-            .filter_map(|c| self.store.mark_read(c).map(|m| (c, m)))
+            .filter_map(|c| {
+                let unread = store.is_unread(c) || store.mention_count(c) > 0;
+                unread.then(|| store.mark_read(c)).flatten().map(|m| (c, m))
+            })
             .collect();
         if acks.is_empty() {
             return;

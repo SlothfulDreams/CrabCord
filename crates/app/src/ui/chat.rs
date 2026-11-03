@@ -527,7 +527,7 @@ impl ChatView {
                     // Put the command back so it can be fixed.
                     self.composer
                         .update(cx, |state, cx| state.set_value(content, window, cx));
-                    cx.emit(ChatEvent::Notify(problem.into()));
+                    cx.emit(ChatEvent::Notify(problem.to_string().into()));
                     return;
                 }
             }
@@ -1220,10 +1220,8 @@ impl ChatView {
         let url = attachment.url.clone();
         cx.spawn(async move |this, cx| {
             let decoded = on_tokio(async move {
-                let bytes = crabcord_api::http::fetch_media(&url)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                crabcord_voice::clip::decode(&bytes).map_err(|e| e.to_string())
+                let bytes = crabcord_api::http::fetch_media(&url).await?;
+                anyhow::Ok(crabcord_voice::clip::decode(&bytes)?)
             })
             .await;
             this.update(cx, |this, cx| {

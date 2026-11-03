@@ -2,6 +2,8 @@
 //! Vello CPU's rasterizer) into frames GPUI plays like a GIF.
 
 use std::str::FromStr as _;
+
+use anyhow::Context as _;
 use std::sync::Arc;
 
 use gpui_kit::{App, Asset, ImageCacheError, RenderImage};
@@ -29,30 +31,23 @@ impl Asset for LottieSticker {
         _: &mut App,
     ) -> impl Future<Output = Self::Output> + Send + 'static {
         let rendered = crate::session::on_tokio(async move {
-            let bytes = crabcord_api::http::fetch_media(&url)
-                .await
-                .map_err(|e| e.to_string())?;
-            tokio::task::spawn_blocking(move || render(&bytes, size))
-                .await
-                .map_err(|e| e.to_string())?
+            let bytes = crabcord_api::http::fetch_media(&url).await?;
+            tokio::task::spawn_blocking(move || render(&bytes, size)).await?
         });
         async move {
             rendered
                 .await
                 .map(Arc::new)
-                .map_err(|err| ImageCacheError::Other(Arc::new(anyhow::anyhow!(err))))
+                .map_err(|err| ImageCacheError::Other(Arc::new(err)))
         }
     }
 }
 
 /// Draws every frame of the animation in `json` into a `size`×`size` image.
-pub fn render(json: &[u8], size: u16) -> Result<RenderImage, String> {
-    let text = std::str::from_utf8(json).map_err(|e| e.to_string())?;
-    let composition = Composition::from_str(text).map_err(|e| e.to_string())?;
+pub fn render(json: &[u8], size: u16) -> anyhow::Result<RenderImage> {
+    let composition = Composition::from_str(std::str::from_utf8(json)?)?;
     let (width, height) = (composition.width as f64, composition.height as f64);
-    if width <= 0.0 || height <= 0.0 || size == 0 {
-        return Err("empty animation".to_owned());
-    }
+    anyhow::ensure!(width > 0.0 && height > 0.0 && size > 0, "empty animation");
     // Fit the animation in the square, centred.
     let scale = f64::from(size) / width.max(height);
     let transform = Affine::translate((
@@ -82,7 +77,7 @@ pub fn render(json: &[u8], size: u16) -> Result<RenderImage, String> {
             pixel.swap(0, 2);
         }
         let buffer = image::RgbaImage::from_raw(u32::from(size), u32::from(size), bgra)
-            .ok_or("frame size mismatch")?;
+            .context("frame size mismatch")?;
         let delay = image::Delay::from_numer_denom_ms(delay_ms, 1);
         frames.push(image::Frame::from_parts(buffer, 0, 0, delay));
         frame += step;

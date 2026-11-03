@@ -68,7 +68,7 @@ pub fn modal_submit(
     target: InteractionTarget<'_>,
     modal_id: Snowflake,
     custom_id: &str,
-    components: Vec<Value>,
+    components: &[Value],
 ) -> Value {
     json!({
         "type": kind::MODAL_SUBMIT,
@@ -164,7 +164,7 @@ mod tests {
 
     #[test]
     fn modal_submissions_name_the_modal() {
-        let body = modal_submit(target(), Snowflake(9), "form", vec![]);
+        let body = modal_submit(target(), Snowflake(9), "form", &[]);
         assert_eq!(
             (body["type"].clone(), body["data"]["id"].clone()),
             (json!(5), json!("9"))

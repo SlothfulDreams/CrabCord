@@ -137,9 +137,26 @@ pub fn resolve<'a>(
         .map(|e| (e, body[e.name.len()..].trim_start()))
 }
 
+/// Why a command's typed options couldn't be parsed. Displays as a
+/// message to show whoever typed it.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum OptionError {
+    #[error("Expected an option like name:value, found \"{0}\"")]
+    NotAnOption(String),
+    #[error("/{command} has no option \"{option}\"")]
+    Unknown { command: String, option: String },
+    #[error("/{command} needs {option}:")]
+    Missing { command: String, option: String },
+    #[error("{option} should be {wanted}")]
+    Invalid {
+        option: String,
+        wanted: &'static str,
+    },
+}
+
 /// Parses `name:value name2:value two` into the leaf's typed options.
 /// A value runs until the next ` name:` of one of the command's options.
-pub fn parse_options(entry: &CommandEntry, args: &str) -> Result<Vec<Value>, String> {
+pub fn parse_options(entry: &CommandEntry, args: &str) -> Result<Vec<Value>, OptionError> {
     let names: Vec<&str> = entry
         .options
         .iter()
@@ -149,13 +166,14 @@ pub fn parse_options(entry: &CommandEntry, args: &str) -> Result<Vec<Value>, Str
     let mut rest = args.trim();
     while !rest.is_empty() {
         let Some((name, after)) = rest.split_once(':') else {
-            return Err(format!(
-                "Expected an option like name:value, found \"{rest}\""
-            ));
+            return Err(OptionError::NotAnOption(rest.to_owned()));
         };
         let name = name.trim();
         if !names.contains(&name) {
-            return Err(format!("/{} has no option \"{name}\"", entry.name));
+            return Err(OptionError::Unknown {
+                command: entry.name.clone(),
+                option: name.to_owned(),
+            });
         }
         // The value ends where the next known option starts.
         let end = names
@@ -177,7 +195,10 @@ pub fn parse_options(entry: &CommandEntry, args: &str) -> Result<Vec<Value>, Str
                 "value": typed_value(kind, raw).ok_or_else(|| invalid(name, kind))?,
             })),
             None if def["required"].as_bool() == Some(true) => {
-                return Err(format!("/{} needs {name}:", entry.name));
+                return Err(OptionError::Missing {
+                    command: entry.name.clone(),
+                    option: name.to_owned(),
+                });
             }
             None => {}
         }
@@ -185,7 +206,7 @@ pub fn parse_options(entry: &CommandEntry, args: &str) -> Result<Vec<Value>, Str
     Ok(options)
 }
 
-fn invalid(name: &str, kind: u64) -> String {
+fn invalid(name: &str, kind: u64) -> OptionError {
     let wanted = match kind {
         option::INTEGER => "a whole number",
         option::NUMBER => "a number",
@@ -196,7 +217,10 @@ fn invalid(name: &str, kind: u64) -> String {
         option::MENTIONABLE => "a user or role mention",
         _ => "a value",
     };
-    format!("{name} should be {wanted}")
+    OptionError::Invalid {
+        option: name.to_owned(),
+        wanted,
+    }
 }
 
 /// A typed option value from what was typed; mentions become IDs.
@@ -317,7 +341,10 @@ mod tests {
         let entries = entries(&index());
         assert_eq!(
             parse_options(&entries[0], "note:hi"),
-            Err("/ping needs times:".to_owned())
+            Err(OptionError::Missing {
+                command: "ping".to_owned(),
+                option: "times".to_owned(),
+            })
         );
     }
 

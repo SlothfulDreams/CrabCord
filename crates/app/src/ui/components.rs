@@ -117,7 +117,7 @@ fn render_component(
     // message's spoilers are revealed.
     let hidden =
         |value: &Value| value["spoiler"].as_bool() == Some(true) && !markdown.spoilers_revealed;
-    let cover = |id: String, width: f32, height: f32| {
+    let cover = |id: &str, width: f32, height: f32| {
         spoiler_cover(id, width, height, markdown.on_link.clone())
     };
     let element = match component["type"].as_u64()? {
@@ -154,7 +154,7 @@ fn render_component(
                 cx,
             ))
             .into_any_element(),
-        kind::THUMBNAIL if hidden(component) => cover(id.to_owned(), 85., 85.),
+        kind::THUMBNAIL if hidden(component) => cover(id, 85., 85.),
         kind::THUMBNAIL => media_image(&component["media"], 85, 85)?,
         kind::MEDIA_GALLERY => div()
             .flex()
@@ -168,14 +168,14 @@ fn render_component(
                     .enumerate()
                     .filter_map(|(index, item)| {
                         if hidden(item) {
-                            Some(cover(format!("{id}-{index}"), 200., 200.))
+                            Some(cover(&format!("{id}-{index}"), 200., 200.))
                         } else {
                             media_image(&item["media"], 200, 200)
                         }
                     }),
             )
             .into_any_element(),
-        kind::FILE if hidden(component) => cover(id.to_owned(), 240., 40.),
+        kind::FILE if hidden(component) => cover(id, 240., 40.),
         kind::FILE => div()
             .px_3()
             .py_2()
@@ -197,7 +197,7 @@ fn render_component(
                 })
                 .into_any_element()
         }
-        kind::CONTAINER if hidden(component) => cover(id.to_owned(), 520., 80.),
+        kind::CONTAINER if hidden(component) => cover(id, 520., 80.),
         kind::CONTAINER => {
             let accent = component["accent_color"].as_u64().map(|c| hex(c as u32));
             div()
@@ -227,7 +227,7 @@ fn render_component(
 /// A covered spoiler of about the hidden content's size; clicking reveals
 /// the message's spoilers.
 fn spoiler_cover(
-    id: String,
+    id: &str,
     width: f32,
     height: f32,
     on_link: super::markdown::OnLink,
