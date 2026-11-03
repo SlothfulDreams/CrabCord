@@ -8,7 +8,7 @@
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
@@ -103,7 +103,7 @@ impl AudioControl {
     pub fn set_user_volume(&self, ssrc: u32, volume: f32) {
         self.user_volumes
             .lock()
-            .unwrap()
+            .unwrap_or_else(PoisonError::into_inner)
             .insert(ssrc, volume.clamp(0.0, 2.0));
     }
 
@@ -303,7 +303,7 @@ impl AudioEngine {
 
     /// Decodes an Opus frame from `ssrc` and queues it for playback.
     pub fn play(&self, ssrc: u32, frame: &[u8]) {
-        let mut mixer = self.mixer.lock().unwrap();
+        let mut mixer = self.mixer.lock().unwrap_or_else(PoisonError::into_inner);
         let speaker = match mixer.speakers.entry(ssrc) {
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => {
@@ -327,7 +327,11 @@ impl AudioEngine {
     }
 
     pub fn remove_speaker(&self, ssrc: u32) {
-        self.mixer.lock().unwrap().speakers.remove(&ssrc);
+        self.mixer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .speakers
+            .remove(&ssrc);
     }
 }
 
@@ -551,8 +555,12 @@ impl Playback {
     /// Mixes `frames` stereo samples at 48 kHz from every speaker.
     fn mix(&mut self, frames: usize) -> Vec<f32> {
         let mut mix = vec![0f32; frames * CHANNELS];
-        let mut mixer = self.mixer.lock().unwrap();
-        let volumes = self.control.user_volumes.lock().unwrap();
+        let mut mixer = self.mixer.lock().unwrap_or_else(PoisonError::into_inner);
+        let volumes = self
+            .control
+            .user_volumes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         for (ssrc, speaker) in mixer.speakers.iter_mut() {
             let volume = volumes.get(ssrc).copied().unwrap_or(1.0);
             for sample in mix.iter_mut() {

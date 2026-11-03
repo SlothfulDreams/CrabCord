@@ -2,7 +2,7 @@
 //! wait instead of hammering the API with requests that will be rejected.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use tokio::time::Instant;
@@ -40,7 +40,7 @@ impl RateLimiter {
     }
 
     fn delay(&self, route: &str) -> Option<Duration> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let now = Instant::now();
         if let Some(reset) = state.global_reset {
             if reset > now {
@@ -70,7 +70,7 @@ impl RateLimiter {
         let remaining = header("x-ratelimit-remaining").and_then(|v| v.parse().ok());
         let reset_after = header("x-ratelimit-reset-after").and_then(|v| v.parse::<f64>().ok());
 
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.routes.insert(route.to_owned(), hash.to_owned());
         if let (Some(remaining), Some(reset_after)) = (remaining, reset_after) {
             state.buckets.insert(
@@ -84,7 +84,10 @@ impl RateLimiter {
     }
 
     pub(crate) fn set_global(&self, retry_after: Duration) {
-        self.state.lock().unwrap().global_reset = Some(Instant::now() + retry_after);
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .global_reset = Some(Instant::now() + retry_after);
     }
 }
 

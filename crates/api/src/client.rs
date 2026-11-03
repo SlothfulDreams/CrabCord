@@ -1,4 +1,4 @@
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
@@ -82,12 +82,20 @@ impl Client {
     }
 
     pub fn token(&self) -> String {
-        self.inner.token.read().unwrap().clone()
+        self.inner
+            .token
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// The gateway can hand out a refreshed token in READY.
     pub fn set_token(&self, token: String) {
-        *self.inner.token.write().unwrap() = token;
+        *self
+            .inner
+            .token
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = token;
     }
 
     async fn request<T: DeserializeOwned>(

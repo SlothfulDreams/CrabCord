@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
@@ -1439,7 +1439,7 @@ async fn resolve_assets(
         .collect();
 
     let uncached_urls: Vec<String> = {
-        let cache = cache.lock().unwrap();
+        let cache = cache.lock().unwrap_or_else(PoisonError::into_inner);
         values
             .iter()
             .map(|(_, v)| v)
@@ -1452,7 +1452,7 @@ async fn resolve_assets(
             .external_assets(application, &uncached_urls)
             .await
             .unwrap_or_default();
-        let mut cache = cache.lock().unwrap();
+        let mut cache = cache.lock().unwrap_or_else(PoisonError::into_inner);
         let app = cache.app_mut(application);
         for url in uncached_urls {
             let path = proxied
@@ -1467,15 +1467,24 @@ async fn resolve_assets(
     let needs_named = values
         .iter()
         .any(|(_, v)| !is_url(v) && !v.starts_with("mp:"));
-    if needs_named && !cache.lock().unwrap().has_named(application) {
+    if needs_named
+        && !cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .has_named(application)
+    {
         let named = client
             .application_assets(application)
             .await
             .unwrap_or_default();
-        cache.lock().unwrap().app_mut(application).named = Some(named);
+        cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .app_mut(application)
+            .named = Some(named);
     }
 
-    let cache = cache.lock().unwrap();
+    let cache = cache.lock().unwrap_or_else(PoisonError::into_inner);
     for (key, value) in values {
         if let Some(resolved) = cache.resolve(application, &value) {
             assets.insert(key.to_owned(), serde_json::Value::String(resolved));
