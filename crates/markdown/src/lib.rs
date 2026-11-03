@@ -4,64 +4,105 @@
 //! spoilers, underline, subtext, mentions, custom emoji and timestamps. The
 //! parser never fails; anything that does not form valid syntax stays text.
 
+#![warn(missing_docs)]
+
 mod inline;
 
 pub use inline::parse_inline;
 
+/// A block-level element: one line or more of a message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Block {
+    /// Ordinary text; single newlines inside it are [`Inline::LineBreak`]s.
     Paragraph(Vec<Inline>),
+    /// `# Title`, `## Title` or `### Title`.
     Heading {
+        /// 1 to 3, the number of `#`s.
         level: u8,
+        /// The heading text.
         content: Vec<Inline>,
     },
     /// `-# small grey text`
     Subtext(Vec<Inline>),
+    /// `> quoted` lines, or everything after `>>> `.
     Quote(Vec<Block>),
+    /// A fenced ```` ``` ```` block.
     CodeBlock {
+        /// The word after the opening fence, if any.
         language: Option<String>,
+        /// The text between the fences, unformatted.
         code: String,
     },
+    /// `- item` or `1. item` lines.
     List {
+        /// Numbered (`1.`) rather than bulleted (`-`).
         ordered: bool,
+        /// The first item's number in an ordered list.
         start: u32,
+        /// Each item's blocks, which may include nested lists.
         items: Vec<Vec<Block>>,
     },
 }
 
+/// An inline element within a block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Inline {
+    /// Plain text.
     Text(String),
+    /// A single newline inside a paragraph.
     LineBreak,
+    /// `**bold**`
     Bold(Vec<Inline>),
+    /// `*italic*` or `_italic_`
     Italic(Vec<Inline>),
+    /// `__underline__`
     Underline(Vec<Inline>),
+    /// `~~strikethrough~~`
     Strikethrough(Vec<Inline>),
+    /// `||spoiler||`, hidden until clicked.
     Spoiler(Vec<Inline>),
+    /// `` `code` ``
     Code(String),
     /// `[label](url)`
     Link {
+        /// What the link shows, which may itself be formatted.
         label: Vec<Inline>,
+        /// Where it leads.
         url: String,
     },
     /// A bare or `<angle-bracketed>` URL.
     Url(String),
+    /// `<@id>` or `<@!id>`
     UserMention(u64),
+    /// `<@&id>`
     RoleMention(u64),
+    /// `<#id>`
     ChannelMention(u64),
+    /// `@everyone`
     Everyone,
+    /// `@here`
     Here,
+    /// `<:name:id>`, or `<a:name:id>` when animated.
     CustomEmoji {
+        /// The emoji's name, shown as `:name:` where it can't be drawn.
         name: String,
+        /// The emoji's ID, which locates its image on Discord's CDN.
         id: u64,
+        /// Whether the image is a GIF.
         animated: bool,
     },
+    /// `<t:unix>` or `<t:unix:style>`, shown in the reader's time zone.
     Timestamp {
+        /// Seconds since the Unix epoch.
         unix: i64,
+        /// Discord's format letter (`t`, `T`, `d`, `D`, `f`, `F` or `R`).
         style: Option<char>,
     },
+    /// `</name:id>`, a clickable slash command.
     SlashCommand {
+        /// The command's name, without the slash.
         name: String,
+        /// The command's ID.
         id: u64,
     },
 }

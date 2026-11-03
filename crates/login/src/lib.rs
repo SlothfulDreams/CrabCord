@@ -10,6 +10,8 @@
 //! Running the webview in its own process keeps WebKitGTK's GTK main loop out
 //! of the GPUI app and lets the main window stay on native Wayland.
 
+#![warn(missing_docs)]
+
 use std::io::{BufRead as _, BufReader};
 use std::process::{Command, Stdio};
 
@@ -59,10 +61,13 @@ struct Captured {
     token: String,
 }
 
+/// Why [`request_token`] returned without a token.
 #[derive(Debug, thiserror::Error)]
 pub enum LoginError {
+    /// The helper process could not be started or read from.
     #[error("could not start the login window: {0}")]
     Spawn(#[from] std::io::Error),
+    /// The user closed the window before logging in.
     #[error("the login window was closed")]
     Cancelled,
     /// The helper started but could not open its window or web view; its

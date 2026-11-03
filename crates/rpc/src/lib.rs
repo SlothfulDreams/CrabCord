@@ -6,6 +6,8 @@
 //! endian `u32`) followed by a JSON payload. Only the commands needed for
 //! presence are implemented: the handshake, `SET_ACTIVITY` and ping.
 
+#![warn(missing_docs)]
+
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Deserialize;
@@ -23,16 +25,23 @@ mod op {
     pub const PONG: u32 = 4;
 }
 
+/// What a game connected over IPC asked for.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RpcEvent {
     /// A game set (or, with `activity: None`, cleared) its activity.
     SetActivity {
+        /// Which IPC connection, so one game can't clear another's activity.
         connection: u64,
+        /// The game's Discord application, for resolving its art assets.
         application_id: String,
+        /// The activity as the game sent it, in the SDK's JSON shape.
         activity: Option<Value>,
     },
     /// The game disconnected; its activity should be cleared.
-    Disconnected { connection: u64 },
+    Disconnected {
+        /// The IPC connection that closed.
+        connection: u64,
+    },
 }
 
 /// Starts listening on the first free IPC endpoint. `user` is the partial
