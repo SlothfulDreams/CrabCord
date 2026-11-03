@@ -114,6 +114,29 @@ pub fn render_call_stage(
             .justify_center()
             .gap_3()
             .children(tiles)
+            .children(
+                store
+                    .activities
+                    .get(&channel)
+                    .into_iter()
+                    .flatten()
+                    .map(|activity| {
+                        let link = super::sidebar::activity_link(activity);
+                        div().w_full().flex().justify_center().child(
+                            Button::new(SharedString::from(format!(
+                                "join-activity-{}",
+                                activity.instance_id
+                            )))
+                            .small()
+                            .secondary()
+                            .label(format!(
+                                "{} — Join in Browser",
+                                super::sidebar::activity_label(store, activity)
+                            ))
+                            .on_click(move |_, _, cx| cx.open_url(&link)),
+                        )
+                    }),
+            )
             .when_some(call.video_error.clone(), |s, err| {
                 s.child(
                     div()

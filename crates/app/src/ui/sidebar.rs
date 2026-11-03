@@ -149,6 +149,9 @@ pub fn render_guild_sidebar(
                     rows.push(voice_member_row(store, guild_id, state, is_speaking));
                 }
             }
+            for activity in store.activities.get(&channel.id).into_iter().flatten() {
+                rows.push(activity_row(store, activity));
+            }
         }
     }
 
@@ -358,6 +361,55 @@ fn channel_row(
             move |popup, window, cx| menu(popup, id, window, cx)
         })
         .into_any_element()
+}
+
+/// An activity running in a channel. CrabCord can't run activities itself,
+/// so clicking opens the channel in the browser to join there.
+fn activity_row(store: &Store, activity: &crabcord_api::models::EmbeddedActivity) -> AnyElement {
+    let palette = palette();
+    let link = activity_link(activity);
+    div()
+        .id(ElementId::Name(
+            format!("activity-{}", activity.instance_id).into(),
+        ))
+        .ml_8()
+        .h(px(24.))
+        .px_1()
+        .rounded_md()
+        .flex()
+        .items_center()
+        .gap_1p5()
+        .text_xs()
+        .text_color(palette.text_muted)
+        .cursor_pointer()
+        .hover(|s| s.bg(palette.hover).text_color(palette.text))
+        .child(Icon::new(IconName::Play).size_3())
+        .child(activity_label(store, activity))
+        .tooltip(super::tip("Join in your browser"))
+        .on_click(move |_, _, cx| cx.open_url(&link))
+        .into_any_element()
+}
+
+/// "Watch Together · 3 playing".
+pub fn activity_label(store: &Store, activity: &crabcord_api::models::EmbeddedActivity) -> String {
+    let name = store
+        .app_names
+        .get(&activity.application_id)
+        .cloned()
+        .unwrap_or_else(|| "An activity".to_owned());
+    format!("{name} · {} playing", activity.participants.len())
+}
+
+/// The channel the activity runs in, on discord.com.
+pub fn activity_link(activity: &crabcord_api::models::EmbeddedActivity) -> String {
+    let place = activity
+        .location
+        .guild_id
+        .map_or_else(|| "@me".to_owned(), |g| g.to_string());
+    format!(
+        "https://discord.com/channels/{place}/{}",
+        activity.location.channel_id
+    )
 }
 
 fn voice_member_row(

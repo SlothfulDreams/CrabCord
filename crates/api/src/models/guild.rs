@@ -88,6 +88,7 @@ pub struct GatewayGuild {
     pub members: Vec<Member>,
     pub voice_states: Vec<VoiceState>,
     pub stage_instances: Vec<StageInstance>,
+    pub activity_instances: Vec<EmbeddedActivity>,
     pub guild_scheduled_events: Vec<serde_json::Value>,
     pub data_mode: Option<String>,
     pub partial_updates: Option<PartialGuildUpdates>,
@@ -106,6 +107,29 @@ pub struct SoundboardSound {
     /// None for Discord's default sounds.
     pub guild_id: Option<Snowflake>,
     pub available: bool,
+}
+
+/// An activity (an app running inside Discord) going on in a channel.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EmbeddedActivity {
+    pub application_id: Snowflake,
+    pub instance_id: String,
+    pub location: ActivityLocation,
+    pub participants: Vec<ActivityParticipant>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ActivityLocation {
+    pub channel_id: Snowflake,
+    pub guild_id: Option<Snowflake>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ActivityParticipant {
+    pub user_id: Snowflake,
 }
 
 /// A live stage: a stage channel with a topic, hosted by its speakers.

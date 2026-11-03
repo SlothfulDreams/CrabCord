@@ -444,6 +444,14 @@ impl Client {
         .await
     }
 
+    /// An app's public name, as its activities are labelled.
+    pub async fn application_name(&self, application: Snowflake) -> Result<String> {
+        let info: serde_json::Value = self
+            .get(&format!("/applications/{application}/rpc"))
+            .await?;
+        Ok(info["name"].as_str().unwrap_or_default().to_owned())
+    }
+
     /// Discord's built-in soundboard sounds.
     pub async fn default_sounds(&self) -> Result<Vec<crate::models::SoundboardSound>> {
         self.get("/soundboard-default-sounds").await

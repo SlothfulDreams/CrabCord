@@ -103,6 +103,10 @@ pub struct Store {
     pub typing: HashMap<Snowflake, Vec<(Snowflake, DateTime<Utc>)>>,
     /// Voice states for DM calls, keyed by user.
     pub private_voice_states: HashMap<Snowflake, VoiceState>,
+    /// Activities going on, by channel.
+    pub activities: HashMap<Snowflake, Vec<EmbeddedActivity>>,
+    /// Apps' names, for showing their activities.
+    pub app_names: HashMap<Snowflake, String>,
     /// Live stages, by stage channel.
     pub stage_instances: HashMap<Snowflake, StageInstance>,
     pub settings: UserSettings,
@@ -317,6 +321,12 @@ impl Store {
                 let guild = stage.guild_id;
                 self.stage_instances.insert(stage.channel_id, stage);
                 Change::Guild(guild)
+            }
+            Event::EmbeddedActivityUpdate(activity) => {
+                // Activities show under voice channels in the channel list.
+                let change = Change::Channels(activity.location.guild_id);
+                self.set_activity(activity);
+                change
             }
             Event::StageInstanceDelete(stage) => {
                 self.stage_instances.remove(&stage.channel_id);
@@ -582,6 +592,9 @@ impl Store {
                 guild_id: Some(id),
                 ..state
             });
+        }
+        for activity in guild.activity_instances {
+            self.set_activity(activity);
         }
         for stage in guild.stage_instances {
             self.stage_instances.insert(stage.channel_id, stage);
@@ -1059,6 +1072,19 @@ impl Store {
             "Unnamed".to_owned()
         } else {
             names.join(", ")
+        }
+    }
+
+    /// Adds or updates an activity; one nobody's in any more has ended.
+    fn set_activity(&mut self, activity: EmbeddedActivity) {
+        let channel = activity.location.channel_id;
+        let running = self.activities.entry(channel).or_default();
+        running.retain(|a| a.instance_id != activity.instance_id);
+        if !activity.participants.is_empty() {
+            running.push(activity);
+        }
+        if running.is_empty() {
+            self.activities.remove(&channel);
         }
     }
 

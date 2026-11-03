@@ -202,6 +202,8 @@ pub struct Session {
     /// Push-to-talk outside CrabCord's window, while that mode is on.
     global_ptt: Option<crate::global_ptt::GlobalPtt>,
     _settings: Subscription,
+    /// Apps whose names have been asked for, to label their activities.
+    requested_app_names: HashSet<Snowflake>,
     /// Discord's built-in sounds, once fetched.
     default_sounds: Option<Arc<Vec<SoundboardSound>>>,
     /// Server soundboards, by guild, and whether they've been asked for.
@@ -309,6 +311,7 @@ impl Session {
             fetching_indexes: HashSet::new(),
             global_ptt: None,
             _settings: cx.observe_global::<AppSettings>(Self::sync_global_ptt),
+            requested_app_names: HashSet::new(),
             default_sounds: None,
             guild_sounds: HashMap::new(),
             sounds_requested: false,
@@ -392,7 +395,14 @@ impl Session {
         }
         self.observe_voice(&event, cx);
         let is_ready = matches!(event, Event::Ready(_));
+        let activities = matches!(
+            event,
+            Event::Ready(_) | Event::GuildCreate(_) | Event::EmbeddedActivityUpdate(_)
+        );
         let change = self.store.apply(event);
+        if activities {
+            self.load_app_names(cx);
+        }
         if is_ready {
             self.on_ready(cx);
         }
@@ -1066,6 +1076,33 @@ impl Session {
         self.global_ptt = wanted
             .then(|| crate::global_ptt::GlobalPtt::start(self.voice_settings.control.clone()))
             .flatten();
+    }
+
+    /// Fetches the names of apps with activities running, once each.
+    fn load_app_names(&mut self, cx: &mut Context<Self>) {
+        let missing: Vec<(Snowflake, Option<Snowflake>)> = self
+            .store
+            .activities
+            .values()
+            .flatten()
+            .filter(|a| self.requested_app_names.insert(a.application_id))
+            .map(|a| (a.application_id, a.location.guild_id))
+            .collect();
+        for (app, guild) in missing {
+            let client = self.client.clone();
+            cx.spawn(async move |this, cx| {
+                let name = on_tokio(async move { client.application_name(app).await }).await;
+                let Ok(name) = name else {
+                    return;
+                };
+                this.update(cx, |this, cx| {
+                    this.store.app_names.insert(app, name);
+                    cx.emit(SessionEvent::Changed(Change::Channels(guild)));
+                })
+                .ok();
+            })
+            .detach();
+        }
     }
 
     /// The sounds you can play, grouped and titled: the call's server

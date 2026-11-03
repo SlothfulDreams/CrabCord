@@ -434,3 +434,25 @@ fn threads_need_their_own_send_permission() {
             .contains(Permissions::SEND_MESSAGES)
     );
 }
+
+#[test]
+fn activities_end_when_their_last_participant_leaves() {
+    let mut store = ready_store();
+    let activity = |participants: &str| {
+        event(
+            "EMBEDDED_ACTIVITY_UPDATE_V2",
+            &format!(
+                r#"{{"application_id": "5", "instance_id": "9",
+                    "location": {{"channel_id": "12", "guild_id": "10"}},
+                    "participants": [{participants}]}}"#
+            ),
+        )
+    };
+    store.apply(activity(r#"{"user_id": "2"}"#));
+    let started = store.activities.get(&Snowflake(12)).map_or(0, Vec::len);
+    store.apply(activity(""));
+    assert_eq!(
+        (started, store.activities.contains_key(&Snowflake(12))),
+        (1, false)
+    );
+}
