@@ -149,10 +149,10 @@ impl FriendsView {
                 s.bg(if selected {
                     gpui_kit::transparent_black()
                 } else {
-                    palette.online
+                    palette.accent
                 })
                 .text_color(if selected {
-                    palette.online
+                    palette.mention_text
                 } else {
                     gpui_kit::white()
                 })
@@ -196,7 +196,7 @@ impl FriendsView {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .size(px(36.))
                 .rounded_full()
-                .bg(palette.rail)
+                .bg(palette.panel)
                 .flex()
                 .items_center()
                 .justify_center()
