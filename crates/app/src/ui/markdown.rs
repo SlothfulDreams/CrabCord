@@ -308,10 +308,10 @@ fn render_inlines(
             )));
         }
         children.push(
-            img(url.clone())
+            div()
                 .flex_none()
                 .size(size)
-                .object_fit(ObjectFit::Contain)
+                .child(super::media::media(url.clone()).size_full())
                 .id(ElementId::Name(format!("{id}-emoji-{index}").into()))
                 .tooltip({
                     let name = format!(":{name}:");

@@ -187,20 +187,12 @@ pub fn render_media(media: &EmbedMedia, max_w: u32, max_h: u32) -> impl IntoElem
         || media.url.clone(),
         |proxy| proxied_image(proxy, (w, h), original),
     );
-    // The placeholder lives in the loading state, not on the image: a failed
-    // image keeps the image's own style, and embeds often point at images
-    // that are gone.
-    img(url)
+    // The placeholder shows while loading only: embeds often point at
+    // images that are gone, which then leave no box.
+    super::media::media(url)
         .w(px(w as f32))
         .h(px(h as f32))
         .rounded_md()
         .object_fit(ObjectFit::Cover)
-        .with_loading(move || {
-            div()
-                .size_full()
-                .rounded_md()
-                .bg(palette.input)
-                .into_any_element()
-        })
-        .with_fallback(|| div().into_any_element())
+        .placeholder(palette.input)
 }

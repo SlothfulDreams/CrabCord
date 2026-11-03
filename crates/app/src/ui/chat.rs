@@ -2266,7 +2266,7 @@ pub(super) fn image_tile(
         attachment.width.unwrap_or(width),
         attachment.height.unwrap_or(height),
     );
-    let preview = img(proxied_image(
+    let preview = super::media::media(proxied_image(
         &attachment.proxy_url,
         (width, height),
         original,
@@ -2410,15 +2410,12 @@ fn render_sticker(sticker: &StickerItem) -> AnyElement {
             sticker.url(STICKER_SIZE),
             (STICKER_SIZE * IMAGE_SCALE.load(Ordering::Relaxed)) as u16,
         );
-        return img(ImageSource::Custom(Arc::new(move |window, cx| {
-            crate::lottie::use_sticker(&source, window, cx)
-        })))
-        .size(px(STICKER_SIZE as f32))
-        .into_any_element();
+        return super::media::lottie(source.0, source.1)
+            .size(px(STICKER_SIZE as f32))
+            .into_any_element();
     }
-    img(sticker.url(320))
+    super::media::media(sticker.url(320))
         .size(px(160.))
-        .object_fit(ObjectFit::Contain)
         .into_any_element()
 }
 
@@ -2428,7 +2425,7 @@ const STICKER_SIZE: u32 = 160;
 fn render_reaction(reaction: &Reaction) -> Div {
     let palette = palette();
     let emoji: AnyElement = match reaction.emoji.url(64) {
-        Some(url) => img(url).size(px(16.)).into_any_element(),
+        Some(url) => super::media::media(url).size(px(16.)).into_any_element(),
         None => div()
             .font_family(EMOJI_FONT)
             .child(reaction.emoji.name.clone().unwrap_or_default())

@@ -317,7 +317,7 @@ fn button_emoji(emoji: &Value) -> Option<AnyElement> {
     if let Some(id) = emoji["id"].as_str().and_then(|id| id.parse().ok()) {
         let animated = emoji["animated"].as_bool().unwrap_or(false);
         return Some(
-            img(cdn::emoji(crabcord_api::Snowflake(id), animated, 48))
+            super::media::media(cdn::emoji(crabcord_api::Snowflake(id), animated, 48))
                 .size(px(20.))
                 .into_any_element(),
         );
@@ -556,12 +556,11 @@ fn media_image(media: &Value, max_w: u32, max_h: u32) -> Option<AnyElement> {
         None => media["url"].as_str()?.to_owned(),
     };
     Some(
-        img(url)
+        super::media::media(url)
             .w(px(w as f32))
             .h(px(h as f32))
             .rounded_md()
             .object_fit(ObjectFit::Cover)
-            .with_fallback(|| div().into_any_element())
             .into_any_element(),
     )
 }

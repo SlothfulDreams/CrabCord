@@ -13,6 +13,7 @@ pub(crate) mod image_cache;
 mod invites;
 mod login;
 mod markdown;
+mod media;
 mod members;
 mod menus;
 mod modal;

@@ -129,7 +129,7 @@ fn layout_rows(items: &[PickerEmoji]) -> Vec<PickerRow> {
 /// An emoji's picture (custom) or glyph (unicode) at `size`.
 fn emoji_face(item: &PickerEmoji, size: Pixels) -> AnyElement {
     match item.emoji.url(64) {
-        Some(url) => img(url).size(size).into_any_element(),
+        Some(url) => super::media::media(url).size(size).into_any_element(),
         None => div()
             .text_size(size * 0.85)
             .font_family(EMOJI_FONT)

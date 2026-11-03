@@ -34,7 +34,7 @@ pub fn avatar_on(
         .flex_none()
         .size(size)
         .child(
-            img(url)
+            super::media::media(url)
                 .size(size)
                 .rounded_full()
                 .bg(palette.input)
