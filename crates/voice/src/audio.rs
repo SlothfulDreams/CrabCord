@@ -165,7 +165,7 @@ fn is_selectable(_: Option<&str>) -> bool {
     true
 }
 
-fn find_device(input: bool, name: Option<&str>) -> Option<cpal::Device> {
+pub(crate) fn find_device(input: bool, name: Option<&str>) -> Option<cpal::Device> {
     let host = cpal::default_host();
     if let Some(name) = name {
         let devices = if input {

@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
@@ -13,6 +14,7 @@ use crabcord_api::models::{
 };
 use crabcord_api::{CreateMessage, Permissions, Snowflake};
 use crabcord_store::{Change, Store};
+use crabcord_voice::clip::ClipPlayer;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::input::{self, Position};
 use gpui_kit::component::Sizable as _;
@@ -35,8 +37,9 @@ use super::menus::copy_item;
 use super::poll::{PollActions, render_poll};
 use super::sidebar::channel_icon;
 use super::uploads::{FREE_UPLOAD_LIMIT, Upload, open_image_viewer, upload_chip};
+use super::voice_message::{ClipView, render_voice_message};
 use super::{author_tag, tip};
-use crate::session::{Session, SessionEvent};
+use crate::session::{Session, SessionEvent, on_tokio};
 use crate::settings::AppSettings;
 use crate::theme::{EMOJI_FONT, palette};
 
@@ -116,6 +119,12 @@ pub struct ChatView {
     poll_picks: HashMap<Snowflake, Vec<u64>>,
     /// Polls whose results you chose to see before voting.
     poll_results: HashSet<Snowflake>,
+    /// The voice message playing, if any.
+    clip: Option<PlayingClip>,
+    /// Voice messages decoded so far, and where paused ones stopped.
+    clips: HashMap<Snowflake, ClipState>,
+    /// Redraws the playing voice message's progress.
+    _clip_timer: Option<Task<()>>,
     /// Options ticked in multi-choice menus, by message and menu.
     menu_picks: HashMap<Snowflake, Rc<HashMap<String, Vec<String>>>>,
     uploads: Vec<Upload>,
@@ -285,6 +294,9 @@ impl ChatView {
             poll_picks: HashMap::new(),
             poll_results: HashSet::new(),
             menu_picks: HashMap::new(),
+            clip: None,
+            clips: HashMap::new(),
+            _clip_timer: None,
             uploads: Vec::new(),
             picker: None,
             completion: None,
@@ -808,6 +820,24 @@ fn composer_button(id: &'static str, icon: IconName) -> Stateful<Div> {
         .child(Icon::new(icon).size_6())
 }
 
+/// A voice message on the speakers.
+struct PlayingClip {
+    attachment: Snowflake,
+    player: ClipPlayer,
+}
+
+/// A voice message that has been played: its samples once decoded, and
+/// where it stopped.
+#[derive(Default)]
+struct ClipState {
+    samples: Option<Arc<[f32]>>,
+    position: usize,
+    loading: bool,
+}
+
+/// How often a playing voice message's progress redraws.
+const CLIP_TICK: Duration = Duration::from_millis(100);
+
 /// Composer keys with chat-level meaning (completions, editing).
 #[derive(Clone, Copy, PartialEq)]
 enum ComposerKey {
@@ -1119,6 +1149,153 @@ impl ChatView {
     }
 
     /// The message text, attachments, stickers, embeds and reactions.
+    /// A voice message's player, for messages that are one.
+    fn voice_message(&self, message: &Message, cx: &Context<Self>) -> Option<AnyElement> {
+        if message.flags & Message::FLAG_IS_VOICE_MESSAGE == 0 {
+            return None;
+        }
+        let attachment = message.attachments.first()?.clone();
+        let id = attachment.id;
+        let state = self.clips.get(&id);
+        let total = state
+            .and_then(|s| s.samples.as_ref())
+            .map_or(0, |s| s.len());
+        let playing = self.clip.as_ref().filter(|c| c.attachment == id);
+        let position = playing.map_or(state.map_or(0, |s| s.position), |c| c.player.position());
+        let view = ClipView {
+            progress: if total == 0 {
+                0.0
+            } else {
+                position as f32 / total as f32
+            },
+            playing: playing.is_some(),
+            loading: state.is_some_and(|s| s.loading),
+        };
+        let this = cx.weak_entity();
+        Some(
+            render_voice_message(
+                id,
+                &attachment.waveform_levels(),
+                attachment.duration_secs.unwrap_or(0.0),
+                view,
+                move |_, cx| {
+                    this.update(cx, |this, cx| this.toggle_clip(&attachment, cx))
+                        .ok();
+                },
+            )
+            .into_any_element(),
+        )
+    }
+
+    /// Plays or pauses a voice message; playing one stops any other.
+    fn toggle_clip(&mut self, attachment: &Attachment, cx: &mut Context<Self>) {
+        let id = attachment.id;
+        if let Some(playing) = self.clip.take() {
+            let position = playing.player.position();
+            self.clips.entry(playing.attachment).or_default().position = position;
+            if playing.attachment == id {
+                self.invalidate_rows(cx);
+                return;
+            }
+        }
+        let state = self.clips.entry(id).or_default();
+        if state.loading {
+            return;
+        }
+        if let Some(samples) = state.samples.clone() {
+            let from = state.position;
+            self.start_clip(id, samples, from, cx);
+            return;
+        }
+        state.loading = true;
+        let url = attachment.url.clone();
+        cx.spawn(async move |this, cx| {
+            let decoded = on_tokio(async move {
+                let bytes = crabcord_api::http::fetch_media(&url)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                crabcord_voice::clip::decode(&bytes).map_err(|e| e.to_string())
+            })
+            .await;
+            this.update(cx, |this, cx| {
+                let state = this.clips.entry(id).or_default();
+                state.loading = false;
+                match decoded {
+                    Ok(samples) => {
+                        let samples: Arc<[f32]> = samples.into();
+                        state.samples = Some(samples.clone());
+                        this.start_clip(id, samples, 0, cx);
+                    }
+                    Err(err) => {
+                        cx.emit(ChatEvent::Notify(
+                            format!("Couldn't play the voice message: {err}").into(),
+                        ));
+                        this.invalidate_rows(cx);
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+        self.invalidate_rows(cx);
+    }
+
+    /// Starts playing decoded samples and keeps the progress bar moving.
+    fn start_clip(
+        &mut self,
+        id: Snowflake,
+        samples: Arc<[f32]>,
+        from: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let settings = AppSettings::get(cx);
+        let (output, volume) = (settings.output_device.clone(), settings.output_volume);
+        // Restart from the top once a clip has played through.
+        let from = if from >= samples.len() { 0 } else { from };
+        self._clip_timer = Some(cx.spawn(async move |this, cx| {
+            let started = cx
+                .background_executor()
+                .spawn(async move { ClipPlayer::start(samples, from, output, volume) })
+                .await;
+            let started = this.update(cx, |this, cx| match started {
+                Ok(player) => {
+                    this.clip = Some(PlayingClip {
+                        attachment: id,
+                        player,
+                    });
+                    this.invalidate_rows(cx);
+                    true
+                }
+                Err(err) => {
+                    cx.emit(ChatEvent::Notify(
+                        format!("Couldn't play the voice message: {err}").into(),
+                    ));
+                    false
+                }
+            });
+            if !started.unwrap_or(false) {
+                return;
+            }
+            loop {
+                cx.background_executor().timer(CLIP_TICK).await;
+                let more = this.update(cx, |this, cx| {
+                    let Some(clip) = this.clip.as_ref().filter(|c| c.attachment == id) else {
+                        return false;
+                    };
+                    if clip.player.finished() {
+                        this.clip = None;
+                        this.clips.entry(id).or_default().position = 0;
+                    }
+                    this.invalidate_rows(cx);
+                    this.clip.is_some()
+                });
+                if !more.unwrap_or(false) {
+                    break;
+                }
+            }
+        }));
+    }
+
     /// Using a message's buttons and menus.
     fn component_actions(&self, message: Snowflake, cx: &Context<Self>) -> ComponentActions {
         let view = cx.weak_entity();
@@ -1294,7 +1471,10 @@ impl ChatView {
                     .as_ref()
                     .and_then(|poll| render_poll(poll, Some(self.poll_actions(message, cx)))),
             )
-            .children(render_attachments(&message.attachments))
+            .map(|s| match self.voice_message(message, cx) {
+                Some(player) => s.child(player),
+                None => s.children(render_attachments(&message.attachments)),
+            })
             .children(message.sticker_items.iter().map(render_sticker))
             .when(message.flags & Message::FLAG_SUPPRESS_EMBEDS == 0, |s| {
                 s.children(

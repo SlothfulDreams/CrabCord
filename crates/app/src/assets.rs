@@ -81,6 +81,7 @@ const FILLED: &[(&str, &[u8])] = &[
     filled!("mic"),
     filled!("mic-off"),
     filled!("paperclip"),
+    filled!("pause"),
     filled!("pencil"),
     filled!("phone"),
     filled!("phone-off"),

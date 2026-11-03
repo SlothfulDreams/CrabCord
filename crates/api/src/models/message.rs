@@ -220,6 +220,15 @@ pub struct Attachment {
 impl Attachment {
     pub const FLAG_SPOILER: u64 = 1 << 3;
 
+    /// A voice message's loudness over time, one 0–255 level per point.
+    pub fn waveform_levels(&self) -> Vec<u8> {
+        use base64::Engine as _;
+        self.waveform
+            .as_deref()
+            .and_then(|w| base64::engine::general_purpose::STANDARD.decode(w).ok())
+            .unwrap_or_default()
+    }
+
     pub fn is_image(&self) -> bool {
         self.content_type
             .as_deref()

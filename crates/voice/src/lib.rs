@@ -2,6 +2,7 @@
 
 pub mod audio;
 pub mod capture;
+pub mod clip;
 mod connection;
 pub mod dave;
 pub mod discovery;

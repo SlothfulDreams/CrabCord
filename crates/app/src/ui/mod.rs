@@ -24,6 +24,7 @@ mod sidebar;
 mod switcher;
 mod uploads;
 mod user_panel;
+mod voice_message;
 mod voice_settings;
 mod workspace;
 
