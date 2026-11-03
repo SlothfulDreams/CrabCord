@@ -782,12 +782,14 @@ fn composer_button(id: &'static str, icon: IconName) -> Stateful<Div> {
 }
 
 /// Composer keys with chat-level meaning (completions, editing).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum ComposerKey {
     Up,
     Down,
     Tab,
     Escape,
+    PageUp,
+    PageDown,
 }
 
 fn day_divider(date: chrono::NaiveDate) -> impl IntoElement {
@@ -1336,6 +1338,24 @@ impl ChatView {
             .on_click(cx.listener(move |this, _, _, cx| this.jump_to(channel, target, cx)))
     }
 
+    /// Scrolls to the first unread message: the NEW divider when it's
+    /// loaded, otherwise history around the last message read.
+    pub fn jump_to_oldest_unread(&mut self, cx: &mut Context<Self>) {
+        if let Some(ix) = self.rows.iter().position(|r| matches!(r, Row::NewMessages)) {
+            self.list.scroll_to_reveal_item(ix);
+            cx.notify();
+        } else if let Some(last_read) = self.unread_after {
+            let channel = self.channel;
+            self.session
+                .update(cx, |s, cx| s.jump_to(channel, last_read, cx));
+        }
+    }
+
+    /// Opens the emoji picker for the composer.
+    pub fn open_composer_emoji(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_picker(PickerTarget::Composer, window, cx);
+    }
+
     fn open_picker(&mut self, target: PickerTarget, window: &mut Window, cx: &mut Context<Self>) {
         let guild = self
             .store(cx)
@@ -1447,6 +1467,7 @@ impl ChatView {
                     return true;
                 }
                 ComposerKey::Escape => self.completion = None,
+                ComposerKey::PageUp | ComposerKey::PageDown => return false,
             }
             cx.notify();
             return true;
@@ -1454,6 +1475,23 @@ impl ChatView {
         match key {
             ComposerKey::Escape if self.reply_to.is_some() || self.editing.is_some() => {
                 self.cancel_compose_mode(window, cx);
+                true
+            }
+            // With nothing to cancel, Escape marks the channel read.
+            ComposerKey::Escape => {
+                self.mark_read(cx);
+                false
+            }
+            // Page keys scroll the messages, a screen at a time.
+            ComposerKey::PageUp | ComposerKey::PageDown => {
+                let page = self.list.viewport_bounds().size.height * 0.9;
+                let page = if key == ComposerKey::PageUp {
+                    -page
+                } else {
+                    page
+                };
+                self.list.scroll_by(page);
+                cx.notify();
                 true
             }
             // Up in an empty composer edits your last message.
@@ -1492,7 +1530,7 @@ impl ChatView {
         })
     }
 
-    fn pick_files(&mut self, cx: &mut Context<Self>) {
+    pub fn pick_files(&mut self, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -2443,6 +2481,14 @@ impl ChatView {
                     ))
                     .capture_action(Self::composer_key_listener::<input::Escape>(
                         ComposerKey::Escape,
+                        cx,
+                    ))
+                    .capture_action(Self::composer_key_listener::<input::MovePageUp>(
+                        ComposerKey::PageUp,
+                        cx,
+                    ))
+                    .capture_action(Self::composer_key_listener::<input::MovePageDown>(
+                        ComposerKey::PageDown,
                         cx,
                     ))
                     .child(div().flex_1().min_w_0().child(textarea))

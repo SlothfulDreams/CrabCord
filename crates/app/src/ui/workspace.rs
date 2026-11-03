@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use crabcord_api::Snowflake;
-use crabcord_store::Change;
+use crabcord_store::{Change, Store};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, TitleBar, WindowExt as _};
 use gpui_kit::prelude::*;
@@ -25,8 +25,11 @@ use super::switcher::{QuickSwitcher, SwitcherEvent, Target as SwitcherTarget};
 use super::user_panel::render_user_panel;
 use super::voice_settings::VoiceSettingsView;
 use crate::actions::{
-    NextChannel, NextUnreadChannel, OpenSettings, PreviousChannel, ToggleMemberList,
-    ToggleQuickSwitcher,
+    JumpToOldestUnread, MarkServerRead, NavigateBack, NavigateForward, NextChannel,
+    NextMentionChannel, NextServer, NextUnreadChannel, OpenEmojiPicker, OpenHelp, OpenSettings,
+    PreviousChannel, PreviousMentionChannel, PreviousServer, PreviousUnreadChannel, ReturnToCall,
+    ShowShortcuts, StartCall, ToggleDeafen, ToggleInbox, ToggleMemberList, ToggleMute, TogglePins,
+    ToggleQuickSwitcher, UploadFile,
 };
 use crate::session::{ConnectionState, Session, SessionEvent};
 use crate::settings::AppSettings;
@@ -60,6 +63,11 @@ pub struct Workspace {
     rail: Entity<RailView>,
     sidebar: Entity<SidebarView>,
     showing_friends: bool,
+    /// Channels to go back and forward to, most recent last.
+    back: Vec<Snowflake>,
+    forward: Vec<Snowflake>,
+    /// Set while moving through that history, so it isn't recorded again.
+    navigating: bool,
     /// Whether the channel from the last session has been reopened.
     restored: bool,
     friends: Option<Entity<FriendsView>>,
@@ -235,6 +243,9 @@ impl Workspace {
             expanded_folders: HashSet::new(),
             show_members: AppSettings::get(cx).show_member_list,
             showing_friends: true,
+            back: Vec::new(),
+            forward: Vec::new(),
+            navigating: false,
             restored: false,
             friends: None,
             _friends_subscription: None,
@@ -466,22 +477,74 @@ impl Workspace {
         self.open_channel(channels[next], window, cx);
     }
 
-    fn next_unread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Opens the nearest sidebar channel in `delta`'s direction that
+    /// `wanted` picks, wrapping around.
+    fn step_to(
+        &mut self,
+        delta: isize,
+        wanted: fn(&Store, Snowflake) -> bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let channels = self.navigable_channels(cx);
-        let store = &self.session.read(cx).store;
+        let len = channels.len() as isize;
         let current = self.current_channel(cx);
         let start = current
             .and_then(|c| channels.iter().position(|id| *id == c))
-            .map_or(0, |i| i + 1);
-        let unread = channels
-            .iter()
-            .cycle()
-            .skip(start)
-            .take(channels.len())
-            .find(|id| Some(**id) != current && store.is_unread(**id))
-            .copied();
-        if let Some(channel) = unread {
+            .map_or(if delta > 0 { -1 } else { 0 }, |i| i as isize);
+        let store = &self.session.read(cx).store;
+        let found = (1..=len)
+            .map(|step| channels[(start + step * delta).rem_euclid(len) as usize])
+            .find(|id| Some(*id) != current && wanted(store, *id));
+        if let Some(channel) = found {
             self.open_channel(channel, window, cx);
+        }
+    }
+
+    /// Selects the server above or below in the rail, Home first.
+    fn step_server(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let order: Vec<Option<Snowflake>> = std::iter::once(None)
+            .chain(
+                self.session
+                    .read(cx)
+                    .store
+                    .guilds_in_order()
+                    .map(|g| Some(g.id())),
+            )
+            .collect();
+        let current = order
+            .iter()
+            .position(|g| *g == self.selected_guild)
+            .unwrap_or(0) as isize;
+        let next = order[(current + delta).rem_euclid(order.len() as isize) as usize];
+        self.select_guild(next, window, cx);
+    }
+
+    /// Goes back (or forward) through the channels viewed.
+    fn navigate(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.current_channel(cx);
+        let (from, to) = if back {
+            (&mut self.back, &mut self.forward)
+        } else {
+            (&mut self.forward, &mut self.back)
+        };
+        let Some(target) = from.pop() else {
+            return;
+        };
+        to.extend(current);
+        self.navigating = true;
+        self.open_channel_anywhere(target, window, cx);
+        self.navigating = false;
+    }
+
+    /// Runs `f` on the chat on screen, if there is one.
+    fn with_shown_chat(
+        &mut self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut ChatView, &mut Context<ChatView>),
+    ) {
+        if let Some(chat) = self.shown_chat().cloned() {
+            chat.update(cx, f);
         }
     }
 
@@ -556,6 +619,7 @@ impl Workspace {
     }
 
     fn show_friends(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus_handle, cx);
         self.selected_guild = None;
         self.showing_friends = true;
         if self.friends.is_none() {
@@ -653,6 +717,15 @@ impl Workspace {
             cx.notify();
             return;
         }
+        if !self.navigating
+            && let Some(previous) = self.current_channel(cx)
+        {
+            self.back.push(previous);
+            if self.back.len() > MAX_HISTORY {
+                self.back.remove(0);
+            }
+            self.forward.clear();
+        }
         self.last_channel.insert(guild, channel);
         // Reopening a voice channel on start would join the call, and a
         // thread may not be loaded yet then, so its parent stands in.
@@ -688,6 +761,7 @@ impl Workspace {
             ));
             self.forum = Some(forum);
             self.chat = None;
+            window.focus(&self.focus_handle, cx);
             cx.notify();
             return;
         }
@@ -745,6 +819,16 @@ impl Workspace {
             },
         ));
         self.chat = Some(chat);
+        // Without a composer to type in, keep focus here so shortcuts work.
+        let can_send = self
+            .session
+            .read(cx)
+            .store
+            .permissions_in(channel)
+            .contains(crabcord_api::Permissions::SEND_MESSAGES);
+        if !can_send {
+            window.focus(&self.focus_handle, cx);
+        }
         cx.notify();
     }
 
@@ -839,6 +923,9 @@ impl Workspace {
         }
     }
 }
+
+/// How many channels back the back shortcut remembers.
+const MAX_HISTORY: usize = 50;
 
 /// How many recently opened chats keep their view.
 const KEPT_CHATS: usize = 8;
@@ -988,9 +1075,93 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &NextChannel, window, cx| this.step_channel(1, window, cx)),
             )
+            .on_action(cx.listener(|this, _: &PreviousUnreadChannel, window, cx| {
+                this.step_to(-1, Store::is_unread, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &NextUnreadChannel, window, cx| {
+                this.step_to(1, Store::is_unread, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &PreviousMentionChannel, window, cx| {
+                this.step_to(-1, |s, c| s.mention_count(c) > 0, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &NextMentionChannel, window, cx| {
+                this.step_to(1, |s, c| s.mention_count(c) > 0, window, cx)
+            }))
             .on_action(
-                cx.listener(|this, _: &NextUnreadChannel, window, cx| this.next_unread(window, cx)),
+                cx.listener(|this, _: &PreviousServer, window, cx| {
+                    this.step_server(-1, window, cx)
+                }),
             )
+            .on_action(
+                cx.listener(|this, _: &NextServer, window, cx| this.step_server(1, window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &NavigateBack, window, cx| this.navigate(true, window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &NavigateForward, window, cx| {
+                    this.navigate(false, window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &ToggleInbox, window, cx| {
+                this.open_panel(PanelKind::Mentions, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &TogglePins, window, cx| {
+                if let Some(channel) = this.current_channel(cx) {
+                    this.open_panel(PanelKind::Pins(channel), window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleMute, _, cx| {
+                this.session.update(cx, Session::toggle_mute)
+            }))
+            .on_action(cx.listener(|this, _: &ToggleDeafen, _, cx| {
+                this.session.update(cx, Session::toggle_deafen)
+            }))
+            .on_action(cx.listener(|this, _: &MarkServerRead, _, cx| {
+                if let Some(guild) = this.selected_guild {
+                    this.session
+                        .update(cx, |s, cx| s.mark_guild_read(guild, cx));
+                }
+            }))
+            .on_action(cx.listener(|this, _: &JumpToOldestUnread, _, cx| {
+                this.with_shown_chat(cx, ChatView::jump_to_oldest_unread)
+            }))
+            .on_action(cx.listener(|this, _: &UploadFile, _, cx| {
+                this.with_shown_chat(cx, |chat, cx| chat.pick_files(cx))
+            }))
+            .on_action(cx.listener(|this, _: &OpenEmojiPicker, window, cx| {
+                this.with_shown_chat(cx, |chat, cx| chat.open_composer_emoji(window, cx))
+            }))
+            .on_action(cx.listener(|this, _: &ReturnToCall, window, cx| {
+                let call = this.session.read(cx).voice.as_ref().map(|c| c.channel_id);
+                if let Some(channel) = call {
+                    this.open_channel_anywhere(channel, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &StartCall, _, cx| {
+                let Some(channel) = this.current_channel(cx) else {
+                    return;
+                };
+                let private = this
+                    .session
+                    .read(cx)
+                    .store
+                    .channels
+                    .get(&channel)
+                    .is_some_and(|c| c.kind.is_private());
+                if private {
+                    this.session.update(cx, |s, cx| s.start_call(channel, cx));
+                }
+            }))
+            .on_action(|_: &OpenHelp, _, cx| cx.open_url("https://support.discord.com"))
+            .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| {
+                if this.settings.is_none() {
+                    this.open_settings(&OpenSettings, window, cx);
+                }
+                if let Some((settings, _)) = &this.settings {
+                    settings.update(cx, |settings, cx| settings.show_keybinds(cx));
+                }
+            }))
             .on_action(cx.listener(|this, _: &ToggleMemberList, _, cx| {
                 this.show_members = !this.show_members;
                 cx.notify();

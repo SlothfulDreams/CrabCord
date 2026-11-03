@@ -61,6 +61,12 @@ pub struct SettingsView {
 impl EventEmitter<SettingsEvent> for SettingsView {}
 
 impl SettingsView {
+    /// Switches to the keyboard shortcuts page.
+    pub fn show_keybinds(&mut self, cx: &mut Context<Self>) {
+        self.section = Section::Keybinds;
+        cx.notify();
+    }
+
     pub fn new(
         session: Entity<Session>,
         voice_panel: Option<AnyView>,
@@ -304,29 +310,111 @@ impl SettingsView {
     /// The keyboard shortcuts, read from the live key bindings.
     fn render_keybinds(&self, window: &Window) -> AnyElement {
         let palette = palette();
-        let shortcuts: [(&str, &dyn Action); 7] = [
+        let navigation: [(&str, &dyn Action); 12] = [
             ("Open the quick switcher", &actions::ToggleQuickSwitcher),
             ("Previous channel", &actions::PreviousChannel),
             ("Next channel", &actions::NextChannel),
+            ("Previous unread channel", &actions::PreviousUnreadChannel),
             ("Next unread channel", &actions::NextUnreadChannel),
-            ("Show or hide the member list", &actions::ToggleMemberList),
+            (
+                "Previous channel with mentions",
+                &actions::PreviousMentionChannel,
+            ),
+            ("Next channel with mentions", &actions::NextMentionChannel),
+            ("Previous server", &actions::PreviousServer),
+            ("Next server", &actions::NextServer),
+            ("Go back", &actions::NavigateBack),
+            ("Go forward", &actions::NavigateForward),
+            (
+                "Return to the connected voice channel",
+                &actions::ReturnToCall,
+            ),
+        ];
+        let chat: [(&str, &dyn Action); 6] = [
+            ("Toggle the inbox", &actions::ToggleInbox),
+            ("Toggle pinned messages", &actions::TogglePins),
+            ("Toggle the member list", &actions::ToggleMemberList),
+            ("Open the emoji picker", &actions::OpenEmojiPicker),
+            ("Upload a file", &actions::UploadFile),
+            (
+                "Jump to the oldest unread message",
+                &actions::JumpToOldestUnread,
+            ),
+        ];
+        // Keys the composer handles itself rather than global actions.
+        let composer = [
+            ("Send the message", "Enter"),
+            ("New line", "Shift + Enter"),
+            ("Edit your last message", "Up (empty message)"),
+            ("Mark the channel read, or cancel a reply or edit", "Esc"),
+            ("Scroll the chat", "Page Up / Page Down"),
+        ];
+        let voice: [(&str, &dyn Action); 3] = [
+            ("Toggle mute", &actions::ToggleMute),
+            ("Toggle deafen", &actions::ToggleDeafen),
+            ("Start a call in a direct message", &actions::StartCall),
+        ];
+        let other: [(&str, &dyn Action); 5] = [
+            ("Mark the server read", &actions::MarkServerRead),
+            ("Show keyboard shortcuts", &actions::ShowShortcuts),
             ("Open settings", &actions::OpenSettings),
+            ("Open the help centre", &actions::OpenHelp),
             ("Quit CrabCord", &actions::Quit),
         ];
+        let row = |label: &'static str, keys: AnyElement| {
+            div()
+                .py_3()
+                .flex()
+                .items_center()
+                .justify_between()
+                .border_b_1()
+                .border_color(palette.divider)
+                .child(label)
+                .child(keys)
+        };
+        let heading = |title: &'static str| {
+            div()
+                .pt_6()
+                .pb_1()
+                .text_xs()
+                .font_weight(FontWeight::BOLD)
+                .text_color(palette.text_muted)
+                .child(title)
+        };
+        let bound = |group: &[(&'static str, &dyn Action)]| {
+            group
+                .iter()
+                .map(|(label, action)| {
+                    let keys = Kbd::global_binding_for_action(*action, window)
+                        .map_or_else(|| div().into_any_element(), IntoElement::into_any_element);
+                    row(label, keys)
+                })
+                .collect::<Vec<_>>()
+        };
         div()
             .flex()
             .flex_col()
-            .children(shortcuts.into_iter().map(|(label, action)| {
-                div()
-                    .py_3()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .border_b_1()
-                    .border_color(palette.divider)
-                    .child(label)
-                    .children(Kbd::global_binding_for_action(action, window))
+            .child(heading("NAVIGATION"))
+            .children(bound(&navigation))
+            .child(heading("CHAT"))
+            .children(bound(&chat))
+            .children(composer.into_iter().map(|(label, keys)| {
+                row(
+                    label,
+                    div()
+                        .px_1p5()
+                        .rounded_sm()
+                        .bg(palette.input)
+                        .text_sm()
+                        .text_color(palette.text_muted)
+                        .child(keys)
+                        .into_any_element(),
+                )
             }))
+            .child(heading("VOICE AND CALLS"))
+            .children(bound(&voice))
+            .child(heading("OTHER"))
+            .children(bound(&other))
             .into_any_element()
     }
 
