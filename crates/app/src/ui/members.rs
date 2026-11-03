@@ -202,6 +202,9 @@ pub enum MemberSource {
 /// The member list as its own view, so the window can reuse the last frame's
 /// rows instead of rebuilding a long list on every unrelated update (typing,
 /// messages elsewhere). It redraws only when members or presences change.
+/// Discord's member list width.
+pub const MEMBER_LIST_WIDTH: Pixels = px(264.);
+
 pub struct MemberListView {
     session: Entity<Session>,
     source: Option<MemberSource>,
@@ -347,9 +350,9 @@ impl Render for MemberListView {
         .pb_4();
         div()
             .flex_none()
-            .w(px(240.))
+            .w(MEMBER_LIST_WIDTH)
             .h_full()
-            .bg(palette.sidebar)
+            .bg(palette.chat)
             .child(list)
     }
 }

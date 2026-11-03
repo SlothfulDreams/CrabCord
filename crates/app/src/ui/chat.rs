@@ -88,7 +88,6 @@ pub enum ChatEvent {
     ToggleMembers,
     Notify(SharedString),
     ShowPins,
-    ShowMentions,
     StartCall,
     Search(String),
 }
@@ -108,6 +107,8 @@ pub struct ChatView {
     /// Whether the chat is on screen; kept-alive chats aren't, and must not
     /// mark what arrives in them as read.
     shown: bool,
+    /// Drawn beside the messages, under the header: the member list.
+    aside: Option<AnyView>,
     reply_to: Option<Snowflake>,
     editing: Option<Snowflake>,
     revealed_spoilers: HashSet<Snowflake>,
@@ -271,6 +272,7 @@ impl ChatView {
             last_typing: None,
             window_active: window.is_window_active(),
             shown: true,
+            aside: None,
             reply_to: None,
             editing: None,
             revealed_spoilers: HashSet::new(),
@@ -325,6 +327,15 @@ impl ChatView {
 
     pub fn channel(&self) -> Snowflake {
         self.channel
+    }
+
+    pub fn set_aside(&mut self, aside: Option<AnyView>, cx: &mut Context<Self>) {
+        let unchanged =
+            self.aside.as_ref().map(AnyView::entity_id) == aside.as_ref().map(AnyView::entity_id);
+        if !unchanged {
+            self.aside = aside;
+            cx.notify();
+        }
     }
 
     /// Redraws the message rows (and with them the chat). Anything else
@@ -749,12 +760,12 @@ fn header_button(id: &'static str, icon: IconName) -> Stateful<Div> {
     let palette = palette();
     div()
         .id(id)
-        .p_1()
+        .p_1p5()
         .rounded_md()
         .cursor_pointer()
-        .text_color(palette.text_muted)
+        .text_color(palette.text_subtle)
         .hover(|s| s.text_color(palette.text))
-        .child(Icon::new(icon).size_6())
+        .child(Icon::new(icon).size_5())
 }
 
 /// The round icon buttons either side of the composer text area.
@@ -2268,17 +2279,6 @@ impl ChatView {
                     .tooltip(tip("Pinned Messages"))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ShowPins))),
             )
-            .child(
-                header_button("inbox", IconName::Inbox)
-                    .tooltip(tip("Mentions"))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ShowMentions))),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(180.))
-                    .child(Input::new(&self.search).small()),
-            )
             .when(show_members_button, |s| {
                 s.child(
                     header_button("toggle-members", IconName::Users)
@@ -2286,6 +2286,13 @@ impl ChatView {
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ToggleMembers))),
                 )
             })
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(220.))
+                    .ml_2()
+                    .child(Input::new(&self.search).small()),
+            )
     }
 
     /// After a jump into older history: a bar leading back to the newest
@@ -2606,23 +2613,50 @@ impl Render for ChatView {
                 this.add_paths(paths.paths().to_vec(), cx);
             }))
             .child(self.render_header(cx))
-            .children(super::call::render_call_stage(
-                &self.session,
-                self.channel,
-                cx,
-            ))
-            .child(
-                self.messages
-                    .clone()
-                    .cached(StyleRefinement::default().flex_1().min_h_0().w_full()),
-            )
-            .children(self.render_present_bar(cx))
             .child(
                 div()
-                    .flex_none()
-                    .px_4()
-                    .child(self.render_composer(cx))
-                    .child(self.typing.clone()),
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .children(super::call::render_call_stage(
+                                &self.session,
+                                self.channel,
+                                cx,
+                            ))
+                            .child(
+                                self.messages
+                                    .clone()
+                                    .cached(StyleRefinement::default().flex_1().min_h_0().w_full()),
+                            )
+                            .children(self.render_present_bar(cx))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .px_4()
+                                    .child(self.render_composer(cx))
+                                    .child(self.typing.clone()),
+                            ),
+                    )
+                    .children(self.aside.clone().map(|aside| {
+                        div()
+                            .flex_none()
+                            .h_full()
+                            .border_l_1()
+                            .border_color(palette.divider)
+                            .child(
+                                aside.cached(
+                                    StyleRefinement::default()
+                                        .w(super::members::MEMBER_LIST_WIDTH)
+                                        .h_full(),
+                                ),
+                            )
+                    })),
             )
     }
 }

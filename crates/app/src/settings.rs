@@ -122,6 +122,9 @@ fn discord_dark(theme: &mut gpui_kit::component::Theme) {
     theme.tab_active = grey(0.2);
     theme.tab_foreground = palette.text_muted;
     theme.tab_active_foreground = palette.text;
+    theme.title_bar = palette.rail;
+    theme.title_bar_border = gpui_kit::transparent_black();
+    theme.window_border = grey(0.12);
     theme.radius = gpui_kit::px(8.);
     theme.radius_lg = gpui_kit::px(12.);
     theme.shadow = false;

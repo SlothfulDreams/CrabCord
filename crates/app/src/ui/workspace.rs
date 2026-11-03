@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 
 use crabcord_api::Snowflake;
 use crabcord_store::Change;
-use gpui_kit::component::WindowExt as _;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{Icon, TitleBar, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -592,6 +593,39 @@ impl Workspace {
         });
     }
 
+    /// Discord's top bar: where the user is, the inbox, and on Linux and
+    /// Windows the window controls.
+    fn render_title_bar(&self, place: String, cx: &Context<Self>) -> impl IntoElement {
+        let palette = palette();
+        TitleBar::new()
+            .h(px(32.))
+            .child(div().flex_1())
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(palette.text)
+                    .truncate()
+                    .child(place),
+            )
+            .child(
+                div().flex_1().flex().justify_end().pr_2().child(
+                    div()
+                        .id("inbox")
+                        .p_1()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .text_color(palette.text_subtle)
+                        .hover(|s| s.text_color(palette.text))
+                        .child(Icon::new(IconName::Inbox).size_5())
+                        .tooltip(super::tip("Inbox"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_panel(PanelKind::Mentions, window, cx)
+                        })),
+                ),
+            )
+    }
+
     /// The chat on screen: none while Friends or Settings covers it.
     fn shown_chat(&self) -> Option<&Entity<ChatView>> {
         let on_friends_page = self.showing_friends && self.selected_guild.is_none();
@@ -694,7 +728,6 @@ impl Workspace {
                     this.session.update(cx, |s, cx| s.start_call(channel, cx));
                 }
                 ChatEvent::ShowPins => this.open_panel(PanelKind::Pins(channel), window, cx),
-                ChatEvent::ShowMentions => this.open_panel(PanelKind::Mentions, window, cx),
                 ChatEvent::Search(text) => {
                     let store = &this.session.read(cx).store;
                     let scope = match guild {
@@ -825,14 +858,21 @@ impl Render for Workspace {
             .update(cx, |rail, cx| rail.sync(selected_guild, &expanded, cx));
         // Only the chat on screen marks messages read.
         let shown = self.shown_chat().cloned();
+        let member_source = self.member_source(window, cx);
+        // The shown chat draws the member list under its own header.
+        let chat_members = member_source
+            .filter(|_| shown.is_some())
+            .map(|_| AnyView::from(self.member_list.clone()));
         for chat in &self.recent_chats {
             let is_shown = shown.as_ref() == Some(chat);
-            chat.update(cx, |chat, cx| chat.set_shown(is_shown, cx));
+            chat.update(cx, |chat, cx| {
+                chat.set_shown(is_shown, cx);
+                chat.set_aside(chat_members.clone().filter(|_| is_shown), cx);
+            });
         }
         let selection = self.sidebar_selection(cx);
         self.sidebar
             .update(cx, |sidebar, cx| sidebar.sync(selection, cx));
-        let member_source = self.member_source(window, cx);
         if let Some(source) = member_source {
             self.member_list
                 .update(cx, |list, cx| list.set_source(source, cx));
@@ -862,10 +902,15 @@ impl Render for Workspace {
         let user_panel = render_user_panel(&self.session, cx);
 
         let side_panel = self.panel.clone().map(|p| p.into_any_element());
-        let members = member_source.map(|_| {
+        let members = member_source.filter(|_| shown.is_none()).map(|_| {
             self.member_list
                 .clone()
-                .cached(StyleRefinement::default().flex_none().w(px(240.)).h_full())
+                .cached(
+                    StyleRefinement::default()
+                        .flex_none()
+                        .w(super::members::MEMBER_LIST_WIDTH)
+                        .h_full(),
+                )
                 .into_any_element()
         });
 
@@ -879,6 +924,12 @@ impl Render for Workspace {
 
         let reconnecting = session.connection == ConnectionState::Reconnecting;
         let on_friends_page = self.showing_friends && self.selected_guild.is_none();
+        let place = match self.selected_guild.and_then(|g| store.guilds.get(&g)) {
+            Some(guild) => guild.properties.name.clone(),
+            None if on_friends_page => "Friends".to_owned(),
+            None => "Direct Messages".to_owned(),
+        };
+        let title_bar = self.render_title_bar(place, cx);
         let friends = self.friends.clone().filter(|_| on_friends_page);
         let main = if let Some(friends) = friends {
             friends.into_any_element()
@@ -945,6 +996,7 @@ impl Render for Workspace {
                 cx.notify();
             }))
             .children(switcher)
+            .child(title_bar)
             .when(reconnecting, |s| {
                 s.child(
                     div()

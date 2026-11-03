@@ -60,15 +60,13 @@ fn main() {
             theme::prewarm_fonts(cx);
 
             let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
+            // CrabCord draws its own title bar, as Discord does.
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(940.), px(500.))),
                 app_id: Some("crabcord".into()),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("CrabCord".into()),
-                    ..Default::default()
-                }),
-                ..Default::default()
+                window_decorations: Some(WindowDecorations::Client),
+                ..gpui_kit::component::TitleBar::window_options()
             };
             let (window, _) = gpui_kit::open_window(options, cx, |window, cx| {
                 cx.new(|cx| ui::CrabCordApp::new(window, cx))
