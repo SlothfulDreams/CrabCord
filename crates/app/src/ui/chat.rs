@@ -239,6 +239,9 @@ impl ChatView {
                 }
             }),
             cx.subscribe(&session, move |this, _, event: &SessionEvent, cx| {
+                if matches!(event, SessionEvent::VideoFrame) && this.showing_call {
+                    cx.notify();
+                }
                 if let SessionEvent::Changed(change) = event {
                     match change {
                         Change::Messages(id) if *id == this.channel => {

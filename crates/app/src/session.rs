@@ -90,6 +90,10 @@ const MAX_VOICE_RECONNECTS: u32 = 4;
 #[derive(Debug, Clone)]
 pub enum SessionEvent {
     Changed(Change),
+    /// A call or Go Live video showed a new frame. Only the call stage
+    /// redraws for it; notifying the session would redraw every view that
+    /// watches it, 30 times a second per video.
+    VideoFrame,
     /// The token stopped working; the user must log in again.
     LoggedOut,
     /// A REST request failed in a way the user should know about.
@@ -1420,7 +1424,7 @@ impl Session {
                 {
                     cx.drop_image(old, None);
                 }
-                cx.notify();
+                cx.emit(SessionEvent::VideoFrame);
                 true
             }
             VoiceEvent::VideoError(err) => {
@@ -2145,6 +2149,7 @@ impl Session {
                     let Some(call) = this.voice.as_mut() else {
                         return false;
                     };
+                    let frame = matches!(event, VoiceEvent::VideoFrame { .. });
                     let keep = call.apply(event, me);
                     // Each video frame replaces the last; free the old ones.
                     for image in call.retired.drain(..) {
@@ -2153,7 +2158,11 @@ impl Session {
                     if !keep {
                         this.retry_voice(cx);
                     }
-                    cx.notify();
+                    if frame {
+                        cx.emit(SessionEvent::VideoFrame);
+                    } else {
+                        cx.notify();
+                    }
                     keep
                 });
                 if !matches!(alive, Ok(true)) {
