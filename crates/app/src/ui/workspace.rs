@@ -19,6 +19,7 @@ use super::members::{MemberListView, MemberSource, OnUser};
 use super::menus::{channel_menu, guild_menu};
 use super::panel::{MessagePanel, PanelEvent, PanelKind, parse_search};
 use super::profile::open_profile;
+use super::server_settings::{ServerSettingsEvent, ServerSettingsView};
 use super::settings_view::{SettingsEvent, SettingsView};
 use super::sidebar::{OnFriends, SelectChannel, SidebarHandlers, SidebarSelection, SidebarView};
 use super::switcher::{QuickSwitcher, SwitcherEvent, Target as SwitcherTarget};
@@ -77,6 +78,7 @@ pub struct Workspace {
     focus_handle: FocusHandle,
     switcher: Option<(Entity<QuickSwitcher>, Subscription)>,
     settings: Option<(Entity<SettingsView>, Subscription)>,
+    server_settings: Option<(Entity<ServerSettingsView>, Subscription)>,
     chat: Option<Entity<ChatView>>,
     forum: Option<Entity<ForumView>>,
     _chat_subscription: Option<Subscription>,
@@ -254,6 +256,7 @@ impl Workspace {
             focus_handle: cx.focus_handle(),
             switcher: None,
             settings: None,
+            server_settings: None,
             chat: None,
             forum: None,
             _chat_subscription: None,
@@ -343,6 +346,9 @@ impl Workspace {
             SessionEvent::Changed(Change::User | Change::Guild(_) | Change::Guilds) => {
                 cx.notify();
             }
+            SessionEvent::OpenServerSettings(guild) => {
+                self.open_server_settings(*guild, window, cx)
+            }
             SessionEvent::OpenModal(modal) => {
                 super::modal::open_app_modal(self.session.clone(), modal.clone(), window, cx);
             }
@@ -366,7 +372,7 @@ impl Workspace {
                     });
                 }
             }
-            SessionEvent::Error(message) => {
+            SessionEvent::Error(message) | SessionEvent::Notice(message) => {
                 window.push_notification(message.clone(), cx);
             }
             _ => {}
@@ -692,12 +698,35 @@ impl Workspace {
             )
     }
 
+    fn open_server_settings(
+        &mut self,
+        guild: Snowflake,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let session = self.session.clone();
+        let view = cx.new(|cx| ServerSettingsView::new(session, guild, window, cx));
+        let subscription = cx.subscribe_in(
+            &view,
+            window,
+            |this, _, event: &ServerSettingsEvent, window, cx| match event {
+                ServerSettingsEvent::Close => {
+                    this.server_settings = None;
+                    window.focus(&this.focus_handle, cx);
+                    cx.notify();
+                }
+            },
+        );
+        self.server_settings = Some((view, subscription));
+        cx.notify();
+    }
+
     /// The chat on screen: none while Friends or Settings covers it.
     fn shown_chat(&self) -> Option<&Entity<ChatView>> {
         let on_friends_page = self.showing_friends && self.selected_guild.is_none();
-        self.chat
-            .as_ref()
-            .filter(|_| !on_friends_page && self.settings.is_none())
+        self.chat.as_ref().filter(|_| {
+            !on_friends_page && self.settings.is_none() && self.server_settings.is_none()
+        })
     }
 
     fn open_channel(&mut self, channel: Snowflake, window: &mut Window, cx: &mut Context<Self>) {
@@ -1187,51 +1216,60 @@ impl Render for Workspace {
             .when_some(self.settings.as_ref(), |s, (settings, _)| {
                 s.child(div().flex_1().min_h_0().child(settings.clone()))
             })
-            .when(self.settings.is_none(), |s| {
-                s.child(
-                    // Discord's frame: the page right of the server rail has
-                    // a rounded top-left edge, and the user panel floats
-                    // under both the rail and the channel list.
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .flex()
-                        .bg(palette.rail)
-                        .child(
-                            div()
-                                .flex_none()
-                                .h_full()
-                                .flex()
-                                .flex_col()
-                                .child(
-                                    div().flex_1().min_h_0().flex().child(rail).child(
-                                        div()
-                                            .flex_none()
-                                            .w(super::sidebar::SIDEBAR_WIDTH)
-                                            .h_full()
-                                            .bg(palette.sidebar)
-                                            .border_t_1()
-                                            .border_l_1()
-                                            .border_color(palette.divider)
-                                            .rounded_tl(px(12.))
-                                            .overflow_hidden()
-                                            .child(sidebar),
-                                    ),
-                                )
-                                .child(user_panel),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .h_full()
-                                .border_t_1()
-                                .border_color(palette.divider)
-                                .child(main),
-                        )
-                        .children(side_panel)
-                        .children(members),
-                )
-            })
+            .when_some(
+                self.server_settings
+                    .as_ref()
+                    .filter(|_| self.settings.is_none()),
+                |s, (settings, _)| s.child(div().flex_1().min_h_0().child(settings.clone())),
+            )
+            .when(
+                self.settings.is_none() && self.server_settings.is_none(),
+                |s| {
+                    s.child(
+                        // Discord's frame: the page right of the server rail has
+                        // a rounded top-left edge, and the user panel floats
+                        // under both the rail and the channel list.
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .flex()
+                            .bg(palette.rail)
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .h_full()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div().flex_1().min_h_0().flex().child(rail).child(
+                                            div()
+                                                .flex_none()
+                                                .w(super::sidebar::SIDEBAR_WIDTH)
+                                                .h_full()
+                                                .bg(palette.sidebar)
+                                                .border_t_1()
+                                                .border_l_1()
+                                                .border_color(palette.divider)
+                                                .rounded_tl(px(12.))
+                                                .overflow_hidden()
+                                                .child(sidebar),
+                                        ),
+                                    )
+                                    .child(user_panel),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h_full()
+                                    .border_t_1()
+                                    .border_color(palette.divider)
+                                    .child(main),
+                            )
+                            .children(side_panel)
+                            .children(members),
+                    )
+                },
+            )
     }
 }

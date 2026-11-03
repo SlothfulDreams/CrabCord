@@ -1,6 +1,7 @@
 mod autocomplete;
 mod avatar;
 mod call;
+mod channel_dialogs;
 mod chat;
 mod components;
 mod embeds;
@@ -19,6 +20,7 @@ mod moderation;
 mod panel;
 mod poll;
 mod profile;
+mod server_settings;
 mod settings_view;
 mod sidebar;
 mod switcher;

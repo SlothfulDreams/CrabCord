@@ -61,6 +61,51 @@ pub fn channel_menu(session: Entity<Session>) -> MenuFor {
         if developer {
             menu = menu.item(copy_item("Copy Channel ID", channel_id.to_string()));
         }
+        let permissions = store.permissions_in(channel_id);
+        if guild.is_some() && permissions.contains(Permissions::CREATE_INSTANT_INVITE) {
+            let session = session.clone();
+            menu = menu
+                .separator()
+                .item(
+                    PopupMenuItem::new("Invite People").on_click(move |_, _, cx| {
+                        session.update(cx, |s, cx| s.invite_people(channel_id, cx))
+                    }),
+                );
+        }
+        if guild.is_some() && permissions.contains(Permissions::MANAGE_CHANNELS) {
+            let (edit, delete) = (session.clone(), session.clone());
+            let name = channel.name.clone().unwrap_or_default();
+            menu = menu
+                .separator()
+                .item(
+                    PopupMenuItem::new("Edit Channel").on_click(move |_, window, cx| {
+                        super::channel_dialogs::open_edit_channel(
+                            edit.clone(),
+                            channel_id,
+                            window,
+                            cx,
+                        )
+                    }),
+                )
+                .item(
+                    PopupMenuItem::new("Delete Channel").on_click(move |_, window, cx| {
+                        let (session, name) = (delete.clone(), name.clone());
+                        window.open_alert_dialog(cx, move |dialog, _, _| {
+                            let session = session.clone();
+                            dialog
+                                .title(format!("Delete '{name}'"))
+                                .description("This can't be undone.")
+                                .ok_text("Delete Channel")
+                                .ok_variant(ButtonVariant::Danger)
+                                .show_cancel(true)
+                                .on_ok(move |_, _, cx| {
+                                    session.update(cx, |s, cx| s.delete_channel(channel_id, cx));
+                                    true
+                                })
+                        });
+                    }),
+                );
+        }
         if channel.kind == ChannelType::Dm {
             let session = session.clone();
             menu =
@@ -104,6 +149,57 @@ pub fn guild_menu(session: Entity<Session>) -> MenuFor {
                     mute_session.update(cx, |s, cx| s.set_guild_muted(guild_id, !muted, cx));
                 }),
             );
+        // Invites go to the first channel you can invite people into.
+        let invite_channel = store
+            .channel_groups(guild_id)
+            .iter()
+            .flat_map(|group| group.channels.iter())
+            .find(|c| {
+                store
+                    .permissions_in(c.id)
+                    .contains(Permissions::CREATE_INSTANT_INVITE)
+            })
+            .map(|c| c.id);
+        if let Some(channel) = invite_channel {
+            let session = session.clone();
+            menu = menu
+                .separator()
+                .item(
+                    PopupMenuItem::new("Invite People").on_click(move |_, _, cx| {
+                        session.update(cx, |s, cx| s.invite_people(channel, cx))
+                    }),
+                );
+        }
+        let permissions = store.guild_permissions(guild_id);
+        let can_configure = [
+            Permissions::MANAGE_GUILD,
+            Permissions::MANAGE_ROLES,
+            Permissions::MANAGE_EXPRESSIONS,
+            Permissions::BAN_MEMBERS,
+        ]
+        .iter()
+        .any(|p| permissions.contains(*p));
+        if can_configure {
+            let session = session.clone();
+            menu = menu.item(
+                PopupMenuItem::new("Server Settings").on_click(move |_, _, cx| {
+                    session.update(cx, |s, cx| s.open_server_settings(guild_id, cx))
+                }),
+            );
+        }
+        if permissions.contains(Permissions::MANAGE_CHANNELS) {
+            let session = session.clone();
+            menu = menu.item(PopupMenuItem::new("Create Channel").on_click(
+                move |_, window, cx| {
+                    super::channel_dialogs::open_create_channel(
+                        session.clone(),
+                        guild_id,
+                        window,
+                        cx,
+                    )
+                },
+            ));
+        }
         if developer {
             menu = menu
                 .separator()

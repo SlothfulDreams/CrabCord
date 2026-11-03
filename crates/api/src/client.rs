@@ -691,6 +691,141 @@ impl Client {
         .await
     }
 
+    // Server settings, as the web client's Server Settings pages send them.
+
+    /// Changes server fields: `name`, `icon` (a data URI) and the like.
+    pub async fn update_guild(&self, guild: Snowflake, fields: serde_json::Value) -> Result<()> {
+        self.send_json_discard(Method::PATCH, &format!("/guilds/{guild}"), fields)
+            .await
+    }
+
+    /// Creates a role named "new role" with no colour and no permissions,
+    /// as Discord's "Create Role" does.
+    pub async fn create_role(&self, guild: Snowflake) -> Result<crate::models::Role> {
+        self.send_json(
+            Method::POST,
+            &format!("/guilds/{guild}/roles"),
+            serde_json::json!({
+                "name": "new role",
+                "color": 0,
+                "colors": { "primary_color": 0, "secondary_color": null, "tertiary_color": null },
+                "permissions": "0",
+            }),
+        )
+        .await
+    }
+
+    /// Changes role fields: `name`, `color`, `hoist`, `mentionable`,
+    /// `permissions` (a decimal string).
+    pub async fn update_role(
+        &self,
+        guild: Snowflake,
+        role: Snowflake,
+        fields: serde_json::Value,
+    ) -> Result<()> {
+        self.send_json_discard(
+            Method::PATCH,
+            &format!("/guilds/{guild}/roles/{role}"),
+            fields,
+        )
+        .await
+    }
+
+    pub async fn delete_role(&self, guild: Snowflake, role: Snowflake) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/guilds/{guild}/roles/{role}"))
+            .await
+    }
+
+    /// Uploads a custom emoji; `image` is a data URI.
+    pub async fn create_emoji(&self, guild: Snowflake, name: &str, image: &str) -> Result<()> {
+        self.send_json_discard(
+            Method::POST,
+            &format!("/guilds/{guild}/emojis"),
+            serde_json::json!({ "name": name, "image": image }),
+        )
+        .await
+    }
+
+    pub async fn rename_emoji(&self, guild: Snowflake, emoji: Snowflake, name: &str) -> Result<()> {
+        self.send_json_discard(
+            Method::PATCH,
+            &format!("/guilds/{guild}/emojis/{emoji}"),
+            serde_json::json!({ "name": name }),
+        )
+        .await
+    }
+
+    pub async fn delete_emoji(&self, guild: Snowflake, emoji: Snowflake) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/guilds/{guild}/emojis/{emoji}"))
+            .await
+    }
+
+    pub async fn guild_invites(&self, guild: Snowflake) -> Result<Vec<crate::models::Invite>> {
+        self.get(&format!("/guilds/{guild}/invites")).await
+    }
+
+    /// An invite to `channel` lasting a week with unlimited uses, the
+    /// "Invite People" default.
+    pub async fn create_invite(&self, channel: Snowflake) -> Result<crate::models::Invite> {
+        const WEEK: u32 = 7 * 24 * 60 * 60;
+        self.send_json(
+            Method::POST,
+            &format!("/channels/{channel}/invites"),
+            serde_json::json!({ "max_age": WEEK, "max_uses": 0, "temporary": false }),
+        )
+        .await
+    }
+
+    pub async fn revoke_invite(&self, code: &str) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/invites/{}", encode_path(code)))
+            .await
+    }
+
+    pub async fn guild_bans(&self, guild: Snowflake) -> Result<Vec<crate::models::GuildBan>> {
+        self.get(&format!("/guilds/{guild}/bans?limit=1000")).await
+    }
+
+    pub async fn unban(&self, guild: Snowflake, user: Snowflake) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/guilds/{guild}/bans/{user}"))
+            .await
+    }
+
+    /// Changes channel fields: `name`, `topic`, `rate_limit_per_user`, `nsfw`.
+    pub async fn update_channel(
+        &self,
+        channel: Snowflake,
+        fields: serde_json::Value,
+    ) -> Result<()> {
+        self.send_json_discard(Method::PATCH, &format!("/channels/{channel}"), fields)
+            .await
+    }
+
+    /// Creates a text (0) or voice (2) channel, under `parent` if given.
+    pub async fn create_channel(
+        &self,
+        guild: Snowflake,
+        name: &str,
+        kind: u8,
+        parent: Option<Snowflake>,
+    ) -> Result<Channel> {
+        self.send_json(
+            Method::POST,
+            &format!("/guilds/{guild}/channels"),
+            serde_json::json!({
+                "type": kind,
+                "name": name,
+                "parent_id": parent.map(|p| p.to_string()),
+                "permission_overwrites": [],
+            }),
+        )
+        .await
+    }
+
+    pub async fn delete_channel(&self, channel: Snowflake) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/channels/{channel}"))
+            .await
+    }
+
     pub async fn kick_member(&self, guild: Snowflake, user: Snowflake) -> Result<()> {
         self.send_empty(Method::DELETE, &format!("/guilds/{guild}/members/{user}"))
             .await

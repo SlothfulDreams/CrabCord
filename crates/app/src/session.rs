@@ -85,6 +85,8 @@ pub enum SessionEvent {
     LoggedOut,
     /// A REST request failed in a way the user should know about.
     Error(SharedString),
+    /// Something worth a brief note, like a link copied.
+    Notice(SharedString),
     /// An invite preview finished loading.
     InvitesResolved,
     /// A message that should raise a desktop notification.
@@ -93,6 +95,8 @@ pub enum SessionEvent {
         title: SharedString,
         body: SharedString,
     },
+    /// Server Settings were asked for, from a menu.
+    OpenServerSettings(Snowflake),
     /// An app answered an interaction with a form to fill in.
     OpenModal(Arc<crabcord_gateway::InteractionModal>),
 }
@@ -1440,6 +1444,63 @@ impl Session {
             return;
         }
         self.fire(cx, |client| async move { client.close_dm(channel).await });
+    }
+
+    pub fn open_server_settings(&mut self, guild: Snowflake, cx: &mut Context<Self>) {
+        cx.emit(SessionEvent::OpenServerSettings(guild));
+    }
+
+    /// Creates a week-long invite to `channel` and copies its link.
+    pub fn invite_people(&mut self, channel: Snowflake, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        cx.spawn(async move |this, cx| {
+            let invite = on_tokio(async move { client.create_invite(channel).await }).await;
+            this.update(cx, |_, cx| match invite {
+                Ok(invite) => {
+                    let link = format!("https://discord.gg/{}", invite.code);
+                    cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
+                    cx.emit(SessionEvent::Notice(
+                        format!("Invite link copied: {link}").into(),
+                    ));
+                }
+                Err(err) => cx.emit(SessionEvent::Error(err.to_string().into())),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Changes a channel's `name`, `topic` or `rate_limit_per_user`.
+    pub fn update_channel(
+        &mut self,
+        channel: Snowflake,
+        fields: serde_json::Value,
+        cx: &mut Context<Self>,
+    ) {
+        self.fire(cx, move |client| async move {
+            client.update_channel(channel, fields).await
+        });
+    }
+
+    pub fn create_channel(
+        &mut self,
+        guild: Snowflake,
+        name: String,
+        voice: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.fire(cx, move |client| async move {
+            client
+                .create_channel(guild, &name, if voice { 2 } else { 0 }, None)
+                .await
+                .map(drop)
+        });
+    }
+
+    pub fn delete_channel(&mut self, channel: Snowflake, cx: &mut Context<Self>) {
+        self.fire(cx, move |client| async move {
+            client.delete_channel(channel).await
+        });
     }
 
     pub fn leave_guild(&mut self, guild: Snowflake, cx: &mut Context<Self>) {

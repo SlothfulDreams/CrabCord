@@ -1062,6 +1062,22 @@ impl Store {
         }
     }
 
+    /// Your server-wide permissions from your roles, before any channel's
+    /// overwrites: what Server Settings pages go by.
+    pub fn guild_permissions(&self, guild_id: Snowflake) -> Permissions {
+        let Some(guild) = self.guilds.get(&guild_id) else {
+            return Permissions::empty();
+        };
+        let me = self.my_id();
+        permissions::base_permissions(
+            guild_id,
+            guild.properties.owner_id,
+            &guild.roles,
+            me,
+            guild.members.get(&me),
+        )
+    }
+
     pub fn permissions_in(&self, channel_id: Snowflake) -> Permissions {
         let Some(channel) = self.channels.get(&channel_id) else {
             return Permissions::empty();

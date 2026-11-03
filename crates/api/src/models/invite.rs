@@ -16,6 +16,17 @@ pub struct Invite {
     pub approximate_member_count: Option<u64>,
     pub approximate_presence_count: Option<u64>,
     pub expires_at: Option<DateTime<Utc>>,
+    /// Only in a server's invite list.
+    pub uses: Option<u32>,
+    pub max_uses: Option<u32>,
+}
+
+/// A banned user, from a server's ban list.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GuildBan {
+    pub user: User,
+    pub reason: Option<String>,
 }
 
 impl Invite {

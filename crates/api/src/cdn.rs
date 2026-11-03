@@ -84,3 +84,12 @@ pub fn resized(proxy_url: &str, width: u32, height: u32) -> String {
     let sep = if proxy_url.contains('?') { '&' } else { '?' };
     format!("{proxy_url}{sep}width={width}&height={height}&format=webp")
 }
+
+/// An image as a `data:` URI, the form uploads for icons and emoji take.
+pub fn data_uri(mime: &str, bytes: &[u8]) -> String {
+    use base64::Engine as _;
+    format!(
+        "data:{mime};base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    )
+}
