@@ -380,7 +380,7 @@ mod tests {
     }
 
     #[test]
-    fn non_formatting() {
+    fn stray_markers_stay_plain_text() {
         assert_eq!(parse_inline("snake_case_name"), vec![t("snake_case_name")]);
         assert_eq!(parse_inline("2 * 3 * 4"), vec![t("2 * 3 * 4")]);
         assert_eq!(parse_inline("**"), vec![t("**")]);
@@ -391,7 +391,7 @@ mod tests {
     }
 
     #[test]
-    fn code() {
+    fn code_spans_keep_their_contents_unformatted() {
         assert_eq!(parse_inline("`a *b*`"), vec![Code("a *b*".into())]);
         assert_eq!(parse_inline("``a`b``"), vec![Code("a`b".into())]);
         assert_eq!(
@@ -401,7 +401,7 @@ mod tests {
     }
 
     #[test]
-    fn links() {
+    fn bare_urls_and_masked_links_are_recognised() {
         assert_eq!(
             parse_inline("see https://example.com/a_(b). ok"),
             vec![

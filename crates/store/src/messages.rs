@@ -294,7 +294,7 @@ mod tests {
     }
 
     #[test]
-    fn paging() {
+    fn pages_join_in_order_and_skip_duplicates() {
         let mut cache = MessageCache::default();
         cache.set_latest(vec![msg(5), msg(4), msg(3)], 3);
         assert!(cache.has_more_before);
@@ -329,7 +329,7 @@ mod tests {
     }
 
     #[test]
-    fn reactions() {
+    fn reaction_echoes_count_once() {
         let mut cache = MessageCache::default();
         cache.set_latest(vec![msg(1)], 50);
         let thumbs = PartialEmoji::unicode("👍");

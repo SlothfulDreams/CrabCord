@@ -632,7 +632,7 @@ mod tests {
     }
 
     #[test]
-    fn levels() {
+    fn level_db_measures_silence_and_full_scale() {
         assert_eq!(level_db(&[]), -100.0);
         assert!(level_db(&[0.0; 960]) <= -99.0);
         let loud = level_db(&[1.0; 960]);

@@ -98,7 +98,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn roundtrip() {
+    fn serializes_as_a_string_and_accepts_numbers() {
         let id: Snowflake = serde_json::from_str("\"175928847299117063\"").unwrap();
         assert_eq!(id.0, 175928847299117063);
         assert_eq!(
@@ -110,7 +110,7 @@ mod tests {
     }
 
     #[test]
-    fn timestamp() {
+    fn timestamps_roundtrip_through_milliseconds() {
         assert_eq!(
             Snowflake(175928847299117063).timestamp_ms(),
             1_462_015_105_796

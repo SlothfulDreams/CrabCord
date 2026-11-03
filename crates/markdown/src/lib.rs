@@ -389,7 +389,7 @@ mod tests {
     }
 
     #[test]
-    fn code_blocks() {
+    fn code_blocks_keep_their_language() {
         assert_eq!(
             parse("```rust\nfn main() {}\n```"),
             vec![Block::CodeBlock {
@@ -420,7 +420,7 @@ mod tests {
     }
 
     #[test]
-    fn quotes() {
+    fn quotes_take_the_quoted_lines_only() {
         assert_eq!(
             parse("> a\n> b\nc"),
             vec![
