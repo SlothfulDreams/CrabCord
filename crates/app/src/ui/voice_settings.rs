@@ -228,7 +228,7 @@ impl Render for VoiceSettingsView {
             let selected = settings.input_mode == mode;
             Button::new(id)
                 .label(label)
-                .when(selected, |b| b.primary())
+                .map(|b| if selected { b.primary() } else { b.secondary() })
                 .on_click(move |_, _, cx| {
                     let control = control.clone();
                     AppSettings::update(cx, move |s| {

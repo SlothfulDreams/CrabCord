@@ -2,7 +2,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::*;
@@ -194,6 +194,7 @@ impl SettingsView {
             .child(
                 div().flex().gap_2().child(
                     Button::new("open-account-web")
+                        .secondary()
                         .label("Manage account on discord.com")
                         .on_click(|_, _, cx| cx.open_url("https://discord.com/settings/account")),
                 ),
@@ -206,30 +207,50 @@ impl SettingsView {
         let theme = AppSettings::get(cx).theme;
         let option = |id: &'static str, label: &'static str, choice: ThemeChoice, swatch: Hsla| {
             let selected = theme == choice;
+            // Discord's round theme swatches, ringed and ticked when chosen.
             div()
                 .id(id)
-                .w(px(160.))
-                .p_3()
-                .rounded_lg()
-                .border_2()
-                .border_color(if selected {
-                    palette.accent
-                } else {
-                    palette.divider
-                })
-                .cursor_pointer()
                 .flex()
                 .flex_col()
+                .items_center()
                 .gap_2()
+                .cursor_pointer()
                 .child(
                     div()
-                        .h(px(60.))
-                        .rounded_md()
+                        .relative()
+                        .size(px(60.))
+                        .rounded_full()
                         .bg(swatch)
                         .border_1()
-                        .border_color(palette.divider),
+                        .border_color(palette.divider)
+                        .when(selected, |s| s.border_2().border_color(palette.accent))
+                        .when(selected, |s| {
+                            s.child(
+                                div()
+                                    .absolute()
+                                    .top(-px(2.))
+                                    .right(-px(2.))
+                                    .size(px(20.))
+                                    .rounded_full()
+                                    .bg(palette.accent)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_color(gpui_kit::white())
+                                    .child(Icon::new(IconName::Check).size_3()),
+                            )
+                        }),
                 )
-                .child(div().font_weight(FontWeight::MEDIUM).child(label))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(if selected {
+                            palette.text
+                        } else {
+                            palette.text_muted
+                        })
+                        .child(label),
+                )
                 .on_click(move |_, _, cx| AppSettings::update(cx, |s| s.theme = choice))
         };
         div()

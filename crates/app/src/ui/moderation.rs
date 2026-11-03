@@ -2,7 +2,7 @@
 
 use crabcord_api::Snowflake;
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::component::button::{Button, ButtonVariant};
+use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::*;
 
@@ -92,9 +92,8 @@ pub fn timeout_item(session: Entity<Session>, guild: Snowflake, user: Snowflake)
                     .children(DURATIONS.iter().map(|(label, seconds)| {
                         let session = session.clone();
                         let seconds = *seconds;
-                        Button::new(*label)
-                            .label(*label)
-                            .on_click(move |_, window, cx| {
+                        Button::new(*label).secondary().label(*label).on_click(
+                            move |_, window, cx| {
                                 session.update(cx, |s, cx| {
                                     s.moderate(
                                         ModerationAction::Timeout {
@@ -106,7 +105,8 @@ pub fn timeout_item(session: Entity<Session>, guild: Snowflake, user: Snowflake)
                                     )
                                 });
                                 window.close_dialog(cx);
-                            })
+                            },
+                        )
                     })),
             )
         });

@@ -105,6 +105,7 @@ impl Render for LoginView {
         let card = if self.show_token_input {
             card.child(Input::new(&self.token_input)).child(
                 Button::new("submit-token")
+                    .primary()
                     .label("Use token")
                     .w_full()
                     .disabled(self.waiting)
