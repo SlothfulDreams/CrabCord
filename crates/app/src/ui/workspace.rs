@@ -571,9 +571,8 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Holding the backtick key opens the mic in push-to-talk mode. This
-    /// only works while CrabCord has focus; system-wide hotkeys need
-    /// platform portals and are not wired up yet.
+    /// Holding the backtick key opens the mic in push-to-talk mode while
+    /// CrabCord has focus; `global_ptt` covers the rest of the desktop.
     fn push_to_talk(&mut self, key: &str, pressed: bool, cx: &mut Context<Self>) {
         if key != "`" || AppSettings::get(cx).input_mode != crate::settings::InputMode::PushToTalk {
             return;
