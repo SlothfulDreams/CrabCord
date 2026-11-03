@@ -128,6 +128,14 @@ pub enum StageAction {
 
 /// A component interaction sent from this session, until Discord answers.
 #[derive(Debug, Clone)]
+/// Your vote changes on a poll that Discord hasn't answered yet.
+struct PollVotes {
+    /// The answers Discord last accepted, to fall back to.
+    confirmed: Vec<u64>,
+    /// Counts changes, so only the newest one settles the poll.
+    latest: u64,
+}
+
 struct PendingInteraction {
     channel: Snowflake,
     message: Snowflake,
@@ -236,6 +244,8 @@ pub struct Session {
     decoded_sounds: HashMap<Snowflake, Arc<[f32]>>,
     /// Sounds playing on the speakers right now.
     playing_sounds: Vec<crabcord_voice::clip::ClipPlayer>,
+    /// Polls with vote changes in flight.
+    poll_votes: HashMap<Snowflake, PollVotes>,
     /// Component interactions waiting on Discord, by nonce.
     pending_interactions: HashMap<String, PendingInteraction>,
     /// Messages whose last component interaction failed.
@@ -348,6 +358,7 @@ impl Session {
             sounds_requested: false,
             decoded_sounds: HashMap::new(),
             playing_sounds: Vec::new(),
+            poll_votes: HashMap::new(),
             pending_interactions: HashMap::new(),
             failed_interactions: HashSet::new(),
             profiles: HashMap::new(),
@@ -1693,18 +1704,41 @@ impl Session {
         cx: &mut Context<Self>,
     ) {
         let cache = self.store.messages_mut(channel);
-        let previous = cache.my_poll_votes(message);
-        shift_poll_votes(cache, message, &previous, &answers);
+        let shown = cache.my_poll_votes(message);
+        shift_poll_votes(cache, message, &shown, &answers);
         cx.emit(SessionEvent::Changed(Change::Messages(channel)));
+        let votes = self.poll_votes.entry(message).or_insert(PollVotes {
+            confirmed: shown,
+            latest: 0,
+        });
+        votes.latest += 1;
+        let turn = votes.latest;
         let client = self.client.clone();
         cx.spawn(async move |this, cx| {
             let wanted = answers.clone();
             let result =
                 on_tokio(async move { client.vote_poll(channel, message, &wanted).await }).await;
             this.update(cx, |this, cx| {
-                if Self::report(result, cx).is_none() {
+                let saved = Self::report(result, cx).is_some();
+                let Some(votes) = this.poll_votes.get_mut(&message) else {
+                    return;
+                };
+                if saved {
+                    votes.confirmed = answers;
+                }
+                // A newer change is still on its way and will settle it.
+                if votes.latest != turn {
+                    return;
+                }
+                let confirmed = this
+                    .poll_votes
+                    .remove(&message)
+                    .map(|votes| votes.confirmed)
+                    .unwrap_or_default();
+                if !saved {
                     let cache = this.store.messages_mut(channel);
-                    shift_poll_votes(cache, message, &answers, &previous);
+                    let shown = cache.my_poll_votes(message);
+                    shift_poll_votes(cache, message, &shown, &confirmed);
                     cx.emit(SessionEvent::Changed(Change::Messages(channel)));
                 }
             })
