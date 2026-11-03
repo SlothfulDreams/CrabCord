@@ -7,16 +7,13 @@ use std::sync::atomic::Ordering;
 
 use crabcord_api::Snowflake;
 use crabcord_voice::audio::{AudioConfig, AudioControl};
-use crabcord_voice::{VideoFrame, VideoSource, VoiceConnection, VoiceEvent, VoiceInfo};
+use crabcord_voice::{BgraFrame, VideoSource, VoiceConnection, VoiceEvent, VoiceInfo};
 use gpui_kit::RenderImage;
 
-/// Converts an RGBA frame to the BGRA image GPUI renders.
-pub(crate) fn to_render_image(frame: &VideoFrame) -> Option<Arc<RenderImage>> {
-    let mut bgra = frame.rgba.clone();
-    for pixel in bgra.as_chunks_mut::<4>().0 {
-        pixel.swap(0, 2);
-    }
-    let buffer = image::RgbaImage::from_raw(frame.width, frame.height, bgra)?;
+/// Wraps a BGRA frame as the image GPUI renders, without copying it. The
+/// voice threads already put it in GPUI's byte order.
+pub(crate) fn to_render_image(frame: BgraFrame) -> Option<Arc<RenderImage>> {
+    let buffer = image::RgbaImage::from_raw(frame.width, frame.height, frame.bgra)?;
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])))
 }
 
@@ -157,7 +154,7 @@ impl VoiceCall {
             VoiceEvent::UserConnected(_) => {}
             VoiceEvent::PrivacyCode(code) => self.privacy_code = code,
             VoiceEvent::VideoFrame { user_id, frame } => {
-                if let Some(image) = to_render_image(&frame)
+                if let Some(image) = to_render_image(frame)
                     && let Some(old) = self.videos.insert(Snowflake(user_id), image)
                 {
                     self.retired.push(old);

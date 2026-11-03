@@ -2,9 +2,9 @@
 //! audio engine, run as one task on the Tokio runtime.
 
 use std::collections::HashMap;
-use std::collections::hash_map::Entry;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use crabcord_api::http::{Message as WsMessage, WebSocket as Socket};
@@ -20,7 +20,8 @@ use crate::dave::{self, Dave, Outgoing};
 use crate::discovery;
 use crate::rtp::{self, Mode, Transport};
 use crate::simulcast::{self, Layer};
-use crate::video::{self, Depacketizer, VideoDecoder, VideoEncoder, VideoFrame};
+use crate::video::{self, BgraFrame, Depacketizer, VideoEncoder, VideoFrame};
+use crate::video_worker::{self, Decoder, Encoded, LayerControl, LayerEncoder};
 
 mod op {
     pub const IDENTIFY: u8 = 0;
@@ -68,7 +69,7 @@ pub enum VoiceEvent {
     /// A decoded video frame. `user_id` is our own ID for the local preview.
     VideoFrame {
         user_id: u64,
-        frame: Arc<VideoFrame>,
+        frame: BgraFrame,
     },
     /// A user's camera or screen stopped.
     VideoEnded(u64),
@@ -351,7 +352,6 @@ struct RemoteStreams {
     audio_users: HashMap<u32, u64>,
     video_users: HashMap<u32, u64>,
     depacketizers: HashMap<u32, Depacketizer>,
-    decoders: HashMap<u32, VideoDecoder>,
 }
 
 impl RemoteStreams {
@@ -370,23 +370,25 @@ impl RemoteStreams {
         gone
     }
 
-    fn stop_video(&mut self, user: u64) {
+    /// Forgets a user's video streams; returns their SSRCs so the decoder
+    /// can drop them too.
+    fn stop_video(&mut self, user: u64) -> Vec<u32> {
         let gone: Vec<u32> = self
             .video_users
             .iter()
             .filter(|(_, u)| **u == user)
             .map(|(ssrc, _)| *ssrc)
             .collect();
-        for ssrc in gone {
-            self.video_users.remove(&ssrc);
-            self.depacketizers.remove(&ssrc);
-            self.decoders.remove(&ssrc);
+        for ssrc in &gone {
+            self.video_users.remove(ssrc);
+            self.depacketizers.remove(ssrc);
         }
+        gone
     }
 
-    /// Feeds a video packet to its stream; returns the sender and the frame
-    /// once one is complete and decoded.
-    fn decode_video(&mut self, packet: &rtp::Packet, dave: &mut Dave) -> Option<(u64, VideoFrame)> {
+    /// Feeds a video packet to its stream; returns the sender and the
+    /// decrypted access unit once a frame is complete.
+    fn video_unit(&mut self, packet: &rtp::Packet, dave: &mut Dave) -> Option<(u64, Vec<u8>)> {
         let user = *self.video_users.get(&packet.ssrc)?;
         let access_unit = self.depacketizers.entry(packet.ssrc).or_default().push(
             packet.sequence,
@@ -394,13 +396,7 @@ impl RemoteStreams {
             packet.marker,
             &packet.payload,
         )?;
-        let access_unit = dave.decrypt_video(user, &access_unit)?;
-        let decoder = match self.decoders.entry(packet.ssrc) {
-            Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => entry.insert(VideoDecoder::new().ok()?),
-        };
-        let frame = decoder.decode(&access_unit)?;
-        Some((user, frame))
+        Some((user, dave.decrypt_video(user, &access_unit)?))
     }
 }
 
@@ -448,6 +444,7 @@ async fn run(
     let mut timestamp: u32 = rand::random();
     let mut seq_ack: i64 = -1;
     let mut remote = RemoteStreams::default();
+    let decoder = Decoder::start(events.clone())?;
     let mut outgoing_video = OutgoingVideo::new(&layers);
     // The server drops connections that send or receive media before
     // announcing both; listeners such as Go Live viewers never would.
@@ -498,11 +495,12 @@ async fn run(
                         // Two frames of slack; capture drops frames the
                         // encoder can't keep up with.
                         let (captured_tx, captured) = mpsc::channel(2);
-                        let active = match start_video(source, &layers, captured_tx).await {
-                            Ok((capture, encoders)) => {
-                                outgoing_video.start(capture, encoders, captured);
-                                true
-                            }
+                        let started = match start_video(source, &layers, captured_tx).await {
+                            Ok((capture, encoders)) => outgoing_video.start(capture, encoders, captured),
+                            Err(err) => Err(err),
+                        };
+                        let active = match started {
+                            Ok(()) => true,
                             Err(err) => {
                                 let _ = events.send(VoiceEvent::VideoError(err.to_string()));
                                 false
@@ -517,17 +515,17 @@ async fn run(
                     }
                 }
             }
-            frame = outgoing_video.next_frame() => {
-                let Some(frame) = frame else {
+            encoded = outgoing_video.next_frame() => {
+                let Some(encoded) = encoded else {
                     // The capture ended by itself, e.g. a camera unplugged.
                     outgoing_video.stop();
                     let _ = events.send(VoiceEvent::VideoEnded(info.user_id));
                     send_json(&mut socket, op::VIDEO, simulcast::video_payload(ssrc, &layers, false, info.go_live)).await?;
                     continue;
                 };
-                let frame = Arc::new(frame);
-                let _ = events.send(VoiceEvent::VideoFrame { user_id: info.user_id, frame: frame.clone() });
-                for packet in outgoing_video.encode(&frame, &mut dave, &mut transport) {
+                let Encoded { preview, units, timestamp } = encoded;
+                let _ = events.send(VoiceEvent::VideoFrame { user_id: info.user_id, frame: preview });
+                for packet in outgoing_video.packets(units, timestamp, &mut dave, &mut transport) {
                     let _ = udp.send_to(&packet, server).await;
                 }
             }
@@ -563,8 +561,8 @@ async fn run(
                 let Ok(rtp_packet) = transport.open(packet) else { continue };
                 match rtp_packet.payload_type {
                     video::H264_PAYLOAD_TYPE => {
-                        if let Some((user, frame)) = remote.decode_video(&rtp_packet, &mut dave) {
-                            let _ = events.send(VoiceEvent::VideoFrame { user_id: user, frame: Arc::new(frame) });
+                        if let Some((user, unit)) = remote.video_unit(&rtp_packet, &mut dave) {
+                            decoder.decode(rtp_packet.ssrc, user, unit);
                         }
                     }
                     rtp::OPUS_PAYLOAD_TYPE => {
@@ -609,8 +607,7 @@ async fn run(
                                         remote.video_users.insert(video, user);
                                     }
                                 } else {
-                                    remote.stop_video(user);
-                                    let _ = events.send(VoiceEvent::VideoEnded(user));
+                                    decoder.forget(user, remote.stop_video(user));
                                 }
                             }
                             op::MEDIA_SINK_WANTS => {
@@ -630,8 +627,7 @@ async fn run(
                                     for ssrc in remote.remove_audio(user) {
                                         engine.remove_speaker(ssrc);
                                     }
-                                    remote.stop_video(user);
-                                    let _ = events.send(VoiceEvent::VideoEnded(user));
+                                    decoder.forget(user, remote.stop_video(user));
                                     let _ = events.send(VoiceEvent::UserDisconnected(user));
                                 }
                             }
@@ -669,22 +665,22 @@ async fn start_video(
     Ok((capture, encoders))
 }
 
-/// Our camera or screen while it's being sent, one encoder per layer.
+/// Our camera or screen while it's being sent. Frames are encoded on
+/// their own thread; this seals and numbers each layer's packets.
 struct OutgoingVideo {
     layers: Vec<OutgoingLayer>,
+    controls: Arc<[LayerControl]>,
     capture: Option<Capture>,
-    captured: Option<mpsc::Receiver<VideoFrame>>,
+    encoded: Option<mpsc::Receiver<Encoded>>,
+    /// The video clock's zero, kept across captures so timestamps on each
+    /// SSRC only move forward.
     started: std::time::Instant,
-    frames: u64,
 }
 
 struct OutgoingLayer {
     ssrc: u32,
     scale: u32,
     sequence: u16,
-    encoder: Option<VideoEncoder>,
-    /// Off when no viewer wants this layer, per Media Sink Wants.
-    wanted: bool,
 }
 
 impl OutgoingVideo {
@@ -696,14 +692,18 @@ impl OutgoingVideo {
                     ssrc: layer.ssrc,
                     scale: layer.scale,
                     sequence: rand::random(),
-                    encoder: None,
-                    wanted: true,
+                })
+                .collect(),
+            controls: layers
+                .iter()
+                .map(|_| LayerControl {
+                    wanted: true.into(),
+                    keyframe: false.into(),
                 })
                 .collect(),
             capture: None,
-            captured: None,
+            encoded: None,
             started: std::time::Instant::now(),
-            frames: 0,
         }
     }
 
@@ -712,82 +712,67 @@ impl OutgoingVideo {
         capture: Capture,
         encoders: Vec<VideoEncoder>,
         captured: mpsc::Receiver<VideoFrame>,
-    ) {
+    ) -> Result<(), VoiceError> {
+        let layers = encoders
+            .into_iter()
+            .zip(&self.layers)
+            .map(|(encoder, layer)| LayerEncoder {
+                encoder,
+                scale: layer.scale,
+            })
+            .collect();
+        self.encoded = Some(video_worker::encode(
+            captured,
+            layers,
+            self.controls.clone(),
+            self.started,
+        )?);
         self.capture = Some(capture);
-        for (layer, encoder) in self.layers.iter_mut().zip(encoders) {
-            layer.encoder = Some(encoder);
-        }
-        self.captured = Some(captured);
-        self.frames = 0;
+        Ok(())
     }
 
+    /// Stops the capture; the encoder thread ends with it.
     fn stop(&mut self) {
         self.capture = None;
-        for layer in &mut self.layers {
-            layer.encoder = None;
-        }
-        self.captured = None;
+        self.encoded = None;
     }
 
     /// Applies the voice server's wants. A layer coming back starts on a
     /// keyframe so its viewers can decode straight away.
     fn want(&mut self, wanted: &[bool]) {
-        for (layer, &wanted) in self.layers.iter_mut().zip(wanted) {
-            if wanted
-                && !layer.wanted
-                && let Some(encoder) = &mut layer.encoder
-            {
-                encoder.request_keyframe();
+        for (control, &wanted) in self.controls.iter().zip(wanted) {
+            let was = control.wanted.swap(wanted, Ordering::Relaxed);
+            if wanted && !was {
+                control.keyframe.store(true, Ordering::Relaxed);
             }
-            layer.wanted = wanted;
         }
     }
 
-    /// The next captured frame; never resolves while nothing is capturing.
-    async fn next_frame(&mut self) -> Option<VideoFrame> {
-        match &mut self.captured {
-            Some(captured) => captured.recv().await,
+    /// The next encoded frame; never resolves while nothing is capturing.
+    async fn next_frame(&mut self) -> Option<Encoded> {
+        match &mut self.encoded {
+            Some(encoded) => encoded.recv().await,
             None => std::future::pending().await,
         }
     }
 
-    /// Encodes a frame into sealed RTP packets for every wanted layer.
-    fn encode(
+    /// Seals each layer's access unit into numbered RTP packets.
+    fn packets(
         &mut self,
-        frame: &VideoFrame,
+        units: Vec<(usize, Vec<u8>)>,
+        timestamp: u32,
         dave: &mut Dave,
         transport: &mut Transport,
     ) -> Vec<Vec<u8>> {
-        // Periodic keyframes let late joiners start decoding.
-        let keyframe = self.frames.is_multiple_of(60);
-        self.frames += 1;
-        let timestamp =
-            (self.started.elapsed().as_secs_f64() * f64::from(video::CLOCK_RATE)) as u32;
         let mut packets = Vec::new();
-        for layer in &mut self.layers {
-            let Some(encoder) = layer.encoder.as_mut().filter(|_| layer.wanted) else {
+        for (index, unit) in units {
+            let Some(layer) = self.layers.get_mut(index) else {
                 continue;
             };
-            if keyframe {
-                encoder.request_keyframe();
-            }
-            let shrunk;
-            let frame = if layer.scale > 1 {
-                shrunk = video::shrink(frame, layer.scale);
-                &shrunk
-            } else {
-                frame
-            };
-            let Ok(access_unit) = encoder.encode(frame) else {
+            let Some(unit) = dave.encrypt_video(&unit) else {
                 continue;
             };
-            if access_unit.is_empty() {
-                continue;
-            }
-            let Some(access_unit) = dave.encrypt_video(&access_unit) else {
-                continue;
-            };
-            let payloads = video::packetize(&access_unit);
+            let payloads = video::packetize(&unit);
             let last = payloads.len().saturating_sub(1);
             for (index, payload) in payloads.iter().enumerate() {
                 packets.push(transport.seal_with(

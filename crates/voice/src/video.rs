@@ -174,6 +174,35 @@ impl std::fmt::Debug for VideoFrame {
     }
 }
 
+/// A frame in BGRA, the byte order GPUI draws, ready to show.
+#[derive(Clone, PartialEq, Eq)]
+pub struct BgraFrame {
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Vec<u8>,
+}
+
+impl From<VideoFrame> for BgraFrame {
+    /// Swaps red and blue in place.
+    fn from(frame: VideoFrame) -> Self {
+        let mut bgra = frame.rgba;
+        for pixel in bgra.as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+        }
+        Self {
+            width: frame.width,
+            height: frame.height,
+            bgra,
+        }
+    }
+}
+
+impl std::fmt::Debug for BgraFrame {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "BgraFrame({}x{})", self.width, self.height)
+    }
+}
+
 /// Encodes on the GPU when it can, and with OpenH264 otherwise.
 pub struct VideoEncoder {
     encoder: Encoder,

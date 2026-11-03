@@ -1415,7 +1415,7 @@ impl Session {
         match event {
             VoiceEvent::VideoFrame { user_id, frame } if user_id == stream.owner.0 => {
                 // Each frame replaces the last; free the old one.
-                if let Some(old) = crate::voice::to_render_image(&frame)
+                if let Some(old) = crate::voice::to_render_image(frame)
                     .and_then(|image| stream.frame.replace(image))
                 {
                     cx.drop_image(old, None);
