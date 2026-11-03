@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
+use crabcord_api::interactions::{ComponentUse, InteractionTarget};
 use crabcord_api::models::{
     Activity, ActivityType, Invite, Message, PartialEmoji, Status, UserProfile,
 };
@@ -43,6 +44,11 @@ pub enum ConnectionState {
 enum Jump {
     To(Snowflake),
     Present,
+}
+
+/// A nonce for an interaction: a snowflake for now, as the web client uses.
+fn interaction_nonce() -> Snowflake {
+    Snowflake::from_timestamp_ms(chrono::Utc::now().timestamp_millis().max(0) as u64)
 }
 
 /// Moves your poll votes on `message` from the `from` answers to `to`.
@@ -81,6 +87,16 @@ pub enum SessionEvent {
         title: SharedString,
         body: SharedString,
     },
+    /// An app answered an interaction with a form to fill in.
+    OpenModal(Arc<crabcord_gateway::InteractionModal>),
+}
+
+/// A component interaction sent from this session, until Discord answers.
+#[derive(Debug, Clone)]
+struct PendingInteraction {
+    channel: Snowflake,
+    message: Snowflake,
+    custom_id: String,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -153,6 +169,10 @@ pub struct Session {
     last_game_presence: Option<Instant>,
     /// Invite previews by code, so each code is fetched once.
     invites: HashMap<String, InvitePreview>,
+    /// Component interactions waiting on Discord, by nonce.
+    pending_interactions: HashMap<String, PendingInteraction>,
+    /// Messages whose last component interaction failed.
+    failed_interactions: HashSet<Snowflake>,
     /// Each channel's pinned messages, with the pin timestamp they were
     /// fetched at; a newer pin (or unpin) makes them stale.
     pins: HashMap<Snowflake, (Option<DateTime<Utc>>, Vec<Message>)>,
@@ -243,6 +263,8 @@ impl Session {
             assets: Default::default(),
             last_game_presence: None,
             invites: HashMap::new(),
+            pending_interactions: HashMap::new(),
+            failed_interactions: HashSet::new(),
             profiles: HashMap::new(),
             pins: HashMap::new(),
             game_presence_flush: None,
@@ -269,6 +291,14 @@ impl Session {
 
     fn handle_dispatch(&mut self, event: Event, cx: &mut Context<Self>) {
         match &event {
+            Event::InteractionSuccess(status) => self.settle_interaction(status, false, cx),
+            Event::InteractionFailure(status) => self.settle_interaction(status, true, cx),
+            Event::InteractionModalCreate(modal) => {
+                if let Some(nonce) = &modal.nonce {
+                    self.settle_interaction_nonce(nonce, false, cx);
+                }
+                cx.emit(SessionEvent::OpenModal(Arc::new((**modal).clone())));
+            }
             Event::Ready(ready) => {
                 self.connection = ConnectionState::Ready;
                 if let Some(token) = &ready.auth_token {
@@ -736,6 +766,141 @@ impl Session {
     /// Marks a channel read locally right away and tells Discord shortly
     /// after, so a busy channel produces one ack per few seconds instead of
     /// one per message.
+    /// Sends a button press or menu choice on `message` to its app. The
+    /// component shows as working until the gateway says how it went.
+    pub fn use_component(
+        &mut self,
+        channel: Snowflake,
+        message: Snowflake,
+        used: ComponentUse,
+        cx: &mut Context<Self>,
+    ) {
+        let in_flight = self
+            .pending_interactions
+            .values()
+            .any(|p| p.message == message && p.custom_id == used.custom_id);
+        let Some(session_id) = self.store.session_id.clone() else {
+            return;
+        };
+        let Some(found) = self.store.messages(channel).and_then(|c| c.find(message)) else {
+            return;
+        };
+        if in_flight {
+            return;
+        }
+        let Some(application_id) = found
+            .application_id
+            .or_else(|| found.author.bot.then_some(found.author.id))
+        else {
+            return;
+        };
+        let flags = found.flags;
+        let guild_id = self.store.channels.get(&channel).and_then(|c| c.guild_id);
+        let nonce = interaction_nonce();
+        let body = crabcord_api::interactions::component_interaction(
+            InteractionTarget {
+                application_id,
+                channel_id: channel,
+                guild_id,
+                session_id: &session_id,
+                nonce,
+            },
+            message,
+            flags,
+            &used,
+        );
+        let nonce = nonce.to_string();
+        self.pending_interactions.insert(
+            nonce.clone(),
+            PendingInteraction {
+                channel,
+                message,
+                custom_id: used.custom_id,
+            },
+        );
+        self.failed_interactions.remove(&message);
+        cx.emit(SessionEvent::Changed(Change::Messages(channel)));
+        let client = self.client.clone();
+        cx.spawn(async move |this, cx| {
+            let result = on_tokio(async move { client.interact(body).await }).await;
+            if result.is_err() {
+                this.update(cx, |this, cx| {
+                    this.settle_interaction_nonce(&nonce, true, cx)
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Whether a component on `message` is waiting on its app.
+    pub fn component_pending(&self, message: Snowflake, custom_id: &str) -> bool {
+        self.pending_interactions
+            .values()
+            .any(|p| p.message == message && p.custom_id == custom_id)
+    }
+
+    /// Whether the last component used on `message` failed.
+    pub fn interaction_failed(&self, message: Snowflake) -> bool {
+        self.failed_interactions.contains(&message)
+    }
+
+    fn settle_interaction(
+        &mut self,
+        status: &crabcord_gateway::InteractionStatus,
+        failed: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(nonce) = &status.nonce {
+            self.settle_interaction_nonce(nonce, failed, cx);
+        }
+    }
+
+    fn settle_interaction_nonce(&mut self, nonce: &str, failed: bool, cx: &mut Context<Self>) {
+        let Some(pending) = self.pending_interactions.remove(nonce) else {
+            return;
+        };
+        if failed {
+            self.failed_interactions.insert(pending.message);
+        }
+        cx.emit(SessionEvent::Changed(Change::Messages(pending.channel)));
+    }
+
+    /// Submits an app's form with `values` by input `custom_id`.
+    pub fn submit_modal(
+        &mut self,
+        modal: &crabcord_gateway::InteractionModal,
+        values: &HashMap<String, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session_id) = self.store.session_id.clone() else {
+            return;
+        };
+        let guild_id = self
+            .store
+            .channels
+            .get(&modal.channel_id)
+            .and_then(|c| c.guild_id);
+        let components = modal
+            .components
+            .iter()
+            .map(|c| crabcord_api::interactions::modal_answer(c, values))
+            .collect();
+        let body = crabcord_api::interactions::modal_submit(
+            InteractionTarget {
+                application_id: modal.application.id,
+                channel_id: modal.channel_id,
+                guild_id,
+                session_id: &session_id,
+                nonce: interaction_nonce(),
+            },
+            modal.id,
+            &modal.custom_id,
+            components,
+        );
+        self.fire(cx, |client| async move { client.interact(body).await });
+    }
+
     /// Votes for `answers` on a poll (none takes the vote back). The counts
     /// change straight away, as in Discord, and change back if the vote
     /// is refused.

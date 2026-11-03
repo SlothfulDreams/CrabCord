@@ -212,6 +212,38 @@ pub struct ReactionEvent {
     pub kind: u8,
 }
 
+/// INTERACTION_CREATE, _SUCCESS and _FAILURE: how an interaction this
+/// session sent is going.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct InteractionStatus {
+    pub id: Snowflake,
+    pub nonce: Option<String>,
+    /// Why it failed, for _FAILURE (2 is a timeout).
+    pub reason_code: Option<u32>,
+}
+
+/// INTERACTION_MODAL_CREATE: an app answered with a form to fill in.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct InteractionModal {
+    pub id: Snowflake,
+    pub channel_id: Snowflake,
+    pub custom_id: String,
+    pub application: ModalApplication,
+    pub title: String,
+    pub components: Vec<serde_json::Value>,
+    pub nonce: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct ModalApplication {
+    pub id: Snowflake,
+    pub name: String,
+    pub icon: Option<String>,
+}
+
 /// MESSAGE_POLL_VOTE_ADD and MESSAGE_POLL_VOTE_REMOVE: one per answer.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
@@ -373,6 +405,10 @@ pub enum Event {
     MessageAck(MessageAck),
     ReactionAdd(ReactionEvent),
     PollVoteAdd(PollVoteEvent),
+    InteractionCreate(InteractionStatus),
+    InteractionSuccess(InteractionStatus),
+    InteractionFailure(InteractionStatus),
+    InteractionModalCreate(Box<InteractionModal>),
     PollVoteRemove(PollVoteEvent),
     ReactionAddMany(ReactionAddMany),
     ReactionRemove(ReactionEvent),
@@ -430,6 +466,10 @@ impl Event {
             "MESSAGE_ACK" => Self::MessageAck(de(&data)?),
             "MESSAGE_REACTION_ADD" => Self::ReactionAdd(de(&data)?),
             "MESSAGE_POLL_VOTE_ADD" => Self::PollVoteAdd(de(&data)?),
+            "INTERACTION_CREATE" => Self::InteractionCreate(de(&data)?),
+            "INTERACTION_SUCCESS" => Self::InteractionSuccess(de(&data)?),
+            "INTERACTION_FAILURE" => Self::InteractionFailure(de(&data)?),
+            "INTERACTION_MODAL_CREATE" => Self::InteractionModalCreate(de(&data)?),
             "MESSAGE_POLL_VOTE_REMOVE" => Self::PollVoteRemove(de(&data)?),
             "MESSAGE_REACTION_ADD_MANY" => Self::ReactionAddMany(de(&data)?),
             "MESSAGE_REACTION_REMOVE" => Self::ReactionRemove(de(&data)?),

@@ -2,23 +2,50 @@
 //! layout (text, containers, sections, galleries) newer bots build messages
 //! from instead of `content`.
 //!
-//! Link buttons open their URL. Buttons and menus that would send an
-//! interaction to the bot are drawn but disabled: the endpoint a user client
-//! calls for them isn't documented, and guessing its payload risks sending
-//! Discord malformed requests.
+//! Link buttons open their URL; other buttons and menus send an
+//! interaction to the message's app, as the web client does.
 
-use crabcord_api::cdn;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use crabcord_api::interactions::ComponentUse;
+use crabcord_api::{Snowflake, cdn};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Disableable as _, Icon};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde_json::Value;
 
 use super::markdown::{LinkTarget, MarkdownContext, render_markdown};
+use crate::session::Session;
 use crate::theme::{hex, palette};
 
-const NOT_SUPPORTED: &str = "Interacting with apps isn't supported yet";
+/// Lets a chat's components be used. Forwarded copies and the pins and
+/// search panels draw them without it, inert.
+#[derive(Clone)]
+pub struct ComponentActions {
+    pub session: Entity<Session>,
+    pub channel: Snowflake,
+    pub message: Snowflake,
+    /// Options ticked so far in menus that take several, by custom ID.
+    pub picks: Rc<HashMap<String, Vec<String>>>,
+    /// Records the options ticked in a multi-choice menu.
+    pub on_pick: OnMenuPick,
+}
+
+pub type OnMenuPick = Rc<dyn Fn(String, Vec<String>, &mut Window, &mut App)>;
+
+impl ComponentActions {
+    fn send(&self, used: ComponentUse, cx: &mut App) {
+        let (channel, message) = (self.channel, self.message);
+        self.session
+            .update(cx, |s, cx| s.use_component(channel, message, used, cx));
+    }
+}
+
+const NOT_SUPPORTED: &str = "This can only be used in Discord's own apps";
 
 mod kind {
     pub const ACTION_ROW: u64 = 1;
@@ -49,6 +76,7 @@ mod style {
 pub fn render_components(
     components: &[Value],
     markdown: &MarkdownContext,
+    actions: Option<&ComponentActions>,
     cx: &App,
 ) -> Vec<AnyElement> {
     components
@@ -59,6 +87,7 @@ pub fn render_components(
                 component,
                 &format!("{}-c{index}", markdown.id),
                 markdown,
+                actions,
                 cx,
             )
         })
@@ -69,6 +98,7 @@ fn render_component(
     component: &Value,
     id: &str,
     markdown: &MarkdownContext,
+    actions: Option<&ComponentActions>,
     cx: &App,
 ) -> Option<AnyElement> {
     let palette = palette();
@@ -79,7 +109,7 @@ fn render_component(
             .flatten()
             .enumerate()
             .filter_map(|(index, child)| {
-                render_component(child, &format!("{id}-{index}"), markdown, cx)
+                render_component(child, &format!("{id}-{index}"), markdown, actions, cx)
             })
             .collect()
     };
@@ -97,12 +127,12 @@ fn render_component(
             .gap_2()
             .children(children(component))
             .into_any_element(),
-        kind::BUTTON => render_button(component, id)?,
+        kind::BUTTON => render_button(component, id, actions, cx)?,
         kind::STRING_SELECT
         | kind::USER_SELECT
         | kind::ROLE_SELECT
         | kind::MENTIONABLE_SELECT
-        | kind::CHANNEL_SELECT => render_select(component),
+        | kind::CHANNEL_SELECT => render_select(component, id, markdown, actions),
         kind::TEXT_DISPLAY => render_markdown(component["content"].as_str()?, markdown, cx),
         kind::SECTION => div()
             .flex()
@@ -120,6 +150,7 @@ fn render_component(
                 &component["accessory"],
                 &format!("{id}-accessory"),
                 markdown,
+                actions,
                 cx,
             ))
             .into_any_element(),
@@ -221,7 +252,12 @@ fn spoiler_cover(
         .into_any_element()
 }
 
-fn render_button(button: &Value, id: &str) -> Option<AnyElement> {
+fn render_button(
+    button: &Value,
+    id: &str,
+    actions: Option<&ComponentActions>,
+    cx: &App,
+) -> Option<AnyElement> {
     let style = button["style"].as_u64()?;
     if style == style::PREMIUM {
         return None;
@@ -244,15 +280,35 @@ fn render_button(button: &Value, id: &str) -> Option<AnyElement> {
                 .disabled(disabled)
                 .on_click(move |_, _, cx| cx.open_url(&url))
         }
-        _ => element
-            .with_variant(match style {
+        _ => {
+            let element = element.with_variant(match style {
                 style::PRIMARY => ButtonVariant::Primary,
                 style::SUCCESS => ButtonVariant::Success,
                 style::DANGER => ButtonVariant::Danger,
                 _ => ButtonVariant::Secondary,
-            })
-            .tooltip(NOT_SUPPORTED)
-            .disabled(true),
+            });
+            let custom_id = button["custom_id"].as_str();
+            match (actions, custom_id) {
+                (Some(actions), Some(custom_id)) => {
+                    let pending = actions
+                        .session
+                        .read(cx)
+                        .component_pending(actions.message, custom_id);
+                    let actions = actions.clone();
+                    let used = ComponentUse {
+                        component_type: kind::BUTTON,
+                        custom_id: custom_id.to_owned(),
+                        values: None,
+                    };
+                    element
+                        .loading(pending)
+                        .disabled(disabled || pending)
+                        .on_click(move |_, _, cx| actions.send(used.clone(), cx))
+                }
+                // Premium-style and forwarded buttons, which can't be used.
+                _ => element.tooltip(NOT_SUPPORTED).disabled(true),
+            }
+        }
     };
     Some(element.into_any_element())
 }
@@ -276,35 +332,218 @@ fn button_emoji(emoji: &Value) -> Option<AnyElement> {
 }
 
 /// A select menu, shown with its placeholder but not openable.
-fn render_select(select: &Value) -> AnyElement {
+/// A select menu. Choosing an option sends it straight away; menus that
+/// take several options tick them first and send on Submit.
+fn render_select(
+    select: &Value,
+    id: &str,
+    markdown: &MarkdownContext,
+    actions: Option<&ComponentActions>,
+) -> AnyElement {
     let palette = palette();
-    let placeholder = select["placeholder"]
-        .as_str()
-        .unwrap_or("Make a selection")
-        .to_owned();
-    div()
+    let custom_id = select["custom_id"].as_str().unwrap_or_default().to_owned();
+    let component_type = select["type"].as_u64().unwrap_or(kind::STRING_SELECT);
+    let options = select_options(select, markdown);
+    let min = select["min_values"].as_u64().unwrap_or(1) as usize;
+    let max = select["max_values"].as_u64().unwrap_or(1).max(1) as usize;
+    let picked: Vec<String> = actions
+        .and_then(|a| a.picks.get(&custom_id).cloned())
+        .unwrap_or_default();
+    let shown = if picked.is_empty() {
+        select["placeholder"]
+            .as_str()
+            .unwrap_or("Make a selection")
+            .to_owned()
+    } else {
+        options
+            .iter()
+            .filter(|o| picked.contains(&o.value))
+            .map(|o| o.label.clone())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let usable = actions.is_some() && select["disabled"].as_bool() != Some(true);
+    let trigger = Button::new(SharedString::from(format!("{id}-select")))
+        .secondary()
         .w(px(400.))
         .max_w_full()
         .h(px(40.))
-        .px_3()
-        .rounded_md()
-        .bg(palette.sidebar)
-        .border_1()
-        .border_color(palette.divider)
-        .flex()
-        .items_center()
-        .gap_2()
-        .opacity(0.6)
+        .disabled(!usable)
         .child(
             div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_color(palette.text_muted)
-                .child(placeholder),
-        )
-        .child(Icon::new(IconName::ChevronDown).size_4())
+                .w_full()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(if picked.is_empty() {
+                            palette.text_muted
+                        } else {
+                            palette.text
+                        })
+                        .child(shown),
+                )
+                .child(Icon::new(IconName::ChevronDown).size_4()),
+        );
+    let Some(actions) = actions.filter(|_| usable).cloned() else {
+        return trigger.into_any_element();
+    };
+    trigger
+        .dropdown_menu(move |menu, _, _| {
+            select_menu(
+                menu,
+                &options,
+                &actions,
+                &custom_id,
+                component_type,
+                &picked,
+                (min, max),
+            )
+        })
         .into_any_element()
+}
+
+/// One choice in a select menu.
+#[derive(Clone)]
+struct SelectOption {
+    label: String,
+    value: String,
+}
+
+/// The menu's options: the app's own, or the server's roles, channels or
+/// members for those kinds of menu.
+fn select_options(select: &Value, markdown: &MarkdownContext) -> Vec<SelectOption> {
+    let store = markdown.store;
+    let guild = markdown.guild.and_then(|g| store.guilds.get(&g));
+    let roles = || {
+        let mut roles: Vec<_> = guild
+            .into_iter()
+            .flat_map(|g| g.roles.values())
+            .filter(|r| Some(r.id) != markdown.guild)
+            .collect();
+        roles.sort_by_key(|r| std::cmp::Reverse(r.position));
+        roles
+            .into_iter()
+            .map(|r| SelectOption {
+                label: format!("@{}", r.name),
+                value: r.id.to_string(),
+            })
+            .collect::<Vec<_>>()
+    };
+    let members = || {
+        let mut members: Vec<SelectOption> = guild
+            .into_iter()
+            .flat_map(|g| g.members.keys())
+            .map(|user| SelectOption {
+                label: store.display_name(markdown.guild, *user),
+                value: user.to_string(),
+            })
+            .collect();
+        members.sort_by_key(|m| m.label.to_lowercase());
+        members.truncate(MAX_LISTED);
+        members
+    };
+    match select["type"].as_u64() {
+        Some(kind::ROLE_SELECT) => roles(),
+        Some(kind::USER_SELECT) => members(),
+        Some(kind::MENTIONABLE_SELECT) => roles().into_iter().chain(members()).collect(),
+        Some(kind::CHANNEL_SELECT) => {
+            let types: Vec<u64> = select["channel_types"]
+                .as_array()
+                .map(|t| t.iter().filter_map(Value::as_u64).collect())
+                .unwrap_or_default();
+            store
+                .channel_groups(markdown.guild.unwrap_or_default())
+                .iter()
+                .flat_map(|group| group.channels.iter())
+                .filter(|c| types.is_empty() || types.contains(&u64::from(u8::from(c.kind))))
+                .map(|c| SelectOption {
+                    label: format!("#{}", c.name.clone().unwrap_or_default()),
+                    value: c.id.to_string(),
+                })
+                .collect()
+        }
+        _ => select["options"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|option| {
+                let label = option["label"].as_str()?;
+                let label = match option["emoji"]["name"].as_str() {
+                    Some(emoji) if option["emoji"]["id"].is_null() => format!("{emoji} {label}"),
+                    _ => label.to_owned(),
+                };
+                Some(SelectOption {
+                    label,
+                    value: option["value"].as_str()?.to_owned(),
+                })
+            })
+            .collect(),
+    }
+}
+
+/// Member menus list this many people, alphabetically.
+const MAX_LISTED: usize = 25;
+
+fn select_menu(
+    mut menu: PopupMenu,
+    options: &[SelectOption],
+    actions: &ComponentActions,
+    custom_id: &str,
+    component_type: u64,
+    picked: &[String],
+    (min, max): (usize, usize),
+) -> PopupMenu {
+    let send = {
+        let actions = actions.clone();
+        let custom_id = custom_id.to_owned();
+        move |values: Vec<String>, cx: &mut App| {
+            actions.send(
+                ComponentUse {
+                    component_type,
+                    custom_id: custom_id.clone(),
+                    values: Some(values),
+                },
+                cx,
+            )
+        }
+    };
+    for option in options {
+        let value = option.value.clone();
+        let item = PopupMenuItem::new(option.label.clone()).checked(picked.contains(&value));
+        let item = if max == 1 {
+            let send = send.clone();
+            item.on_click(move |_, _, cx| send(vec![value.clone()], cx))
+        } else {
+            let on_pick = actions.on_pick.clone();
+            let custom_id = custom_id.to_owned();
+            let base = picked.to_vec();
+            item.on_click(move |_, window, cx| {
+                let mut ticked = base.clone();
+                if let Some(index) = ticked.iter().position(|v| *v == value) {
+                    ticked.remove(index);
+                } else if ticked.len() < max {
+                    ticked.push(value.clone());
+                }
+                on_pick(custom_id.clone(), ticked.clone(), window, cx)
+            })
+        };
+        menu = menu.item(item);
+    }
+    if max > 1 {
+        let values = picked.to_vec();
+        let ready = values.len() >= min;
+        menu = menu.separator().item(
+            PopupMenuItem::new("Submit")
+                .disabled(!ready)
+                .on_click(move |_, _, cx| send(values.clone(), cx)),
+        );
+    }
+    menu
 }
 
 /// An image from an unfurled media item, fitted within `max_w`×`max_h`.

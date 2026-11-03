@@ -419,6 +419,13 @@ impl Client {
         .await
     }
 
+    /// Sends an interaction built by [`crate::interactions`]. Discord
+    /// answers on the gateway with INTERACTION_SUCCESS or _FAILURE.
+    pub async fn interact(&self, body: serde_json::Value) -> Result<()> {
+        self.send_json_discard(Method::POST, "/interactions", body)
+            .await
+    }
+
     /// Votes for `answers` on a message's poll; an empty list takes the
     /// vote back. The web client sends answer IDs as strings.
     pub async fn vote_poll(

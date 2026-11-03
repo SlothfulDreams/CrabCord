@@ -14,6 +14,7 @@ mod login;
 mod markdown;
 mod members;
 mod menus;
+mod modal;
 mod moderation;
 mod panel;
 mod poll;

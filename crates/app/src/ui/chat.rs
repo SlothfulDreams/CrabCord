@@ -25,7 +25,7 @@ use gpui_kit::*;
 
 use super::autocomplete::{Completion, complete, render_suggestions};
 use super::avatar::{avatar, avatar_on};
-use super::components::render_components;
+use super::components::{ComponentActions, render_components};
 use super::embeds::render_embed;
 use super::emoji_picker::{EmojiPicker, PickerEvent};
 use super::image_cache::with_image_cache;
@@ -116,6 +116,8 @@ pub struct ChatView {
     poll_picks: HashMap<Snowflake, Vec<u64>>,
     /// Polls whose results you chose to see before voting.
     poll_results: HashSet<Snowflake>,
+    /// Options ticked in multi-choice menus, by message and menu.
+    menu_picks: HashMap<Snowflake, Rc<HashMap<String, Vec<String>>>>,
     uploads: Vec<Upload>,
     picker: Option<(Entity<EmojiPicker>, PickerTarget, Subscription)>,
     completion: Option<Completion>,
@@ -282,6 +284,7 @@ impl ChatView {
             revealed_spoilers: HashSet::new(),
             poll_picks: HashMap::new(),
             poll_results: HashSet::new(),
+            menu_picks: HashMap::new(),
             uploads: Vec::new(),
             picker: None,
             completion: None,
@@ -1098,6 +1101,25 @@ impl ChatView {
     }
 
     /// The message text, attachments, stickers, embeds and reactions.
+    /// Using a message's buttons and menus.
+    fn component_actions(&self, message: Snowflake, cx: &Context<Self>) -> ComponentActions {
+        let view = cx.weak_entity();
+        ComponentActions {
+            session: self.session.clone(),
+            channel: self.channel,
+            message,
+            picks: self.menu_picks.get(&message).cloned().unwrap_or_default(),
+            on_pick: Rc::new(move |menu, values, _, cx| {
+                view.update(cx, |this, cx| {
+                    let picks = this.menu_picks.entry(message).or_default();
+                    Rc::make_mut(picks).insert(menu, values);
+                    this.invalidate_rows(cx);
+                })
+                .ok();
+            }),
+        }
+    }
+
     /// Picking, voting and showing results on a message's poll.
     fn poll_actions(&self, message: &Message, cx: &Context<Self>) -> PollActions {
         let id = message.id;
@@ -1265,7 +1287,20 @@ impl ChatView {
                         .map(|(index, embed)| render_embed(embed, index, &markdown, cx)),
                 )
             })
-            .children(render_components(&message.components, &markdown, cx))
+            .children(render_components(
+                &message.components,
+                &markdown,
+                Some(&self.component_actions(message.id, cx)),
+                cx,
+            ))
+            .when(self.session.read(cx).interaction_failed(message.id), |s| {
+                s.child(
+                    div()
+                        .text_sm()
+                        .text_color(palette.danger)
+                        .child("This interaction failed"),
+                )
+            })
             .children(
                 invite_codes(&message.content)
                     .into_iter()

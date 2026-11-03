@@ -343,6 +343,9 @@ impl Workspace {
             SessionEvent::Changed(Change::User | Change::Guild(_) | Change::Guilds) => {
                 cx.notify();
             }
+            SessionEvent::OpenModal(modal) => {
+                super::modal::open_app_modal(self.session.clone(), modal.clone(), window, cx);
+            }
             SessionEvent::Notify {
                 channel,
                 title,

@@ -4,6 +4,7 @@ pub mod cdn;
 mod client;
 mod error;
 pub mod http;
+pub mod interactions;
 pub mod models;
 mod permissions;
 pub mod properties;
