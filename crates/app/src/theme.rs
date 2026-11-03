@@ -107,6 +107,8 @@ pub struct Palette {
     pub sidebar: Hsla,
     /// The chat area.
     pub chat: Hsla,
+    /// The floating user panel and other raised cards.
+    pub panel: Hsla,
     /// Composer and inputs.
     pub input: Hsla,
     /// Hover background for rows.
@@ -138,6 +140,7 @@ impl Palette {
         rail: hex(0x2c2d32),
         sidebar: hex(0x2c2d32),
         chat: hex(0x323339),
+        panel: hex(0x36373e),
         input: hex(0x393a41),
         hover: hex(0x393a3f),
         selected: hex(0x414248),
@@ -165,6 +168,7 @@ impl Palette {
         rail: hex(0xe3e5e8),
         sidebar: hex(0xf2f3f5),
         chat: hex(0xffffff),
+        panel: hex(0xebedef),
         input: hex(0xebedef),
         hover: hex(0xe8e9ec),
         selected: hex(0xd7d9dd),

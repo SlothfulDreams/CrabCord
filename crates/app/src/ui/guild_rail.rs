@@ -16,7 +16,7 @@ use crate::session::{Session, SessionEvent};
 use crate::theme::{hex, palette};
 use gpui_kit::component::menu::ContextMenuExt as _;
 
-const ICON_SIZE: f32 = 48.;
+const ICON_SIZE: f32 = 40.;
 /// Hover group for a rail button and the face inside it.
 const RAIL_GROUP: &str = "rail-item";
 
@@ -104,14 +104,9 @@ pub type OnSelectGuild = Rc<dyn Fn(Option<Snowflake>, &mut Window, &mut App)>;
 pub type OnToggleFolder = Rc<dyn Fn(i64, &mut Window, &mut App)>;
 pub type OnOpenDm = Rc<dyn Fn(Snowflake, &mut Window, &mut App)>;
 
-/// Icons are circles that become rounded squares when selected.
-fn icon_radius(selected: bool) -> Pixels {
-    if selected {
-        px(16.)
-    } else {
-        px(ICON_SIZE / 2.)
-    }
-}
+/// Server icons are rounded squares, selected or not, as in Discord's
+/// refreshed rail.
+const ICON_RADIUS: Pixels = px(12.);
 
 /// A server's icon, or its acronym when it has none. Images need their own
 /// rounding: a parent's `overflow_hidden` only clips to a rectangle.
@@ -126,7 +121,6 @@ fn guild_face(item: &RailItem, selected: bool, radius: Pixels, animate: bool) ->
             img(url)
                 .size_full()
                 .rounded(radius)
-                .group_hover(RAIL_GROUP, |s| s.rounded(px(16.)))
                 .object_fit(ObjectFit::Cover),
         ),
         None => div()
@@ -168,7 +162,7 @@ fn rail_button(
         mentions,
     } = state;
     let pill_height = if selected {
-        Some(px(40.))
+        Some(px(ICON_SIZE))
     } else if unread {
         Some(px(8.))
     } else {
@@ -199,8 +193,6 @@ fn rail_button(
                 .size(px(ICON_SIZE))
                 .child(
                     face.rounded(radius)
-                        // Like Discord, circles square off under the pointer.
-                        .group_hover(RAIL_GROUP, |s| s.rounded(px(16.)))
                         .overflow_hidden()
                         .cursor_pointer()
                         .text_color(palette.text),
@@ -310,7 +302,7 @@ impl RailView {
             "Direct Messages".into(),
             RailState {
                 selected: selected.is_none(),
-                radius: icon_radius(selected.is_none()),
+                radius: ICON_RADIUS,
                 unread: false,
                 mentions: rail.home_mentions,
             },
@@ -341,7 +333,7 @@ impl RailView {
             let id = item.id;
             let on_select = on_select.clone();
             let is_selected = selected == Some(id);
-            let radius = icon_radius(is_selected);
+            let radius = ICON_RADIUS;
             rail_button(
                 ElementId::Integer(id.0),
                 item.name.clone(),
@@ -449,7 +441,7 @@ impl RailView {
                         label,
                         RailState {
                             selected: contains_selected && !is_expanded,
-                            radius: px(16.),
+                            radius: ICON_RADIUS,
                             unread: unread && !is_expanded,
                             mentions: if is_expanded { 0 } else { mentions },
                         },
@@ -459,7 +451,7 @@ impl RailView {
                     if is_expanded {
                         children.push(
                             div()
-                                .w(px(56.))
+                                .w(px(ICON_SIZE + 8.))
                                 .py_1()
                                 .rounded(px(16.))
                                 .bg(open_bg)
@@ -499,7 +491,8 @@ impl RailView {
                     dm.name.clone(),
                     RailState {
                         selected: false,
-                        radius: icon_radius(false),
+                        // Direct messages stay round.
+                        radius: px(ICON_SIZE / 2.),
                         unread: false,
                         mentions: dm.mentions,
                     },

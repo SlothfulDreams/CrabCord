@@ -2353,8 +2353,10 @@ impl ChatView {
             .contains(Permissions::SEND_MESSAGES);
         if !can_send {
             return div()
-                .h(px(44.))
+                .h(px(56.))
                 .rounded_lg()
+                .border_1()
+                .border_color(palette.divider)
                 .bg(palette.input)
                 .px_4()
                 .flex()
@@ -2417,8 +2419,11 @@ impl ChatView {
             .child(
                 div()
                     .rounded_lg()
+                    .border_1()
+                    .border_color(palette.divider)
                     .bg(palette.input)
                     .px_2()
+                    .py(px(6.))
                     .flex()
                     .items_start()
                     .gap_1()
