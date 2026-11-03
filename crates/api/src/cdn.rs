@@ -82,7 +82,13 @@ pub fn avatar_decoration(asset: &str, size: u32) -> String {
 /// Asks the media proxy for a resized copy of an attachment or embed image.
 pub fn resized(proxy_url: &str, width: u32, height: u32) -> String {
     let sep = if proxy_url.contains('?') { '&' } else { '?' };
-    format!("{proxy_url}{sep}width={width}&height={height}&format=webp")
+    // The proxy's WebP of a GIF is a still, so GIFs stay GIFs to animate.
+    let path = proxy_url.split('?').next().unwrap_or(proxy_url);
+    if path.to_ascii_lowercase().ends_with(".gif") {
+        format!("{proxy_url}{sep}width={width}&height={height}")
+    } else {
+        format!("{proxy_url}{sep}width={width}&height={height}&format=webp")
+    }
 }
 
 /// An image as a `data:` URI, the form uploads for icons and emoji take.
@@ -92,4 +98,23 @@ pub fn data_uri(mime: &str, bytes: &[u8]) -> String {
         "data:{mime};base64,{}",
         base64::engine::general_purpose::STANDARD.encode(bytes)
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resized;
+
+    #[test]
+    fn gifs_keep_their_format_so_they_animate() {
+        assert_eq!(
+            [
+                resized("https://media.discordapp.net/a/x.GIF?ex=1", 10, 20),
+                resized("https://media.discordapp.net/a/x.png", 10, 20),
+            ],
+            [
+                "https://media.discordapp.net/a/x.GIF?ex=1&width=10&height=20".to_owned(),
+                "https://media.discordapp.net/a/x.png?width=10&height=20&format=webp".to_owned(),
+            ]
+        );
+    }
 }
