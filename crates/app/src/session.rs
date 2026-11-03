@@ -94,6 +94,8 @@ pub enum SessionEvent {
     /// redraws for it; notifying the session would redraw every view that
     /// watches it, 30 times a second per video.
     VideoFrame,
+    /// A voice message recording's timer moved on; only the composer shows it.
+    RecordingTick,
     /// The token stopped working; the user must log in again.
     LoggedOut,
     /// A REST request failed in a way the user should know about.
@@ -1209,7 +1211,7 @@ impl Session {
                             this.send_recording(None, cx);
                             return false;
                         }
-                        cx.notify();
+                        cx.emit(SessionEvent::RecordingTick);
                         true
                     })
                     .unwrap_or(false);

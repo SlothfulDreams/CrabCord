@@ -239,8 +239,10 @@ impl ChatView {
                 }
             }),
             cx.subscribe(&session, move |this, _, event: &SessionEvent, cx| {
-                if matches!(event, SessionEvent::VideoFrame) && this.showing_call {
-                    cx.notify();
+                match event {
+                    SessionEvent::VideoFrame if this.showing_call => cx.notify(),
+                    SessionEvent::RecordingTick if this.showing_recording => cx.notify(),
+                    _ => {}
                 }
                 if let SessionEvent::Changed(change) = event {
                     match change {
