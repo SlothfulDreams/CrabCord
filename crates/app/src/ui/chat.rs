@@ -1648,8 +1648,8 @@ impl ChatView {
                         .update(cx, |s, cx| s.mark_unread(channel, id, cx))
                 }))
                 .separator()
-                .item(copy_item("Copy Text", content.clone()))
-                .item(copy_item("Copy Message Link", link.clone()));
+                .item(copy_item("Copy Text", content))
+                .item(copy_item("Copy Message Link", link));
             if developer {
                 menu = menu.item(copy_item("Copy Message ID", id.to_string()));
             }

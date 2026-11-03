@@ -229,21 +229,18 @@ impl FriendsView {
                     }))
                     .into_any_element(),
                 action("block", "Block", IconName::Ban, true)
-                    .on_click(cx.listener({
-                        let name = name.clone();
-                        move |this, _, window, cx| {
-                            this.confirm(
-                                format!("Block '{name}'"),
-                                format!(
-                                    "You won't see {name}'s messages, and blocking removes them \
-                                     from your friends."
-                                ),
-                                "Block",
-                                RelationshipAction::Block(user),
-                                window,
-                                cx,
-                            )
-                        }
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.confirm(
+                            format!("Block '{name}'"),
+                            format!(
+                                "You won't see {name}'s messages, and blocking removes them \
+                                 from your friends."
+                            ),
+                            "Block",
+                            RelationshipAction::Block(user),
+                            window,
+                            cx,
+                        )
                     }))
                     .into_any_element(),
             ],
