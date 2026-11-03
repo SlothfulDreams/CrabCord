@@ -17,6 +17,9 @@ pub struct GoLive {
     pub source: Option<VideoSource>,
     /// The stream's own voice server and channel, once Discord creates it.
     pub rtc: Option<(Snowflake, Snowflake)>,
+    /// The stream's media server and token, once assigned; None while
+    /// Discord finds a new one.
+    pub server: Option<(String, String)>,
     pub connection: Option<VoiceConnection>,
     /// The newest frame: the stream when watching, a preview when sending.
     pub frame: Option<Arc<RenderImage>>,
@@ -29,6 +32,7 @@ impl GoLive {
             owner,
             source,
             rtc: None,
+            server: None,
             connection: None,
             frame: None,
         }

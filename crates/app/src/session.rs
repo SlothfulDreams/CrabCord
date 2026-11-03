@@ -1250,18 +1250,32 @@ impl Session {
         let rtc = stream.rtc_server_id.zip(stream.rtc_channel_id);
         if let Some((ours, _)) = self.stream_mut(&stream.stream_key)
             && rtc.is_some()
+            && ours.rtc != rtc
         {
             ours.rtc = rtc;
-            cx.notify();
+            self.connect_stream(&stream.stream_key, cx);
         }
     }
 
-    /// Connects (or reconnects) a stream once Discord assigns its server.
     fn on_stream_server(
         &mut self,
         server: &crabcord_gateway::StreamServer,
         cx: &mut Context<Self>,
     ) {
+        let Some((stream, _)) = self.stream_mut(&server.stream_key) else {
+            return;
+        };
+        stream.server = server
+            .endpoint
+            .clone()
+            .map(|endpoint| (endpoint, server.token.clone()));
+        self.connect_stream(&server.stream_key, cx);
+    }
+
+    /// Connects (or reconnects) a stream once Discord has given both its
+    /// RTC IDs (STREAM_CREATE) and its server (STREAM_SERVER_UPDATE), in
+    /// whichever order they come.
+    fn connect_stream(&mut self, key: &str, cx: &mut Context<Self>) {
         let me = self.store.my_id();
         let session_id = self.store.session_id.clone();
         let settings = AppSettings::get(cx);
@@ -1271,19 +1285,18 @@ impl Session {
             capture: false,
         };
         let control = self.voice_settings.control.clone();
-        let Some((stream, sending)) = self.stream_mut(&server.stream_key) else {
+        let Some((stream, sending)) = self.stream_mut(key) else {
             return;
         };
-        // No endpoint: the old server is gone and another is coming.
         stream.connection = None;
-        let (Some(endpoint), Some((server_id, channel_id)), Some(session_id)) =
-            (server.endpoint.clone(), stream.rtc, session_id)
+        let (Some((endpoint, token)), Some((server_id, channel_id)), Some(session_id)) =
+            (stream.server.clone(), stream.rtc, session_id)
         else {
             return;
         };
         let info = VoiceInfo {
             endpoint,
-            token: server.token.clone(),
+            token,
             session_id,
             server_id: server_id.0,
             channel_id: channel_id.0,
@@ -1296,7 +1309,7 @@ impl Session {
             connection.set_video(Some(source));
         }
         stream.connection = Some(connection);
-        let key = server.stream_key.clone();
+        let key = key.to_owned();
         let task = cx.spawn(async move |this, cx| {
             while let Some(event) = events.recv().await {
                 let open = this
