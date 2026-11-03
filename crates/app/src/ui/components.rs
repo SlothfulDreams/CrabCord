@@ -309,8 +309,8 @@ fn render_select(select: &Value) -> AnyElement {
 
 /// An image from an unfurled media item, fitted within `max_w`×`max_h`.
 fn media_image(media: &Value, max_w: u32, max_h: u32) -> Option<AnyElement> {
-    let width = media["width"].as_u64().unwrap_or(max_w as u64) as u32;
-    let height = media["height"].as_u64().unwrap_or(max_h as u64) as u32;
+    let width = media["width"].as_u64().unwrap_or(u64::from(max_w)) as u32;
+    let height = media["height"].as_u64().unwrap_or(u64::from(max_h)) as u32;
     let (w, h) = super::chat::fit(width, height, max_w, max_h);
     let url = match media["proxy_url"].as_str() {
         Some(proxy) => super::chat::proxied_image(proxy, (w, h), (width, height)),

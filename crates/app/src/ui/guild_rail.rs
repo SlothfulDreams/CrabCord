@@ -524,7 +524,7 @@ impl RailView {
     ) {
         if self.selected != selected || &self.expanded != expanded {
             self.selected = selected;
-            self.expanded = expanded.clone();
+            self.expanded.clone_from(expanded);
             cx.notify();
         }
     }

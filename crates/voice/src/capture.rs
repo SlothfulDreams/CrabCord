@@ -74,7 +74,7 @@ pub fn start(
     frames: mpsc::Sender<VideoFrame>,
 ) -> Result<Capture, VoiceError> {
     let stop = Arc::new(AtomicBool::new(false));
-    let interval = Duration::from_secs_f64(1.0 / fps.max(1) as f64);
+    let interval = Duration::from_secs_f64(1.0 / f64::from(fps.max(1)));
     let thread_stop = stop.clone();
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
     std::thread::Builder::new()
@@ -218,14 +218,14 @@ pub fn downscale(frame: VideoFrame) -> VideoFrame {
     if frame.width <= MAX_WIDTH {
         return frame;
     }
-    let scale = MAX_WIDTH as f64 / frame.width as f64;
+    let scale = f64::from(MAX_WIDTH) / f64::from(frame.width);
     let width = MAX_WIDTH & !1;
-    let height = ((frame.height as f64 * scale) as u32).max(2) & !1;
+    let height = ((f64::from(frame.height) * scale) as u32).max(2) & !1;
     let mut rgba = Vec::with_capacity((width * height * 4) as usize);
     for y in 0..height {
-        let source_y = ((y as f64 / scale) as u32).min(frame.height - 1);
+        let source_y = ((f64::from(y) / scale) as u32).min(frame.height - 1);
         for x in 0..width {
-            let source_x = ((x as f64 / scale) as u32).min(frame.width - 1);
+            let source_x = ((f64::from(x) / scale) as u32).min(frame.width - 1);
             let offset = ((source_y * frame.width + source_x) * 4) as usize;
             rgba.extend_from_slice(&frame.rgba[offset..offset + 4]);
         }

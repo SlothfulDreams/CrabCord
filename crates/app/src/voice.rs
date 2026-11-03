@@ -115,7 +115,7 @@ impl VoiceCall {
     /// Starts or stops sending video.
     pub fn set_video(&mut self, source: Option<VideoSource>) {
         self.video_error = None;
-        self.video_source = source.clone();
+        self.video_source.clone_from(&source);
         if let Some(connection) = &self.connection {
             connection.set_video(source);
         }

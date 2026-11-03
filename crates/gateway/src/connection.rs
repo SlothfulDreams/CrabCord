@@ -279,7 +279,7 @@ impl Runner {
                     sequence: payload.s,
                 });
                 if let Some(token) = &ready.auth_token {
-                    self.token = token.clone();
+                    self.token.clone_from(token);
                 }
             }
             Event::Resumed => tracing::info!("gateway session resumed"),

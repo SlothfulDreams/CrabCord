@@ -626,7 +626,7 @@ async fn run(
                 }
                 let code = dave.privacy_code();
                 if code != privacy_code {
-                    privacy_code = code.clone();
+                    privacy_code.clone_from(&code);
                     let _ = events.send(VoiceEvent::PrivacyCode(code));
                 }
             }

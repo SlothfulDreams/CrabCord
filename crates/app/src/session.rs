@@ -836,7 +836,7 @@ impl Session {
                 seconds,
             } => {
                 let until = (seconds > 0)
-                    .then(|| chrono::Utc::now() + chrono::Duration::seconds(seconds as i64));
+                    .then(|| chrono::Utc::now() + chrono::Duration::seconds(i64::from(seconds)));
                 self.fire(cx, |client| async move {
                     client.timeout_member(guild, user, until).await
                 })
@@ -1101,7 +1101,7 @@ impl Session {
         };
         let custom = custom.or_else(|| self.store.settings.custom_status.clone());
         self.store.settings.status = Some(status_name.to_owned());
-        self.store.settings.custom_status = custom.clone();
+        self.store.settings.custom_status.clone_from(&custom);
 
         self.push_presence(cx);
 

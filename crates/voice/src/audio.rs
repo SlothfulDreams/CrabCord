@@ -199,7 +199,7 @@ pub struct Resampler {
 impl Resampler {
     pub fn new(from: u32, to: u32) -> Self {
         Self {
-            ratio: from as f64 / to as f64,
+            ratio: f64::from(from) / f64::from(to),
             position: 0.0,
             last: 0.0,
         }
@@ -555,7 +555,7 @@ impl Playback {
                 Resampler::new(SAMPLE_RATE, output_rate),
                 Resampler::new(SAMPLE_RATE, output_rate),
             ],
-            rate_ratio: output_rate as f64 / SAMPLE_RATE as f64,
+            rate_ratio: f64::from(output_rate) / f64::from(SAMPLE_RATE),
             queue: VecDeque::new(),
         }
     }
