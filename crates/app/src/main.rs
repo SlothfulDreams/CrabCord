@@ -2,6 +2,7 @@ mod accounts;
 mod actions;
 mod assets;
 mod build_number;
+mod global_ptt;
 mod media_cache;
 mod media_http;
 mod session;

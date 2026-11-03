@@ -195,6 +195,9 @@ pub struct Session {
     command_indexes: HashMap<String, Rc<Vec<CommandEntry>>>,
     /// Index scopes being fetched.
     fetching_indexes: HashSet<String>,
+    /// Push-to-talk outside CrabCord's window, while that mode is on.
+    global_ptt: Option<crate::global_ptt::GlobalPtt>,
+    _settings: Subscription,
     /// Discord's built-in sounds, once fetched.
     default_sounds: Option<Arc<Vec<SoundboardSound>>>,
     /// Server soundboards, by guild, and whether they've been asked for.
@@ -277,7 +280,7 @@ impl Session {
                 }
             }
         });
-        Self {
+        let mut session = Self {
             store: Store::new(),
             client,
             gateway,
@@ -300,6 +303,8 @@ impl Session {
             invites: HashMap::new(),
             command_indexes: HashMap::new(),
             fetching_indexes: HashSet::new(),
+            global_ptt: None,
+            _settings: cx.observe_global::<AppSettings>(Self::sync_global_ptt),
             default_sounds: None,
             guild_sounds: HashMap::new(),
             sounds_requested: false,
@@ -312,7 +317,9 @@ impl Session {
             game_presence_flush: None,
             rpc_events: None,
             _pump: pump,
-        }
+        };
+        session.sync_global_ptt(cx);
+        session
     }
 
     fn handle_gateway_event(&mut self, event: GatewayEvent, cx: &mut Context<Self>) {
@@ -1044,6 +1051,17 @@ impl Session {
             components,
         );
         self.fire(cx, |client| async move { client.interact(body).await });
+    }
+
+    /// Starts or stops system-wide push-to-talk to match the input mode.
+    fn sync_global_ptt(&mut self, cx: &mut Context<Self>) {
+        let wanted = AppSettings::get(cx).input_mode == crate::settings::InputMode::PushToTalk;
+        if wanted == self.global_ptt.is_some() {
+            return;
+        }
+        self.global_ptt = wanted
+            .then(|| crate::global_ptt::GlobalPtt::start(self.voice_settings.control.clone()))
+            .flatten();
     }
 
     /// The sounds you can play, grouped and titled: the call's server

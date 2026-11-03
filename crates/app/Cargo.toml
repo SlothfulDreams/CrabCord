@@ -25,9 +25,15 @@ image = { version = "0.25.10", default-features = false }
 keyring = "4.2.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync", "macros"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
+global-hotkey = "0.9.0"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Wayland has no global key grabs; push-to-talk goes through the portal.
+ashpd = { version = "0.13.13", default-features = false, features = ["async-io", "global_shortcuts"] }
+futures-util = "0.3.34"
 
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
 libc = "0.2.191"
@@ -42,7 +48,7 @@ section = "net"
 depends = "$auto, libwebkit2gtk-4.1-0, libsecret-1-0, libvulkan1"
 assets = [
     ["target/release/crabcord", "usr/bin/", "755"],
-    ["../../packaging/linux/crabcord.desktop", "usr/share/applications/", "644"],
+    ["../../packaging/linux/io.github.slothfuldreams.crabcord.desktop", "usr/share/applications/", "644"],
     ["../../packaging/icon.svg", "usr/share/icons/hicolor/scalable/apps/crabcord.svg", "644"],
 ]
 
