@@ -217,6 +217,9 @@ pub struct Session {
     /// A voice message being recorded, and the channel it's for.
     pub recording: Option<(Snowflake, crabcord_voice::recorder::Recorder)>,
     _recording_tick: Option<Task<()>>,
+    /// Counts recording starts, discards and sends, so a microphone that
+    /// opens after the user moved on is closed instead of recorded.
+    recording_turn: u64,
     /// Your Go Live stream, and the stream you're watching.
     pub streaming: Option<GoLive>,
     pub watching: Option<GoLive>,
@@ -334,6 +337,7 @@ impl Session {
             _settings: cx.observe_global::<AppSettings>(Self::sync_global_ptt),
             recording: None,
             _recording_tick: None,
+            recording_turn: 0,
             streaming: None,
             watching: None,
             _stream_events: None,
@@ -1145,6 +1149,8 @@ impl Session {
         let settings = AppSettings::get(cx);
         let (input, gain) = (settings.input_device.clone(), settings.input_volume);
         self.recording = None;
+        self.recording_turn += 1;
+        let turn = self.recording_turn;
         cx.spawn(async move |this, cx| {
             let started = cx
                 .background_spawn(
@@ -1152,6 +1158,8 @@ impl Session {
                 )
                 .await;
             this.update(cx, |this, cx| match started {
+                // Discarded, sent or restarted while the microphone opened.
+                Ok(_) if this.recording_turn != turn => {}
                 Ok(recorder) => {
                     this.recording = Some((channel, recorder));
                     this.tick_recording(cx);
@@ -1194,6 +1202,7 @@ impl Session {
     }
 
     pub fn cancel_recording(&mut self, cx: &mut Context<Self>) {
+        self.recording_turn += 1;
         self.recording = None;
         self._recording_tick = None;
         cx.notify();
@@ -1201,6 +1210,7 @@ impl Session {
 
     /// Stops recording and sends the voice message, replying if asked.
     pub fn send_recording(&mut self, reply: Option<MessageReference>, cx: &mut Context<Self>) {
+        self.recording_turn += 1;
         let Some((channel, recorder)) = self.recording.take() else {
             return;
         };
@@ -1329,7 +1339,17 @@ impl Session {
             capture: false,
         };
         let control = self.voice_settings.control.clone();
-        let Some((stream, sending)) = self.stream_mut(key) else {
+        let Some((_, sending)) = self.stream_mut(key) else {
+            return;
+        };
+        // Stop reading the old connection first, so its closing isn't taken
+        // for the stream ending.
+        if sending {
+            self._stream_events = None;
+        } else {
+            self._watch_events = None;
+        }
+        let Some((stream, _)) = self.stream_mut(key) else {
             return;
         };
         stream.connection = None;
@@ -1574,16 +1594,26 @@ impl Session {
                     samples
                 }
             };
+            let length = Duration::from_secs_f64(
+                samples.len() as f64 / f64::from(crabcord_voice::audio::SAMPLE_RATE),
+            );
             let player = cx
                 .background_executor()
                 .spawn(async move {
                     crabcord_voice::clip::ClipPlayer::start(samples, 0, output, volume)
                 })
                 .await;
-            if let Ok(player) = player {
-                this.update(cx, |this, _| this.playing_sounds.push(player))
-                    .ok();
-            }
+            let Ok(player) = player else {
+                return;
+            };
+            this.update(cx, |this, _| this.playing_sounds.push(player))
+                .ok();
+            // Close the speakers once it's done, rather than at the next sound.
+            cx.background_executor()
+                .timer(length + Duration::from_millis(500))
+                .await;
+            this.update(cx, |this, _| this.playing_sounds.retain(|p| !p.finished()))
+                .ok();
         })
         .detach();
     }
@@ -1900,6 +1930,9 @@ impl Session {
             }
             return;
         }
+        // Streams belong to the call being left.
+        self.stop_streaming(cx);
+        self.stop_watching(cx);
         if let Some(mut previous) = self.voice.take() {
             release_video(&mut previous, cx);
         }
@@ -2001,10 +2034,14 @@ impl Session {
                     // Moved elsewhere (by another client or a moderator).
                     call.channel_id = channel;
                     call.set_session_id(state.session_id.clone());
+                    self.stop_streaming(cx);
+                    self.stop_watching(cx);
                     return;
                 }
                 None => {
                     // Disconnected elsewhere.
+                    self.stop_streaming(cx);
+                    self.stop_watching(cx);
                     if let Some(mut call) = self.voice.take() {
                         release_video(&mut call, cx);
                     }
