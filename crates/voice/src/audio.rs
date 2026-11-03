@@ -31,6 +31,9 @@ const MAX_BUFFERED: usize = SAMPLE_RATE as usize / 5 * CHANNELS;
 pub struct AudioConfig {
     pub input_device: Option<String>,
     pub output_device: Option<String>,
+    /// Whether to open the microphone. Go Live connections don't: a stream
+    /// sends a screen, and watching one only listens.
+    pub capture: bool,
 }
 
 /// Live controls shared with the audio threads.
@@ -257,6 +260,9 @@ struct Mixer {
 
 pub struct AudioEngine {
     pub control: Arc<AudioControl>,
+    /// Keeps the frame channel open when nothing captures into it, so the
+    /// connection doesn't read its closing as the audio having stopped.
+    _idle_frames: Option<mpsc::UnboundedSender<Captured>>,
     mixer: Arc<Mutex<Mixer>>,
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -273,6 +279,7 @@ impl AudioEngine {
         let mixer = Arc::new(Mutex::new(Mixer::default()));
         let stop = Arc::new(AtomicBool::new(false));
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let idle_frames = (!config.capture).then(|| frames.clone());
 
         let thread = {
             let control = control.clone();
@@ -301,6 +308,7 @@ impl AudioEngine {
         ready_rx.recv().map_err(|_| VoiceError::ThreadGone)??;
         Ok(Self {
             control,
+            _idle_frames: idle_frames,
             mixer,
             stop,
             thread: Some(thread),
@@ -355,15 +363,30 @@ fn open_streams(
     control: Arc<AudioControl>,
     mixer: Arc<Mutex<Mixer>>,
     frames: mpsc::UnboundedSender<Captured>,
-) -> Result<(cpal::Stream, cpal::Stream), VoiceError> {
+) -> Result<(Option<cpal::Stream>, cpal::Stream), VoiceError> {
+    let input_stream = if config.capture {
+        Some(open_input(config, control.clone(), frames)?)
+    } else {
+        None
+    };
+    let output_stream = open_output(config, control, mixer)?;
+    if let Some(input) = &input_stream {
+        input.play()?;
+    }
+    output_stream.play()?;
+    Ok((input_stream, output_stream))
+}
+
+fn open_input(
+    config: &AudioConfig,
+    control: Arc<AudioControl>,
+    frames: mpsc::UnboundedSender<Captured>,
+) -> Result<cpal::Stream, VoiceError> {
     let input =
         find_device(true, config.input_device.as_deref()).ok_or(VoiceError::NoMicrophone)?;
-    let output =
-        find_device(false, config.output_device.as_deref()).ok_or(VoiceError::NoSpeaker)?;
-
     let input_config = input.default_input_config()?;
-    let capture = Capture::new(input_config.sample_rate(), control.clone(), frames)?;
-    let input_stream = match input_config.sample_format() {
+    let capture = Capture::new(input_config.sample_rate(), control, frames)?;
+    match input_config.sample_format() {
         SampleFormat::F32 => input_stream::<f32>(&input, &input_config, capture),
         SampleFormat::F64 => input_stream::<f64>(&input, &input_config, capture),
         SampleFormat::I16 => input_stream::<i16>(&input, &input_config, capture),
@@ -376,11 +399,19 @@ fn open_streams(
             device: "microphone",
             format,
         }),
-    }?;
+    }
+}
 
+fn open_output(
+    config: &AudioConfig,
+    control: Arc<AudioControl>,
+    mixer: Arc<Mutex<Mixer>>,
+) -> Result<cpal::Stream, VoiceError> {
+    let output =
+        find_device(false, config.output_device.as_deref()).ok_or(VoiceError::NoSpeaker)?;
     let output_config = output.default_output_config()?;
     let playback = Playback::new(output_config.sample_rate(), control, mixer);
-    let output_stream = match output_config.sample_format() {
+    match output_config.sample_format() {
         SampleFormat::F32 => output_stream::<f32>(&output, &output_config, playback),
         SampleFormat::F64 => output_stream::<f64>(&output, &output_config, playback),
         SampleFormat::I16 => output_stream::<i16>(&output, &output_config, playback),
@@ -393,11 +424,7 @@ fn open_streams(
             device: "speaker",
             format,
         }),
-    }?;
-
-    input_stream.play()?;
-    output_stream.play()?;
-    Ok((input_stream, output_stream))
+    }
 }
 
 /// Captures in the device's own sample format, converted to the `f32`
@@ -685,6 +712,7 @@ mod tests {
         let control = Arc::new(AudioControl::default());
         let engine = AudioEngine {
             control: control.clone(),
+            _idle_frames: None,
             mixer: mixer.clone(),
             stop: Arc::new(AtomicBool::new(true)),
             thread: None,

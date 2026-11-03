@@ -1692,6 +1692,7 @@ impl Session {
         let audio = AudioConfig {
             input_device: settings.input_device.clone(),
             output_device: settings.output_device.clone(),
+            capture: true,
         };
         let control = self.voice_settings.control.clone();
         control.set_input_volume(settings.input_volume);

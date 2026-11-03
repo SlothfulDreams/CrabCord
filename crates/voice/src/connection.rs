@@ -46,6 +46,9 @@ pub struct VoiceInfo {
     pub server_id: u64,
     pub channel_id: u64,
     pub user_id: u64,
+    /// A Go Live stream's connection rather than a call's: its video is a
+    /// screen share.
+    pub go_live: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -267,7 +270,7 @@ async fn handshake(info: &VoiceInfo, dave: &mut Dave) -> Result<Handshake, Voice
             "session_id": info.session_id,
             "token": info.token,
             "video": true,
-            "streams": [{ "type": "video", "rid": "100", "quality": 100 }],
+            "streams": [{ "type": stream_type(info.go_live), "rid": "100", "quality": 100 }],
             "max_dave_protocol_version": dave::MAX_PROTOCOL_VERSION,
         }),
     )
@@ -491,12 +494,12 @@ async fn run(
                                 false
                             }
                         };
-                        send_json(&mut socket, op::VIDEO, video_payload(ssrc, video_ssrc, rtx_ssrc, active)).await?;
+                        send_json(&mut socket, op::VIDEO, video_payload(ssrc, video_ssrc, rtx_ssrc, active, info.go_live)).await?;
                     }
                     Some(Command::SetVideo(None)) => {
                         outgoing_video.stop();
                         let _ = events.send(VoiceEvent::VideoEnded(info.user_id));
-                        send_json(&mut socket, op::VIDEO, video_payload(ssrc, video_ssrc, rtx_ssrc, false)).await?;
+                        send_json(&mut socket, op::VIDEO, video_payload(ssrc, video_ssrc, rtx_ssrc, false, info.go_live)).await?;
                     }
                 }
             }
@@ -505,7 +508,7 @@ async fn run(
                     // The capture ended by itself, e.g. a camera unplugged.
                     outgoing_video.stop();
                     let _ = events.send(VoiceEvent::VideoEnded(info.user_id));
-                    send_json(&mut socket, op::VIDEO, video_payload(ssrc, video_ssrc, rtx_ssrc, false)).await?;
+                    send_json(&mut socket, op::VIDEO, video_payload(ssrc, video_ssrc, rtx_ssrc, false, info.go_live)).await?;
                     continue;
                 };
                 let frame = Arc::new(frame);
@@ -648,13 +651,24 @@ async fn start_video(
     Ok((capture, encoder))
 }
 
-fn video_payload(audio_ssrc: u32, video_ssrc: u32, rtx_ssrc: u32, active: bool) -> Value {
+/// Go Live streams send a screen; calls send a camera or screen as video.
+fn stream_type(go_live: bool) -> &'static str {
+    if go_live { "screen" } else { "video" }
+}
+
+fn video_payload(
+    audio_ssrc: u32,
+    video_ssrc: u32,
+    rtx_ssrc: u32,
+    active: bool,
+    go_live: bool,
+) -> Value {
     json!({
         "audio_ssrc": audio_ssrc,
         "video_ssrc": if active { video_ssrc } else { 0 },
         "rtx_ssrc": if active { rtx_ssrc } else { 0 },
         "streams": [{
-            "type": "video",
+            "type": stream_type(go_live),
             "rid": "100",
             "ssrc": video_ssrc,
             "active": active,

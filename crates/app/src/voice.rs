@@ -99,6 +99,7 @@ impl VoiceCall {
             server_id: self.guild_id.unwrap_or(self.channel_id).0,
             channel_id: self.channel_id.0,
             user_id: user_id.0,
+            go_live: false,
         };
         let (connection, events) =
             VoiceConnection::connect(crate::session::runtime().handle(), info, audio, control);
