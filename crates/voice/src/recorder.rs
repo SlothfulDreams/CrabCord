@@ -100,13 +100,13 @@ fn open(
     gain: f32,
     samples: Arc<Mutex<Vec<f32>>>,
 ) -> Result<cpal::Stream, VoiceError> {
-    use cpal::traits::DeviceTrait as _;
+    use cpal::traits::{DeviceTrait as _, StreamTrait as _};
     let device = crate::audio::find_device(true, input).ok_or(VoiceError::NoMicrophone)?;
     let config = device.default_input_config()?;
     let mut resampler = Resampler::new(config.sample_rate(), SAMPLE_RATE);
     let (mut mono, mut resampled) = (Vec::new(), Vec::new());
     let limit = (MAX_SECONDS * f64::from(SAMPLE_RATE)) as usize;
-    crate::audio::input_stream_for(&device, &config, move |data, channels| {
+    let stream = crate::audio::input_stream_for(&device, &config, move |data, channels| {
         mono.clear();
         mono.extend(
             data.chunks(channels.max(1))
@@ -117,7 +117,9 @@ fn open(
         let mut samples = samples.lock().unwrap_or_else(PoisonError::into_inner);
         let room = limit.saturating_sub(samples.len());
         samples.extend_from_slice(&resampled[..resampled.len().min(room)]);
-    })
+    })?;
+    stream.play()?;
+    Ok(stream)
 }
 
 /// Encodes mono 48 kHz samples as an Ogg Opus clip.
