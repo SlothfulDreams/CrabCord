@@ -181,6 +181,10 @@ pub struct AppSettings {
     pub keybinds: BTreeMap<String, String>,
     pub streamer_mode: bool,
     pub streamer: StreamerOptions,
+    /// Underline misspelled words in the composer.
+    pub spellcheck: bool,
+    /// Words added to the dictionary, lowercase.
+    pub dictionary: Vec<String>,
 }
 
 /// What Streamer Mode hides or silences while it's on.
@@ -229,6 +233,8 @@ impl Default for AppSettings {
             keybinds: BTreeMap::new(),
             streamer_mode: false,
             streamer: StreamerOptions::default(),
+            spellcheck: true,
+            dictionary: Vec::new(),
         }
     }
 }

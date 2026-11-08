@@ -41,6 +41,7 @@ use super::sidebar::channel_icon;
 use super::uploads::{FREE_UPLOAD_LIMIT, Upload, open_image_viewer, upload_chip};
 use super::voice_message::{ClipView, render_audio_file, render_voice_message};
 use super::{author_tag, tip};
+use crate::actions;
 use crate::session::{Session, SessionEvent, on_tokio};
 use crate::settings::AppSettings;
 use crate::theme::{EMOJI_FONT, palette};
@@ -139,6 +140,10 @@ pub struct ChatView {
     /// The GIF and sticker picker, when open.
     media_picker: Option<(Entity<MediaPicker>, Subscription)>,
     completion: Option<Completion>,
+    /// Misspelled words in the composer, as byte ranges.
+    misspelled: Vec<std::ops::Range<usize>>,
+    /// The word a right-click menu offered corrections for, and those.
+    spelling: Option<(std::ops::Range<usize>, Vec<String>)>,
     /// A message to reveal once a jump's history page arrives.
     pending_jump: Option<Snowflake>,
     /// The message under the pointer; only it gets the hover toolbar.
@@ -324,6 +329,8 @@ impl ChatView {
             picker: None,
             media_picker: None,
             completion: None,
+            misspelled: Vec::new(),
+            spelling: None,
             pending_jump: None,
             hovered: None,
             showing_call: false,
@@ -496,6 +503,7 @@ impl ChatView {
             }
             InputEvent::Change => {
                 self.update_completion(cx);
+                self.check_spelling(cx);
                 let text = composer.read(cx).value();
                 // Like Discord, slash commands don't show you as typing.
                 let empty = text.is_empty() || text.starts_with('/');
@@ -1848,6 +1856,114 @@ impl ChatView {
         }
     }
 
+    fn check_spelling(&mut self, cx: &mut Context<Self>) {
+        let settings = AppSettings::get(cx);
+        let misspelled = if settings.spellcheck {
+            let text = self.composer.read(cx).value();
+            crate::spell::misspellings(&text, &settings.dictionary)
+        } else {
+            Vec::new()
+        };
+        // The underlines are drawn by this view, so it redraws when they move.
+        if misspelled != self.misspelled {
+            self.misspelled = misspelled;
+            cx.notify();
+        }
+    }
+
+    /// The corrections to offer for a right-click in the composer, if the
+    /// click (which moved the cursor) landed on a misspelled word.
+    fn spelling_menu(&mut self, cx: &mut Context<Self>) -> Option<Vec<String>> {
+        let cursor = self.composer.read(cx).cursor();
+        let range = self
+            .misspelled
+            .iter()
+            .find(|r| r.start <= cursor && cursor <= r.end)?
+            .clone();
+        let word = self
+            .composer
+            .read(cx)
+            .value()
+            .get(range.clone())?
+            .to_owned();
+        let suggestions = crate::spell::suggestions(&word);
+        self.spelling = Some((range, suggestions.clone()));
+        Some(suggestions)
+    }
+
+    fn use_suggestion(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((range, suggestions)) = self.spelling.take() else {
+            return;
+        };
+        let Some(word) = suggestions.into_iter().nth(index) else {
+            return;
+        };
+        self.composer.update(cx, |state, cx| {
+            state.set_selected_range(range, cx);
+            state.replace(word, window, cx);
+        });
+        self.check_spelling(cx);
+        cx.notify();
+    }
+
+    fn add_to_dictionary(&mut self, cx: &mut Context<Self>) {
+        let Some((range, _)) = self.spelling.take() else {
+            return;
+        };
+        let Some(word) = self
+            .composer
+            .read(cx)
+            .value()
+            .get(range)
+            .map(str::to_lowercase)
+        else {
+            return;
+        };
+        AppSettings::update(cx, |s| {
+            if !s.dictionary.contains(&word) {
+                s.dictionary.push(word);
+            }
+        });
+        self.check_spelling(cx);
+        cx.notify();
+    }
+
+    /// Red wavy lines under the misspelled words, drawn over the composer
+    /// where the textarea last laid them out.
+    fn spelling_underlines(&self) -> impl IntoElement + use<> {
+        let composer = self.composer.clone();
+        let words = self.misspelled.clone();
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, cx| {
+                let state = composer.read(cx);
+                let style = UnderlineStyle {
+                    color: Some(palette().danger),
+                    thickness: px(1.),
+                    wavy: true,
+                };
+                window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                    for range in &words {
+                        let Some(word) = state.range_to_bounds(range) else {
+                            continue;
+                        };
+                        // A word wrapped onto two lines comes back as one
+                        // odd box; leave it unmarked.
+                        if word.size.width <= px(0.) || word.size.height > px(30.) {
+                            continue;
+                        }
+                        let baseline = point(word.origin.x, word.bottom() - px(3.));
+                        window.paint_underline(baseline, word.size.width, &style);
+                    }
+                });
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    }
+
     fn accept_completion(
         &mut self,
         index: Option<usize>,
@@ -3034,13 +3150,44 @@ impl ChatView {
                 }),
             )
         });
-        let textarea = Textarea::new(&self.composer).appearance(false).on_paste({
-            let this = cx.weak_entity();
-            move |item, _, cx| {
-                this.update(cx, |this, cx| this.paste(item, cx))
-                    .unwrap_or(false)
-            }
-        });
+        let textarea = Textarea::new(&self.composer)
+            .appearance(false)
+            .context_menu({
+                let this = cx.weak_entity();
+                move |mut menu, _, cx| {
+                    let suggestions = this
+                        .update(cx, |this, cx| this.spelling_menu(cx))
+                        .ok()
+                        .flatten();
+                    if let Some(suggestions) = suggestions {
+                        let actions: [Box<dyn Action>; crate::spell::MAX_SUGGESTIONS] = [
+                            Box::new(actions::UseSuggestion1),
+                            Box::new(actions::UseSuggestion2),
+                            Box::new(actions::UseSuggestion3),
+                            Box::new(actions::UseSuggestion4),
+                            Box::new(actions::UseSuggestion5),
+                        ];
+                        for (word, action) in suggestions.into_iter().zip(actions) {
+                            menu = menu.menu(word, action);
+                        }
+                        menu = menu
+                            .menu("Add to Dictionary", Box::new(actions::AddToDictionary))
+                            .separator();
+                    }
+                    menu.menu("Cut", Box::new(input::Cut))
+                        .menu("Copy", Box::new(input::Copy))
+                        .menu("Paste", Box::new(input::Paste))
+                        .separator()
+                        .menu("Select All", Box::new(input::SelectAll))
+                }
+            })
+            .on_paste({
+                let this = cx.weak_entity();
+                move |item, _, cx| {
+                    this.update(cx, |this, cx| this.paste(item, cx))
+                        .unwrap_or(false)
+                }
+            });
 
         div()
             .flex()
@@ -3121,7 +3268,44 @@ impl ChatView {
                         ComposerKey::PageDown,
                         cx,
                     ))
-                    .child(div().flex_1().min_w_0().child(textarea))
+                    .on_action(
+                        cx.listener(|this, _: &actions::UseSuggestion1, window, cx| {
+                            this.use_suggestion(0, window, cx)
+                        }),
+                    )
+                    .on_action(
+                        cx.listener(|this, _: &actions::UseSuggestion2, window, cx| {
+                            this.use_suggestion(1, window, cx)
+                        }),
+                    )
+                    .on_action(
+                        cx.listener(|this, _: &actions::UseSuggestion3, window, cx| {
+                            this.use_suggestion(2, window, cx)
+                        }),
+                    )
+                    .on_action(
+                        cx.listener(|this, _: &actions::UseSuggestion4, window, cx| {
+                            this.use_suggestion(3, window, cx)
+                        }),
+                    )
+                    .on_action(
+                        cx.listener(|this, _: &actions::UseSuggestion5, window, cx| {
+                            this.use_suggestion(4, window, cx)
+                        }),
+                    )
+                    .on_action(cx.listener(|this, _: &actions::AddToDictionary, _, cx| {
+                        this.add_to_dictionary(cx)
+                    }))
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .child(textarea)
+                            .when(!self.misspelled.is_empty(), |s| {
+                                s.child(self.spelling_underlines())
+                            }),
+                    )
                     .when(can_record, |s| {
                         s.child(
                             composer_button("record-voice", IconName::Mic)

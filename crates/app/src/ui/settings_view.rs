@@ -375,6 +375,18 @@ impl SettingsView {
                 AppSettings::get(cx).show_member_list,
                 |s, v| s.show_member_list = v,
             ))
+            .child(self.toggle_row(
+                "spellcheck",
+                "Spellcheck",
+                "Underline misspelled words in your messages; right-click one for corrections.",
+                AppSettings::get(cx).spellcheck,
+                |s, v| {
+                    s.spellcheck = v;
+                    if v {
+                        crate::spell::preload();
+                    }
+                },
+            ))
             .into_any_element()
     }
 

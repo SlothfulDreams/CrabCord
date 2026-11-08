@@ -60,6 +60,14 @@ actions!(
         OpenSettings,
         /// Turns Streamer Mode on or off (no key until you choose one).
         ToggleStreamerMode,
+        /// Replaces a misspelled word with the first correction offered.
+        UseSuggestion1,
+        UseSuggestion2,
+        UseSuggestion3,
+        UseSuggestion4,
+        UseSuggestion5,
+        /// Stops marking a word as misspelled.
+        AddToDictionary,
         /// Quits the application.
         Quit,
     ]

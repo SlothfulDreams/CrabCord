@@ -31,6 +31,7 @@ tracing-subscriber.workspace = true
 global-hotkey = "0.9.0"
 velato = { version = "0.12.0", default-features = false }
 vello_cpu = { version = "0.3.0", default-features = false, features = ["std", "u8_pipeline"] }
+spellbook = "0.4.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Wayland has no global key grabs; push-to-talk goes through the portal.

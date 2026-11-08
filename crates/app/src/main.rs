@@ -9,6 +9,7 @@ mod media_cache;
 mod media_http;
 mod session;
 mod settings;
+mod spell;
 mod theme;
 mod ui;
 mod voice;
@@ -57,6 +58,9 @@ fn main() {
             }
             let app_settings = settings::AppSettings::load();
             actions::bind_keys(&app_settings.keybinds, cx);
+            if app_settings.spellcheck {
+                spell::preload();
+            }
             app_settings.theme.apply(cx);
             cx.set_global(app_settings);
             cx.set_http_client(Arc::new(media_http::MediaHttpClient::new()));
