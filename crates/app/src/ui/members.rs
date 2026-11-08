@@ -9,7 +9,7 @@ use crabcord_store::{Change, MemberListEntry, Store};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::avatar::avatar;
+use super::avatar::decorated_avatar;
 use super::menus::{MenuFor, user_menu};
 use crate::session::{Session, SessionEvent};
 use crate::theme::{hex, palette};
@@ -99,7 +99,15 @@ fn member_row(
         .cursor_pointer()
         .when(offline, |s| s.opacity(0.4))
         .hover(|s| s.bg(palette.hover).opacity(1.))
-        .child(avatar(url, px(32.), Some(status)))
+        .child(decorated_avatar(
+            url,
+            px(32.),
+            Some(status),
+            palette.sidebar,
+            store
+                .user(user)
+                .and_then(|u| u.avatar_decoration_data.as_ref()),
+        ))
         .child(
             div()
                 .flex_1()

@@ -75,8 +75,9 @@ pub fn sticker(id: Snowflake, format_type: u8, size: u32) -> String {
     }
 }
 
+/// An avatar decoration's still image; Discord animates them only on hover.
 pub fn avatar_decoration(asset: &str, size: u32) -> String {
-    format!("{CDN_BASE}/avatar-decoration-presets/{asset}.png?size={size}&passthrough=true")
+    format!("{CDN_BASE}/avatar-decoration-presets/{asset}.png?size={size}")
 }
 
 /// Asks the media proxy for a resized copy of an attachment or embed image.

@@ -1,4 +1,4 @@
-use crabcord_api::models::Status;
+use crabcord_api::models::{AvatarDecorationData, Status};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -26,7 +26,27 @@ pub fn avatar_on(
     status: Option<Status>,
     background: Hsla,
 ) -> Div {
+    decorated_avatar(url, size, status, background, None)
+}
+
+/// Like [`avatar_on`], with the user's avatar decoration around it: a fifth
+/// larger than the avatar, centred on it, under the presence dot.
+pub fn decorated_avatar(
+    url: impl Into<SharedString>,
+    size: Pixels,
+    status: Option<Status>,
+    background: Hsla,
+    decoration: Option<&AvatarDecorationData>,
+) -> Div {
     let palette = palette();
+    let decoration = decoration.map(|d| {
+        let pixels = (f32::from(size) * 1.2 * 2.0).round() as u32;
+        super::media::media(crabcord_api::cdn::avatar_decoration(&d.asset, pixels))
+            .absolute()
+            .top(-size * 0.1)
+            .left(-size * 0.1)
+            .size(size * 1.2)
+    });
     let url: SharedString = url.into();
     let dot = size * 0.32;
     div()
@@ -40,6 +60,7 @@ pub fn avatar_on(
                 .bg(palette.input)
                 .object_fit(ObjectFit::Cover),
         )
+        .children(decoration)
         .when_some(status, |this, status| {
             this.child(
                 div()

@@ -8,7 +8,7 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::avatar::avatar;
+use super::avatar::decorated_avatar;
 use super::image_cache::with_image_cache;
 use super::markdown::{LinkTarget, MarkdownContext, render_markdown};
 use crate::session::{Session, SessionEvent, on_tokio};
@@ -258,7 +258,13 @@ impl Render for ProfileCard {
                             .rounded_full()
                             .border_4()
                             .border_color(palette.sidebar)
-                            .child(avatar(user.animated_avatar_url(160), px(80.), Some(status))),
+                            .child(decorated_avatar(
+                                user.animated_avatar_url(160),
+                                px(80.),
+                                Some(status),
+                                palette.sidebar,
+                                user.avatar_decoration_data.as_ref(),
+                            )),
                     )
                     .child(
                         div()

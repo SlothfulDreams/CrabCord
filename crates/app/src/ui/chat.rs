@@ -1088,7 +1088,7 @@ impl ChatView {
             .id(ElementId::Name(format!("avatar-{}", message.id).into()))
             .flex_none()
             .cursor_pointer()
-            .child(avatar(
+            .child(super::avatar::decorated_avatar(
                 // Animated avatars play while the message is hovered.
                 if hovered {
                     message.author.animated_avatar_url(80)
@@ -1097,6 +1097,8 @@ impl ChatView {
                 },
                 px(40.),
                 None,
+                palette.chat,
+                message.author.avatar_decoration_data.as_ref(),
             ))
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(ChatEvent::OpenProfile(author_id))));
         let header = self.render_author_header(store, message, guild, cx);

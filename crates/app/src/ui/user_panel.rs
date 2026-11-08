@@ -15,7 +15,7 @@ use gpui_kit::component::{Icon, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::avatar::avatar;
+use super::avatar::decorated_avatar;
 use super::tip;
 use crate::session::Session;
 use crate::theme::palette;
@@ -81,7 +81,13 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(avatar(user.avatar_url(80), px(32.), Some(status)))
+                .child(decorated_avatar(
+                    user.avatar_url(80),
+                    px(32.),
+                    Some(status),
+                    palette.sidebar,
+                    user.avatar_decoration_data.as_ref(),
+                ))
                 .child(
                     div()
                         .w(px(132.))
