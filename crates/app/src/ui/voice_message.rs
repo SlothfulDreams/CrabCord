@@ -106,6 +106,116 @@ pub fn render_voice_message(
         )
 }
 
+/// An audio file attached to a message: its name and size, then a play
+/// button, a progress bar and the time. The length shows once it's decoded.
+pub fn render_audio_file(
+    attachment: Snowflake,
+    name: &str,
+    size: &str,
+    length: Option<f64>,
+    view: ClipView,
+    on_toggle: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let palette = palette();
+    let played = length.map(|l| l * f64::from(view.progress));
+    let time = match (played, length) {
+        (Some(played), Some(length)) => format!("{} / {}", clock(played), clock(length)),
+        _ => "--:--".to_owned(),
+    };
+    div()
+        .id(ElementId::Name(format!("audio-file-{attachment}").into()))
+        .mt_1()
+        .w(px(400.))
+        .p_3()
+        .rounded_lg()
+        .bg(palette.input)
+        .border_1()
+        .border_color(palette.divider)
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    Icon::new(IconName::Music)
+                        .size_5()
+                        .text_color(palette.text_muted),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .truncate()
+                                .text_color(palette.link)
+                                .child(name.to_owned()),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(palette.text_faint)
+                                .child(size.to_owned()),
+                        ),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(
+                    div()
+                        .id(ElementId::Name(
+                            format!("audio-file-play-{attachment}").into(),
+                        ))
+                        .flex_none()
+                        .size(px(28.))
+                        .rounded_full()
+                        .bg(palette.accent)
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(gpui_kit::white())
+                        .when(view.loading, |s| s.opacity(0.6))
+                        .child(
+                            Icon::new(if view.playing {
+                                IconName::Pause
+                            } else {
+                                IconName::Play
+                            })
+                            .size_4(),
+                        )
+                        .on_click(move |_, window, cx| on_toggle(window, cx)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .h(px(4.))
+                        .rounded_full()
+                        .bg(palette.text_faint.opacity(0.4))
+                        .child(
+                            div()
+                                .h_full()
+                                .rounded_full()
+                                .bg(palette.accent)
+                                .w(relative(view.progress.clamp(0.0, 1.0))),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_xs()
+                        .text_color(palette.text_muted)
+                        .child(time),
+                ),
+        )
+}
+
 /// `levels` squeezed (or stretched) to [`BARS`] bars, each the loudest
 /// point it covers.
 fn bars(levels: &[u8]) -> Vec<u8> {

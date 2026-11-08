@@ -38,7 +38,7 @@ use super::menus::copy_item;
 use super::poll::{PollActions, render_poll};
 use super::sidebar::channel_icon;
 use super::uploads::{FREE_UPLOAD_LIMIT, Upload, open_image_viewer, upload_chip};
-use super::voice_message::{ClipView, render_voice_message};
+use super::voice_message::{ClipView, render_audio_file, render_voice_message};
 use super::{author_tag, tip};
 use crate::session::{Session, SessionEvent, on_tokio};
 use crate::settings::AppSettings;
@@ -1171,19 +1171,13 @@ impl ChatView {
             })
     }
 
-    /// The message text, attachments, stickers, embeds and reactions.
-    /// A voice message's player, for messages that are one.
-    fn voice_message(&self, message: &Message, cx: &Context<Self>) -> Option<AnyElement> {
-        if message.flags & Message::FLAG_IS_VOICE_MESSAGE == 0 {
-            return None;
-        }
-        let attachment = message.attachments.first()?.clone();
-        let id = attachment.id;
-        let state = self.clips.get(&id);
+    /// How far a clip has played, and whether it's playing or loading.
+    fn clip_view(&self, attachment: Snowflake) -> (ClipView, usize) {
+        let state = self.clips.get(&attachment);
         let total = state
             .and_then(|s| s.samples.as_ref())
             .map_or(0, |s| s.len());
-        let playing = self.clip.as_ref().filter(|c| c.attachment == id);
+        let playing = self.clip.as_ref().filter(|c| c.attachment == attachment);
         let position = playing.map_or(state.map_or(0, |s| s.position), |c| c.player.position());
         let view = ClipView {
             progress: if total == 0 {
@@ -1194,6 +1188,34 @@ impl ChatView {
             playing: playing.is_some(),
             loading: state.is_some_and(|s| s.loading),
         };
+        (view, total)
+    }
+
+    /// A player for an audio file attached to a message.
+    fn audio_player(&self, attachment: Attachment, cx: &Context<Self>) -> AnyElement {
+        let (view, total) = self.clip_view(attachment.id);
+        let length = (total > 0).then(|| total as f64 / 48_000.0);
+        let this = cx.weak_entity();
+        let (id, name, size) = (
+            attachment.id,
+            attachment.filename.clone(),
+            format_size(attachment.size),
+        );
+        render_audio_file(id, &name, &size, length, view, move |_, cx| {
+            this.update(cx, |this, cx| this.toggle_clip(&attachment, cx))
+                .ok();
+        })
+        .into_any_element()
+    }
+
+    /// A voice message's player, for messages that are one.
+    fn voice_message(&self, message: &Message, cx: &Context<Self>) -> Option<AnyElement> {
+        if message.flags & Message::FLAG_IS_VOICE_MESSAGE == 0 {
+            return None;
+        }
+        let attachment = message.attachments.first()?.clone();
+        let id = attachment.id;
+        let (view, _) = self.clip_view(id);
         let this = cx.weak_entity();
         Some(
             render_voice_message(
@@ -1237,7 +1259,7 @@ impl ChatView {
         cx.spawn(async move |this, cx| {
             let decoded = on_tokio(async move {
                 let bytes = crabcord_api::http::fetch_media(&url).await?;
-                anyhow::Ok(crabcord_voice::clip::decode(&bytes)?)
+                anyhow::Ok(crabcord_voice::clip::decode_any(bytes)?)
             })
             .await;
             this.update(cx, |this, cx| {
@@ -1516,7 +1538,15 @@ impl ChatView {
             )
             .map(|s| match self.voice_message(message, cx) {
                 Some(player) => s.child(player),
-                None => s.children(render_attachments(&message.attachments)),
+                None => {
+                    let (audio, other): (Vec<Attachment>, Vec<Attachment>) = message
+                        .attachments
+                        .iter()
+                        .cloned()
+                        .partition(Attachment::is_audio);
+                    s.children(render_attachments(&other))
+                        .children(audio.into_iter().map(|a| self.audio_player(a, cx)))
+                }
             })
             .children(message.sticker_items.iter().map(render_sticker))
             .when(message.flags & Message::FLAG_SUPPRESS_EMBEDS == 0, |s| {

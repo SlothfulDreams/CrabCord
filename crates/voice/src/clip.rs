@@ -90,8 +90,20 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<f32>, VoiceError> {
     Ok(samples)
 }
 
-/// Decodes a soundboard sound (MP3 or Ogg Vorbis) to mono samples at
-/// 48 kHz.
+/// Decodes any audio file CrabCord can play (Ogg Opus, MP3, Ogg Vorbis,
+/// FLAC, WAV, or AAC in MP4) to mono samples at 48 kHz.
+pub fn decode_any(bytes: Vec<u8>) -> Result<Vec<f32>, VoiceError> {
+    // Opus in Ogg, which voice messages are, has a decoder of its own.
+    let opus = bytes.starts_with(b"OggS") && bytes.windows(8).take(64).any(|w| w == b"OpusHead");
+    if opus {
+        decode(&bytes)
+    } else {
+        decode_sound(bytes)
+    }
+}
+
+/// Decodes a sound in any format but Ogg Opus (soundboard sounds are MP3
+/// or Ogg Vorbis) to mono samples at 48 kHz.
 pub fn decode_sound(bytes: Vec<u8>) -> Result<Vec<f32>, VoiceError> {
     use symphonia::core::codecs::audio::AudioDecoderOptions;
     use symphonia::core::formats::probe::Hint;
@@ -312,5 +324,31 @@ mod tests {
         bytes.extend(page(&[45, 3], &[&long[255..], &[1, 2, 3]].concat()));
         let (packets, _) = ogg_packets(&bytes);
         assert_eq!(packets, vec![long, vec![1, 2, 3]]);
+    }
+
+    /// A WAV file of `seconds` of silence: 16-bit stereo at 44.1 kHz.
+    fn wav(seconds: u32) -> Vec<u8> {
+        let (rate, channels, bits) = (44_100u32, 2u16, 16u16);
+        let data = rate * seconds * u32::from(channels) * u32::from(bits / 8);
+        let mut out = b"RIFF".to_vec();
+        out.extend((36 + data).to_le_bytes());
+        out.extend(b"WAVEfmt ");
+        out.extend(16u32.to_le_bytes());
+        out.extend(1u16.to_le_bytes());
+        out.extend(channels.to_le_bytes());
+        out.extend(rate.to_le_bytes());
+        out.extend((rate * u32::from(channels) * u32::from(bits / 8)).to_le_bytes());
+        out.extend((channels * bits / 8).to_le_bytes());
+        out.extend(bits.to_le_bytes());
+        out.extend(b"data");
+        out.extend(data.to_le_bytes());
+        out.resize(out.len() + data as usize, 0);
+        out
+    }
+
+    #[test]
+    fn audio_files_decode_to_48_khz_mono() {
+        let samples = super::decode_any(wav(2)).unwrap();
+        assert!(samples.len().abs_diff(96_000) < 100);
     }
 }
