@@ -456,3 +456,10 @@ fn activities_end_when_their_last_participant_leaves() {
         (1, false)
     );
 }
+
+#[test]
+fn send_targets_list_dms_then_channels_you_can_post_in() {
+    let store = ready_store();
+    let targets: Vec<Snowflake> = store.send_targets().iter().map(|c| c.id).collect();
+    assert_eq!(targets, [Snowflake(20), Snowflake(12), Snowflake(11)]);
+}

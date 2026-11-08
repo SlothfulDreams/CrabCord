@@ -745,6 +745,40 @@ impl Session {
         .detach();
     }
 
+    /// Forwards `message` from `channel` to `destination`, then sends
+    /// `comment` there if there is one, in that order like the web client.
+    pub fn forward_message(
+        &mut self,
+        channel: Snowflake,
+        message: Snowflake,
+        destination: Snowflake,
+        comment: String,
+        cx: &mut Context<Self>,
+    ) {
+        let guild = self.store.channels.get(&channel).and_then(|c| c.guild_id);
+        let client = self.client.clone();
+        cx.spawn(async move |this, cx| {
+            let sent = on_tokio(async move {
+                let forward = CreateMessage::forward(guild, channel, message);
+                let mut sent = vec![client.create_message(destination, forward).await?];
+                if !comment.trim().is_empty() {
+                    let comment = CreateMessage::text(comment.trim());
+                    sent.push(client.create_message(destination, comment).await?);
+                }
+                crabcord_api::Result::Ok(sent)
+            })
+            .await;
+            this.update(cx, |this, cx| {
+                for message in Self::report(sent, cx).into_iter().flatten() {
+                    this.store.apply(Event::MessageCreate(Box::new(message)));
+                }
+                cx.emit(SessionEvent::Changed(Change::Messages(destination)));
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// The channel's pins, if nothing was pinned or unpinned since they were
     /// fetched.
     pub fn cached_pins(&self, channel: Snowflake) -> Option<Vec<Message>> {

@@ -7,6 +7,7 @@ mod components;
 mod embeds;
 mod emoji_picker;
 mod forum;
+mod forward;
 mod friends;
 mod guild_rail;
 pub(crate) mod image_cache;

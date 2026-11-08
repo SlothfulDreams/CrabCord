@@ -1996,6 +1996,10 @@ impl ChatView {
                 }))
                 .item(action("Reply", |view, window, cx, id| {
                     view.start_reply(id, window, cx)
+                }))
+                .item(action("Forward", |view, window, cx, id| {
+                    let (session, channel) = (view.session.clone(), view.channel);
+                    super::forward::open_forward(session, channel, id, window, cx)
                 }));
             if editable {
                 menu = menu.item(action("Edit Message", |view, window, cx, id| {

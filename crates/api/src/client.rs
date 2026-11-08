@@ -1101,6 +1101,22 @@ impl CreateMessage {
         self
     }
 
+    /// Forwards `message` from `channel` (in `guild`, if any), as the web
+    /// client does: an empty message referring to it.
+    pub fn forward(guild: Option<Snowflake>, channel: Snowflake, message: Snowflake) -> Self {
+        Self {
+            nonce: Some(Snowflake::nonce().to_string()),
+            message_reference: Some(MessageReference {
+                kind: MessageReference::KIND_FORWARD,
+                message_id: Some(message),
+                channel_id: Some(channel),
+                guild_id: guild,
+                fail_if_not_exists: None,
+            }),
+            ..Default::default()
+        }
+    }
+
     /// A voice message: an Ogg Opus clip with its length and waveform
     /// (levels 0-255), as the web client sends one.
     pub fn voice_message(ogg: Vec<u8>, duration_secs: f64, waveform: &[u8]) -> Self {
@@ -1167,6 +1183,19 @@ mod tests {
         assert_eq!(json["content"], "hi");
         assert_eq!(json["attachments"][0]["filename"], "SPOILER_a.png");
         assert!(json.get("files").is_none());
+    }
+
+    #[test]
+    fn forwards_refer_to_the_original_message() {
+        let msg = CreateMessage::forward(None, Snowflake(2), Snowflake(3));
+        let json = serde_json::to_value(&msg).unwrap();
+        assert_eq!(
+            (json["content"].clone(), json["message_reference"].clone()),
+            (
+                serde_json::json!(""),
+                serde_json::json!({ "type": 1, "message_id": "3", "channel_id": "2" })
+            )
+        );
     }
 
     #[test]

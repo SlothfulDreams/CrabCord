@@ -340,6 +340,7 @@ pub struct MessageReference {
     pub kind: u8,
     pub message_id: Option<Snowflake>,
     pub channel_id: Option<Snowflake>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub guild_id: Option<Snowflake>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fail_if_not_exists: Option<bool>,

@@ -1210,6 +1210,30 @@ impl Store {
         groups
     }
 
+    /// Everywhere a message can be sent: DMs and group DMs, most recent
+    /// first, then each server's text channels you may post in, in the
+    /// order Discord lists them.
+    pub fn send_targets(&self) -> Vec<&Channel> {
+        let private = self
+            .private_channels
+            .iter()
+            .filter_map(|id| self.channels.get(id));
+        let guild = self.guilds_in_order().flat_map(|guild| {
+            self.channel_groups(guild.properties.id)
+                .into_iter()
+                .flat_map(|group| group.channels)
+                .filter(|c| {
+                    matches!(
+                        c.kind,
+                        ChannelType::GuildText | ChannelType::GuildAnnouncement
+                    ) && self
+                        .permissions_in(c.id)
+                        .contains(Permissions::SEND_MESSAGES)
+                })
+        });
+        private.chain(guild).collect()
+    }
+
     /// Active, unarchived threads under a channel.
     pub fn threads_of(&self, channel: Snowflake) -> Vec<&Channel> {
         let Some(guild) = self
