@@ -540,7 +540,17 @@ impl ChatView {
             self.invalidate_rows(cx);
             return;
         }
-        if content.starts_with('/') && self.uploads.is_empty() {
+        // Discord's built-in /tts: send the rest to be read aloud.
+        let can_tts = AppSettings::get(cx).tts
+            && self
+                .store(cx)
+                .permissions_in(channel)
+                .contains(Permissions::SEND_TTS_MESSAGES);
+        let (content, tts) = match content.strip_prefix("/tts ") {
+            Some(rest) if can_tts && !rest.trim().is_empty() => (rest.trim().to_owned(), true),
+            _ => (content, false),
+        };
+        if !tts && content.starts_with('/') && self.uploads.is_empty() {
             let ran = self
                 .session
                 .update(cx, |session, cx| session.run_command(channel, &content, cx));
@@ -557,6 +567,7 @@ impl ChatView {
             }
         }
         let mut request = CreateMessage::text(content);
+        request.tts = tts;
         for upload in self.uploads.drain(..) {
             request = request.attach(upload.name, upload.data, upload.spoiler);
         }

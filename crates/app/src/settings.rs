@@ -183,6 +183,8 @@ pub struct AppSettings {
     pub streamer: StreamerOptions,
     /// Underline misspelled words in the composer.
     pub spellcheck: bool,
+    /// Read /tts messages aloud in the open channel, and allow sending them.
+    pub tts: bool,
     /// Words added to the dictionary, lowercase.
     pub dictionary: Vec<String>,
 }
@@ -234,6 +236,7 @@ impl Default for AppSettings {
             streamer_mode: false,
             streamer: StreamerOptions::default(),
             spellcheck: true,
+            tts: true,
             dictionary: Vec::new(),
         }
     }

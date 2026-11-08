@@ -355,6 +355,15 @@ impl Workspace {
             SessionEvent::OpenModal(modal) => {
                 super::modal::open_app_modal(self.session.clone(), modal.clone(), window, cx);
             }
+            SessionEvent::Speak { channel, text } => {
+                let settings = AppSettings::get(cx);
+                let open = self
+                    .shown_chat()
+                    .is_some_and(|chat| chat.read(cx).channel() == *channel);
+                if open && settings.tts && settings.sounds_enabled() {
+                    crate::tts::speak(text);
+                }
+            }
             SessionEvent::Notify {
                 channel,
                 title,

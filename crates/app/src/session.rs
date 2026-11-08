@@ -99,6 +99,11 @@ pub enum SessionEvent {
     RecordingTick,
     /// The token stopped working; the user must log in again.
     LoggedOut,
+    /// A text-to-speech message arrived; it's read if its channel is open.
+    Speak {
+        channel: Snowflake,
+        text: String,
+    },
     /// Switch to a saved account, or to the login screen to add one (None).
     SwitchAccount(Option<Snowflake>),
     /// A REST request failed in a way the user should know about.
@@ -451,6 +456,20 @@ impl Session {
                 cx.notify();
             }
             Event::Unknown { name, .. } => tracing::trace!("unhandled event {name}"),
+            Event::MessageCreate(message)
+                if message.tts && message.author.id != self.store.my_id() =>
+            {
+                let author = self.store.author_name(message);
+                let text = crabcord_markdown::plain_text(&message.content);
+                cx.emit(SessionEvent::Speak {
+                    channel: message.channel_id,
+                    text: crate::tts::utterance(&author, &text),
+                });
+                if self.store.should_notify(message) {
+                    cx.emit(self.describe_notification(message));
+                    self.play_ui_sound(Sound::Message, cx);
+                }
+            }
             Event::MessageCreate(message) if self.store.should_notify(message) => {
                 let notification = self.describe_notification(message);
                 cx.emit(notification);

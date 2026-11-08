@@ -376,6 +376,13 @@ impl SettingsView {
                 |s, v| s.show_member_list = v,
             ))
             .child(self.toggle_row(
+                "tts",
+                "Text-to-speech",
+                "Read /tts messages aloud in the channel you have open, and let you send them.",
+                AppSettings::get(cx).tts,
+                |s, v| s.tts = v,
+            ))
+            .child(self.toggle_row(
                 "spellcheck",
                 "Spellcheck",
                 "Underline misspelled words in your messages; right-click one for corrections.",

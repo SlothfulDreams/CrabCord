@@ -11,6 +11,7 @@ mod session;
 mod settings;
 mod spell;
 mod theme;
+mod tts;
 mod ui;
 mod voice;
 
