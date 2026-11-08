@@ -2052,6 +2052,23 @@ impl ChatView {
                     .ok();
                 }));
             }
+            let saved = store.saved_messages.contains(&id);
+            let this_saved = this.clone();
+            menu = menu.item(
+                PopupMenuItem::new(if saved {
+                    "Remove from Saved"
+                } else {
+                    "Save Message"
+                })
+                .on_click(move |_, _, cx| {
+                    this_saved
+                        .update(cx, |view, cx| {
+                            view.session
+                                .update(cx, |s, cx| s.set_saved(channel, id, !saved, cx))
+                        })
+                        .ok();
+                }),
+            );
             menu = menu
                 .item(action("Mark Unread", |view, _, cx, id| {
                     let channel = view.channel;

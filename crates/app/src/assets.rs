@@ -62,6 +62,7 @@ macro_rules! filled {
 const FILLED: &[(&str, &[u8])] = &[
     filled!("ban"),
     filled!("bell"),
+    filled!("bookmark"),
     filled!("chart-bar"),
     filled!("circle-plus"),
     filled!("copy"),

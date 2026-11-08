@@ -2019,6 +2019,29 @@ impl Session {
         .detach();
     }
 
+    /// Saves a message for later, or takes it out of the saved list.
+    pub fn set_saved(
+        &mut self,
+        channel: Snowflake,
+        message: Snowflake,
+        saved: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if saved {
+            self.store.saved_messages.insert(message);
+        } else {
+            self.store.saved_messages.remove(&message);
+        }
+        cx.emit(SessionEvent::Changed(Change::User));
+        self.fire(cx, move |client| async move {
+            if saved {
+                client.save_message(channel, message).await
+            } else {
+                client.unsave_message(channel, message).await
+            }
+        });
+    }
+
     /// Fetches your note on `user` unless it's known.
     pub fn load_note(&mut self, user: Snowflake, cx: &mut Context<Self>) {
         if self.store.user_notes.contains_key(&user) {

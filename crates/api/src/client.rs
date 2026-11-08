@@ -268,6 +268,35 @@ impl Client {
         .await
     }
 
+    /// A page of your saved messages, most recently saved first, starting
+    /// after the `before` cursor of the page before.
+    pub async fn saved_messages(&self, before: Option<&str>) -> Result<SavedPage> {
+        let mut path = "/users/@me/saved-messages/bookmarks?limit=25".to_owned();
+        if let Some(before) = before {
+            path.push_str(&format!("&before={}", encode_path(before)));
+        }
+        let body: serde_json::Value = self.get(&path).await?;
+        Ok(SavedPage::from_json(&body))
+    }
+
+    /// Saves a message for later, as the message menu does.
+    pub async fn save_message(&self, channel: Snowflake, message: Snowflake) -> Result<()> {
+        self.send_json_discard(
+            Method::PUT,
+            &format!("/users/@me/saved-messages/{channel}/{message}"),
+            serde_json::json!({ "source": "context_menu" }),
+        )
+        .await
+    }
+
+    pub async fn unsave_message(&self, channel: Snowflake, message: Snowflake) -> Result<()> {
+        self.send_empty(
+            Method::DELETE,
+            &format!("/users/@me/saved-messages/{channel}/{message}"),
+        )
+        .await
+    }
+
     /// The note you've written on `user`, if any.
     pub async fn user_note(&self, user: Snowflake) -> Result<Option<String>> {
         match self
@@ -1192,6 +1221,52 @@ impl CreateMessage {
     }
 }
 
+/// A page of saved messages.
+#[derive(Debug, Clone, Default)]
+pub struct SavedPage {
+    /// The saved messages Discord still has; deleted ones are left out.
+    pub messages: Vec<Message>,
+    /// Every saved message's channel and ID, deleted ones included.
+    pub saved: Vec<(Snowflake, Snowflake)>,
+    /// Where the next page starts.
+    pub next_before: Option<String>,
+    pub has_more: bool,
+}
+
+impl SavedPage {
+    fn from_json(body: &serde_json::Value) -> Self {
+        let results = body["results"].as_array().map_or(&[][..], Vec::as_slice);
+        Self {
+            messages: results
+                .iter()
+                .filter_map(|r| serde_json::from_value(r["message"].clone()).ok())
+                .collect(),
+            saved: results.iter().filter_map(saved_ids).collect(),
+            next_before: results
+                .last()
+                .and_then(|r| r["save_data"]["saved_at"].as_str())
+                .map(str::to_owned),
+            has_more: body["has_more"].as_bool().unwrap_or(false),
+        }
+    }
+}
+
+/// The channel and message a saved-message payload refers to, wherever
+/// the payload keeps them.
+pub fn saved_ids(value: &serde_json::Value) -> Option<(Snowflake, Snowflake)> {
+    [
+        value,
+        &value["save_data"],
+        &value["saved_message"],
+        &value["saved_message"]["save_data"],
+    ]
+    .into_iter()
+    .find_map(|v| {
+        let id = |key: &str| v[key].as_str()?.parse::<u64>().ok().map(Snowflake);
+        Some((id("channel_id")?, id("message_id")?))
+    })
+}
+
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct AllowedMentions {
     pub parse: Vec<String>,
@@ -1233,6 +1308,27 @@ mod tests {
         assert_eq!(json["content"], "hi");
         assert_eq!(json["attachments"][0]["filename"], "SPOILER_a.png");
         assert!(json.get("files").is_none());
+    }
+
+    #[test]
+    fn saved_pages_keep_ids_and_the_next_cursor() {
+        let page = SavedPage::from_json(&serde_json::json!({
+            "results": [
+                { "message": null,
+                  "save_data": { "channel_id": "1", "message_id": "2", "saved_at": "t1" } },
+                { "message": null,
+                  "save_data": { "channel_id": "3", "message_id": "4", "saved_at": "t2" } },
+            ],
+            "has_more": true,
+        }));
+        assert_eq!(
+            (page.saved, page.next_before, page.has_more),
+            (
+                vec![(Snowflake(1), Snowflake(2)), (Snowflake(3), Snowflake(4))],
+                Some("t2".to_owned()),
+                true
+            )
+        );
     }
 
     #[test]

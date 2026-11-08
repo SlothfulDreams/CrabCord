@@ -681,20 +681,40 @@ impl Workspace {
                     .child(place),
             )
             .child(
-                div().flex_1().flex().justify_end().pr_2().child(
-                    div()
-                        .id("inbox")
-                        .p_1()
-                        .rounded_md()
-                        .cursor_pointer()
-                        .text_color(palette.text_subtle)
-                        .hover(|s| s.text_color(palette.text))
-                        .child(Icon::new(IconName::Inbox).size_5())
-                        .tooltip(super::tip("Inbox"))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_panel(PanelKind::Mentions, window, cx)
-                        })),
-                ),
+                div()
+                    .flex_1()
+                    .flex()
+                    .justify_end()
+                    .gap_1()
+                    .pr_2()
+                    .child(
+                        div()
+                            .id("saved-messages")
+                            .p_1()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .text_color(palette.text_subtle)
+                            .hover(|s| s.text_color(palette.text))
+                            .child(Icon::new(IconName::Bookmark).size_5())
+                            .tooltip(super::tip("Saved Messages"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_panel(PanelKind::Saved, window, cx)
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("inbox")
+                            .p_1()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .text_color(palette.text_subtle)
+                            .hover(|s| s.text_color(palette.text))
+                            .child(Icon::new(IconName::Inbox).size_5())
+                            .tooltip(super::tip("Inbox"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_panel(PanelKind::Mentions, window, cx)
+                            })),
+                    ),
             )
     }
 

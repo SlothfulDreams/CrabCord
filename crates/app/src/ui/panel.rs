@@ -5,7 +5,8 @@ use crabcord_api::models::{Attachment, Message};
 use crabcord_api::{SearchQuery, SearchScope, Snowflake};
 use crabcord_store::Store;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::Icon;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -25,6 +26,8 @@ pub enum PanelKind {
         query: SearchQuery,
     },
     Mentions,
+    /// Messages saved for later.
+    Saved,
 }
 
 pub enum PanelEvent {
@@ -47,9 +50,15 @@ enum State {
     Failed(String),
 }
 
-/// A page of results, the total count search reports, and whether the
-/// page was full.
-type Page = (Vec<Message>, Option<u32>, bool);
+/// A page of results, the total count search reports, whether there's
+/// another page, and for saved messages, the next page's cursor and every
+/// saved message's channel and ID.
+type Page = (
+    Vec<Message>,
+    Option<u32>,
+    bool,
+    Option<(Option<String>, Vec<(Snowflake, Snowflake)>)>,
+);
 
 /// Results per page for search and mentions.
 const PAGE_SIZE: usize = 25;
@@ -58,6 +67,8 @@ pub struct MessagePanel {
     session: Entity<Session>,
     kind: PanelKind,
     state: State,
+    /// Where the next page of saved messages starts.
+    saved_cursor: Option<String>,
     _load: Option<Task<()>>,
     /// Redraws with the session: names, members and threads change under it.
     _session: Subscription,
@@ -108,6 +119,7 @@ impl MessagePanel {
             session,
             kind,
             state: State::Loading,
+            saved_cursor: None,
             _load: None,
         };
         this.load(cx);
@@ -158,17 +170,29 @@ impl MessagePanel {
         let kind = self.kind.clone();
         let offset = loaded.len();
         let before = loaded.last().map(|m| m.id);
+        let cursor = self.saved_cursor.clone().filter(|_| !loaded.is_empty());
         self._load = Some(cx.spawn(async move |this, cx| {
             let result: crabcord_api::Result<Page> = on_tokio(async move {
                 match kind {
                     PanelKind::Pins(channel) => client
                         .pinned_messages(channel)
                         .await
-                        .map(|m| (m, None, false)),
+                        .map(|m| (m, None, false, None)),
                     PanelKind::Mentions => client.recent_mentions(before).await.map(|m| {
                         let full = m.len() == PAGE_SIZE;
-                        (m, None, full)
+                        (m, None, full, None)
                     }),
+                    PanelKind::Saved => {
+                        client.saved_messages(cursor.as_deref()).await.map(|page| {
+                            let more = page.has_more;
+                            (
+                                page.messages,
+                                None,
+                                more,
+                                Some((page.next_before, page.saved)),
+                            )
+                        })
+                    }
                     PanelKind::Search { scope, mut query } => {
                         query.offset = offset as u32;
                         client.search_messages(scope, &query).await.map(|results| {
@@ -176,7 +200,7 @@ impl MessagePanel {
                             let page: Vec<Message> =
                                 results.messages.into_iter().flatten().collect();
                             let more = !page.is_empty() && offset + page.len() < total as usize;
-                            (page, Some(total), more)
+                            (page, Some(total), more, None)
                         })
                     }
                 }
@@ -191,7 +215,14 @@ impl MessagePanel {
                     return;
                 }
                 this.state = match result {
-                    Ok((page, total, more)) => {
+                    Ok((page, total, more, saved)) => {
+                        if let Some((cursor, ids)) = saved {
+                            this.saved_cursor = cursor;
+                            this.session.update(cx, |session, _| {
+                                let known = &mut session.store.saved_messages;
+                                known.extend(ids.into_iter().map(|(_, message)| message));
+                            });
+                        }
                         let pins = match this.kind {
                             PanelKind::Pins(channel) => Some(channel),
                             _ => None,
@@ -224,6 +255,7 @@ impl MessagePanel {
         match &self.kind {
             PanelKind::Pins(_) => "Pinned Messages".to_owned(),
             PanelKind::Mentions => "Mentions".to_owned(),
+            PanelKind::Saved => "Saved Messages".to_owned(),
             PanelKind::Search { query, .. } => match &self.state {
                 // Discord can count hits it then doesn't return.
                 State::Loaded { messages, .. } if messages.is_empty() => "No Results".to_owned(),
@@ -248,8 +280,9 @@ impl MessagePanel {
         let guild = message
             .guild_id
             .or_else(|| store.channels.get(&channel).and_then(|c| c.guild_id));
-        // The inbox spans servers, so it names the server too.
-        let show_guild = self.kind == PanelKind::Mentions;
+        // The inbox and saved list span servers, so they name the server too.
+        let show_guild = matches!(self.kind, PanelKind::Mentions | PanelKind::Saved);
+        let saved = self.kind == PanelKind::Saved;
         // Pins all come from the open channel, so they don't repeat it.
         let pinned = matches!(self.kind, PanelKind::Pins(_));
         let location = store
@@ -305,6 +338,23 @@ impl MessagePanel {
                         .text_xs()
                         .text_color(palette.text_faint)
                         .child(location),
+                )
+            })
+            .when(saved, |s| {
+                let session = self.session.clone();
+                s.child(
+                    Button::new(SharedString::from(format!("unsave-{id}")))
+                        .xsmall()
+                        .ghost()
+                        .label("Remove")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            session.update(cx, |s, cx| s.set_saved(channel, id, false, cx));
+                            if let State::Loaded { messages, .. } = &mut this.state {
+                                messages.retain(|m| m.id != id);
+                            }
+                            cx.notify();
+                        })),
                 )
             })
             .child(
@@ -395,6 +445,7 @@ impl Render for MessagePanel {
                 .child(match self.kind {
                     PanelKind::Pins(_) => "This channel doesn't have any pinned messages… yet.",
                     PanelKind::Mentions => "You're all caught up!",
+                    PanelKind::Saved => "Messages you save show up here.",
                     PanelKind::Search { .. } => "No results found.",
                 })
                 .into_any_element(),

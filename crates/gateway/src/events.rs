@@ -503,13 +503,19 @@ pub enum Event {
     RelationshipRemove(RelationshipRemove),
     UserUpdate(Box<CurrentUser>),
     UserNoteUpdate(UserNote),
+    /// A message was saved for later; the payload names it.
+    SavedMessageCreate(serde_json::Value),
+    SavedMessageDelete(serde_json::Value),
     UserGuildSettingsUpdate(Box<UserGuildSettings>),
     UserSettingsProtoUpdate(UserSettingsProtoUpdate),
     VoiceStateUpdate(Box<VoiceState>),
     VoiceServerUpdate(VoiceServerUpdate),
     SessionsReplace(Vec<Session>),
     PassiveUpdateV2(Box<PassiveUpdateV2>),
-    Unknown { name: String, data: Box<RawValue> },
+    Unknown {
+        name: String,
+        data: Box<RawValue>,
+    },
 }
 
 impl Event {
@@ -578,6 +584,8 @@ impl Event {
             "RELATIONSHIP_REMOVE" => Self::RelationshipRemove(de(&data)?),
             "USER_UPDATE" => Self::UserUpdate(de(&data)?),
             "USER_NOTE_UPDATE" => Self::UserNoteUpdate(de(&data)?),
+            "SAVED_MESSAGE_CREATE" => Self::SavedMessageCreate(de(&data)?),
+            "SAVED_MESSAGE_DELETE" => Self::SavedMessageDelete(de(&data)?),
             "USER_GUILD_SETTINGS_UPDATE" => Self::UserGuildSettingsUpdate(de(&data)?),
             "USER_SETTINGS_PROTO_UPDATE" => Self::UserSettingsProtoUpdate(de(&data)?),
             "VOICE_STATE_UPDATE" => Self::VoiceStateUpdate(de(&data)?),

@@ -7,7 +7,7 @@
 mod messages;
 mod permissions;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use crabcord_api::models::*;
@@ -85,6 +85,9 @@ pub struct Store {
     pub me: Option<CurrentUser>,
     pub session_id: Option<String>,
     pub users: HashMap<Snowflake, User>,
+    /// Messages you've saved for later, as far as known: those in the
+    /// saved list once loaded, and any saved or unsaved since.
+    pub saved_messages: HashSet<Snowflake>,
     /// Your notes on users, as fetched; empty when there isn't one.
     pub user_notes: HashMap<Snowflake, String>,
     pub guilds: HashMap<Snowflake, Guild>,
@@ -393,6 +396,18 @@ impl Store {
             Event::UserUpdate(user) => {
                 self.users.insert(user.user.id, user.user.clone());
                 self.me = Some(*user);
+                Change::User
+            }
+            Event::SavedMessageCreate(saved) => {
+                if let Some((_, message)) = crabcord_api::saved_ids(&saved) {
+                    self.saved_messages.insert(message);
+                }
+                Change::User
+            }
+            Event::SavedMessageDelete(saved) => {
+                if let Some((_, message)) = crabcord_api::saved_ids(&saved) {
+                    self.saved_messages.remove(&message);
+                }
                 Change::User
             }
             Event::UserNoteUpdate(note) => {
