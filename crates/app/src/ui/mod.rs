@@ -16,6 +16,7 @@ mod links;
 mod login;
 mod markdown;
 mod media;
+mod media_picker;
 mod members;
 mod menus;
 mod modal;

@@ -34,6 +34,7 @@ use super::emoji_picker::{EmojiPicker, PickerEvent};
 use super::image_cache::with_image_cache;
 use super::invites::render_invite;
 use super::markdown::{LinkTarget, MarkdownContext, OnLink, render_markdown};
+use super::media_picker::{MediaPicker, MediaPickerEvent, Tab as MediaTab};
 use super::menus::copy_item;
 use super::poll::{PollActions, render_poll};
 use super::sidebar::channel_icon;
@@ -135,6 +136,8 @@ pub struct ChatView {
     menu_picks: HashMap<Snowflake, Rc<HashMap<String, Vec<String>>>>,
     uploads: Vec<Upload>,
     picker: Option<(Entity<EmojiPicker>, PickerTarget, Subscription)>,
+    /// The GIF and sticker picker, when open.
+    media_picker: Option<(Entity<MediaPicker>, Subscription)>,
     completion: Option<Completion>,
     /// A message to reveal once a jump's history page arrives.
     pending_jump: Option<Snowflake>,
@@ -319,6 +322,7 @@ impl ChatView {
             _clip_timer: None,
             uploads: Vec::new(),
             picker: None,
+            media_picker: None,
             completion: None,
             pending_jump: None,
             hovered: None,
@@ -1734,7 +1738,49 @@ impl ChatView {
         self.open_picker(PickerTarget::Composer, window, cx);
     }
 
+    /// Opens the GIF and sticker picker on `tab`; GIFs send as their link,
+    /// stickers as stickers, replying if a reply is being written.
+    fn open_media_picker(&mut self, tab: MediaTab, window: &mut Window, cx: &mut Context<Self>) {
+        let (session, guild) = (self.session.clone(), self.guild(cx));
+        let picker = cx.new(|cx| MediaPicker::new(session, guild, tab, window, cx));
+        let subscription = cx.subscribe_in(
+            &picker,
+            window,
+            |this, _, event: &MediaPickerEvent, window, cx| {
+                let request = match event {
+                    MediaPickerEvent::Gif { url } => Some(CreateMessage::text(url.clone())),
+                    MediaPickerEvent::Sticker(id) => Some(CreateMessage {
+                        nonce: Some(Snowflake::nonce().to_string()),
+                        sticker_ids: vec![*id],
+                        ..Default::default()
+                    }),
+                    MediaPickerEvent::Dismissed => None,
+                };
+                this.media_picker = None;
+                if let Some(mut request) = request {
+                    let channel = this.channel;
+                    request.message_reference =
+                        this.reply_to.take().map(|reply| MessageReference {
+                            message_id: Some(reply),
+                            channel_id: Some(channel),
+                            fail_if_not_exists: Some(false),
+                            ..Default::default()
+                        });
+                    this.session
+                        .update(cx, |s, cx| s.send_message(channel, request, cx));
+                    this.list.scroll_to_end();
+                }
+                this.focus_composer(window, cx);
+                cx.notify();
+            },
+        );
+        self.picker = None;
+        self.media_picker = Some((picker, subscription));
+        cx.notify();
+    }
+
     fn open_picker(&mut self, target: PickerTarget, window: &mut Window, cx: &mut Context<Self>) {
+        self.media_picker = None;
         let guild = self
             .store(cx)
             .channels
@@ -3039,6 +3085,20 @@ impl ChatView {
                         )
                     })
                     .child(
+                        composer_button("gif-button", IconName::ImagePlay)
+                            .tooltip(tip("Open GIF Picker"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_media_picker(MediaTab::Gifs, window, cx)
+                            })),
+                    )
+                    .child(
+                        composer_button("sticker-button", IconName::Sticker)
+                            .tooltip(tip("Open Sticker Picker"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_media_picker(MediaTab::Stickers, window, cx)
+                            })),
+                    )
+                    .child(
                         composer_button("emoji-button", IconName::FaceSlightlySmilingPlus)
                             .tooltip(tip("Select Emoji"))
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -3242,6 +3302,18 @@ impl Render for ChatView {
             .flex_col()
             .bg(palette.chat)
             .relative()
+            .when_some(self.media_picker.as_ref(), |s, (picker, _)| {
+                s.child(
+                    deferred(
+                        div()
+                            .absolute()
+                            .right_4()
+                            .bottom(px(72.))
+                            .child(picker.clone()),
+                    )
+                    .with_priority(1),
+                )
+            })
             .when_some(self.picker.as_ref(), |s, (picker, _, _)| {
                 s.child(
                     deferred(
