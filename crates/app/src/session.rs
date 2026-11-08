@@ -2423,6 +2423,7 @@ impl Session {
         control.set_input_volume(settings.input_volume);
         control.set_output_volume(settings.output_volume);
         control.set_vad_threshold(settings.vad_threshold_db);
+        control.set_processing(settings.voice_processing());
         control.set_push_to_talk(settings.input_mode == crate::settings::InputMode::PushToTalk);
         let me = self.store.my_id();
         let Some(call) = &mut self.voice else {

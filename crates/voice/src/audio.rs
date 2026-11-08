@@ -15,6 +15,7 @@ use cpal::{FromSample, SampleFormat, SizedSample};
 use tokio::sync::mpsc;
 
 use crate::VoiceError;
+use crate::processing::{Processor, Stages};
 
 pub const SAMPLE_RATE: u32 = 48_000;
 pub const CHANNELS: usize = 2;
@@ -51,6 +52,12 @@ pub struct AudioControl {
     /// Latest input level in dBFS, for the settings meter.
     input_level_db: AtomicU32,
     user_volumes: Mutex<HashMap<u32, f32>>,
+    echo_cancellation: AtomicBool,
+    noise_suppression: AtomicBool,
+    automatic_gain: AtomicBool,
+    /// Shared by capture, which it cleans up, and playback, which it hears
+    /// as the echo to cancel.
+    processor: Mutex<Processor>,
 }
 
 impl Default for AudioControl {
@@ -66,6 +73,10 @@ impl Default for AudioControl {
             vad_threshold_db: AtomicU32::new((-50f32).to_bits()),
             input_level_db: AtomicU32::new((-100f32).to_bits()),
             user_volumes: Mutex::new(HashMap::new()),
+            echo_cancellation: AtomicBool::new(false),
+            noise_suppression: AtomicBool::new(false),
+            automatic_gain: AtomicBool::new(false),
+            processor: Mutex::new(Processor::default()),
         }
     }
 }
@@ -97,6 +108,34 @@ impl AudioControl {
 
     pub fn set_output_volume(&self, volume: f32) {
         store(&self.output_volume, volume.clamp(0.0, 2.0));
+    }
+
+    /// Turns echo cancellation, noise suppression and automatic gain
+    /// control on or off; takes effect on the next frame.
+    pub fn set_processing(&self, stages: Stages) {
+        self.echo_cancellation
+            .store(stages.echo_cancellation, Ordering::Relaxed);
+        self.noise_suppression
+            .store(stages.noise_suppression, Ordering::Relaxed);
+        self.automatic_gain
+            .store(stages.automatic_gain, Ordering::Relaxed);
+    }
+
+    fn processing(&self) -> Stages {
+        Stages {
+            echo_cancellation: self.echo_cancellation.load(Ordering::Relaxed),
+            noise_suppression: self.noise_suppression.load(Ordering::Relaxed),
+            automatic_gain: self.automatic_gain.load(Ordering::Relaxed),
+        }
+    }
+
+    fn processor(&self) -> std::sync::MutexGuard<'_, Processor> {
+        let mut processor = self
+            .processor
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        processor.set_stages(self.processing());
+        processor
     }
 
     pub fn set_vad_threshold(&self, db: f32) {
@@ -567,6 +606,9 @@ impl Capture {
     }
 
     fn process_frame(&mut self, frame: &[f32]) {
+        let mut cleaned = frame.to_vec();
+        self.control.processor().capture(&mut cleaned);
+        let frame = &cleaned[..];
         let level = level_db(frame);
         store(&self.control.input_level_db, level);
         let threshold = load(&self.control.vad_threshold_db);
@@ -656,6 +698,14 @@ impl Playback {
         while self.queue.len() / CHANNELS < frames_needed {
             let source_frames = ((frames_needed as f64 / self.rate_ratio).ceil() as usize).max(1);
             let mixed = self.mix(source_frames);
+            // What's about to play is the echo to cancel from the microphone.
+            let heard: Vec<f32> = mixed
+                .as_chunks::<CHANNELS>()
+                .0
+                .iter()
+                .map(|pair| pair.iter().sum::<f32>() / CHANNELS as f32 * gain)
+                .collect();
+            self.control.processor().render(&heard);
             let left: Vec<f32> = mixed.iter().step_by(2).copied().collect();
             let right: Vec<f32> = mixed.iter().skip(1).step_by(2).copied().collect();
             let (mut l, mut r) = (Vec::new(), Vec::new());

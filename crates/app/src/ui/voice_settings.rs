@@ -9,6 +9,7 @@ use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
+use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -238,6 +239,46 @@ impl Render for VoiceSettingsView {
                 })
         };
 
+        let processing_switch =
+            |id: &'static str, label: &'static str, on: bool, set: fn(&mut AppSettings, bool)| {
+                let control = self.control.clone();
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(div().text_sm().child(label))
+                    .child(Switch::new(id).checked(on).on_click(move |value, _, cx| {
+                        let (value, control) = (*value, control.clone());
+                        AppSettings::update(cx, move |s| {
+                            set(s, value);
+                            control.set_processing(s.voice_processing());
+                        });
+                    }))
+            };
+        let processing = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(heading("VOICE PROCESSING"))
+            .child(processing_switch(
+                "echo-cancellation",
+                "Echo Cancellation",
+                settings.echo_cancellation,
+                |s, v| s.echo_cancellation = v,
+            ))
+            .child(processing_switch(
+                "noise-suppression",
+                "Noise Suppression",
+                settings.noise_suppression,
+                |s, v| s.noise_suppression = v,
+            ))
+            .child(processing_switch(
+                "automatic-gain-control",
+                "Automatic Gain Control",
+                settings.automatic_gain_control,
+                |s, v| s.automatic_gain_control = v,
+            ));
+
         div()
             .flex()
             .flex_col()
@@ -321,6 +362,7 @@ impl Render for VoiceSettingsView {
                             .child("The meter is live while you're in a call. Speech above the marker opens your mic."),
                     ),
             )
+            .child(processing)
             .child(
                 div()
                     .text_xs()

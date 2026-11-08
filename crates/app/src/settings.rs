@@ -168,6 +168,8 @@ pub struct AppSettings {
     /// Voice activity threshold in dBFS.
     pub vad_threshold_db: f32,
     pub noise_suppression: bool,
+    pub echo_cancellation: bool,
+    pub automatic_gain_control: bool,
     /// Whether to play interface sounds: messages, calls, mute and so on.
     pub play_sounds: bool,
     /// Sites whose masked links open without asking.
@@ -191,6 +193,8 @@ impl Default for AppSettings {
             input_mode: InputMode::VoiceActivity,
             vad_threshold_db: -50.0,
             noise_suppression: true,
+            echo_cancellation: true,
+            automatic_gain_control: true,
             play_sounds: true,
             trusted_domains: Vec::new(),
             last_channel: None,
@@ -201,6 +205,15 @@ impl Default for AppSettings {
 impl Global for AppSettings {}
 
 impl AppSettings {
+    /// The voice processing stages switched on.
+    pub fn voice_processing(&self) -> crabcord_voice::processing::Stages {
+        crabcord_voice::processing::Stages {
+            echo_cancellation: self.echo_cancellation,
+            noise_suppression: self.noise_suppression,
+            automatic_gain: self.automatic_gain_control,
+        }
+    }
+
     fn path() -> Option<PathBuf> {
         Some(dirs::config_dir()?.join("crabcord").join("settings.json"))
     }
