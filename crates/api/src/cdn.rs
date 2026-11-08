@@ -76,7 +76,9 @@ pub fn sticker(id: Snowflake, format_type: u8, size: u32) -> String {
 }
 
 /// An avatar decoration's still image; Discord animates them only on hover.
+/// The CDN only serves power-of-two sizes, so `size` is rounded up to one.
 pub fn avatar_decoration(asset: &str, size: u32) -> String {
+    let size = size.clamp(16, 4096).next_power_of_two();
     format!("{CDN_BASE}/avatar-decoration-presets/{asset}.png?size={size}")
 }
 
@@ -103,7 +105,13 @@ pub fn data_uri(mime: &str, bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::resized;
+    use super::{avatar_decoration, resized};
+
+    #[test]
+    fn decorations_ask_for_a_size_the_cdn_serves() {
+        assert!(avatar_decoration("a_1", 77).ends_with("?size=128"));
+        assert!(avatar_decoration("a_1", 128).ends_with("?size=128"));
+    }
 
     #[test]
     fn gifs_keep_their_format_so_they_animate() {
