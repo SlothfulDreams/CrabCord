@@ -54,6 +54,14 @@ impl Accounts {
         self.save()
     }
 
+    /// Makes `id` the account opened on start, returning its token.
+    pub fn activate(&mut self, id: Snowflake) -> Result<String> {
+        let token = entry(id)?.get_password()?;
+        self.active = Some(id);
+        self.save()?;
+        Ok(token)
+    }
+
     pub fn update_token(&self, id: Snowflake, token: &str) -> Result<()> {
         entry(id)?.set_password(token)?;
         Ok(())

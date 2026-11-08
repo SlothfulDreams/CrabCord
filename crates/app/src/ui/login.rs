@@ -4,11 +4,16 @@ use gpui_kit::component::{Disableable as _, Sizable as _, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use crabcord_api::Snowflake;
+
+use crate::accounts::{Account, Accounts};
 use crate::theme::palette;
 
 pub enum LoginEvent {
     /// The user obtained a token, from the login window or by pasting it.
     Token(String),
+    /// The user picked an account that's already saved.
+    UseSaved(Snowflake),
 }
 
 pub struct LoginView {
@@ -16,6 +21,7 @@ pub struct LoginView {
     show_token_input: bool,
     waiting: bool,
     error: Option<SharedString>,
+    saved: Vec<Account>,
 }
 
 impl EventEmitter<LoginEvent> for LoginView {}
@@ -32,6 +38,7 @@ impl LoginView {
             show_token_input: false,
             waiting: false,
             error,
+            saved: Accounts::load().accounts,
         }
     }
 
@@ -126,6 +133,26 @@ impl Render for LoginView {
                     })),
             )
         };
+
+        let card = card.when(!self.saved.is_empty(), |card| {
+            card.child(
+                div()
+                    .pt_2()
+                    .text_xs()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(palette.text_muted)
+                    .child("SAVED ACCOUNTS"),
+            )
+            .children(self.saved.iter().map(|account| {
+                let id = account.id;
+                Button::new(ElementId::Integer(id.0))
+                    .secondary()
+                    .w_full()
+                    .label(account.name.clone())
+                    .disabled(self.waiting)
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(LoginEvent::UseSaved(id))))
+            }))
+        });
 
         let card = card.when_some(self.error.clone(), |card, error| {
             card.child(div().text_sm().text_color(palette.danger).child(error))

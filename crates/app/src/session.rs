@@ -99,6 +99,8 @@ pub enum SessionEvent {
     RecordingTick,
     /// The token stopped working; the user must log in again.
     LoggedOut,
+    /// Switch to a saved account, or to the login screen to add one (None).
+    SwitchAccount(Option<Snowflake>),
     /// A REST request failed in a way the user should know about.
     Error(SharedString),
     /// Something worth a brief note, like a link copied.
@@ -2875,6 +2877,14 @@ impl Session {
             }
         })
         .detach();
+    }
+
+    /// Leaves any call and disconnects, then asks for `account` (or the
+    /// login screen, to add one). This session stays logged in.
+    pub fn switch_account(&mut self, account: Option<Snowflake>, cx: &mut Context<Self>) {
+        self.leave_voice(cx);
+        self.gateway.shutdown();
+        cx.emit(SessionEvent::SwitchAccount(account));
     }
 
     pub fn logout(&mut self, cx: &mut Context<Self>) {

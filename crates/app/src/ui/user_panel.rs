@@ -112,7 +112,7 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
                         ),
                 ),
         )
-        .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
+        .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, cx| {
             let mut menu = menu;
             for (label, value, color) in [
                 ("Online", Status::Online, palette.online),
@@ -134,12 +134,31 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
                 }));
             }
             let session = menu_session.clone();
-            menu.separator()
+            menu = menu
+                .separator()
                 .item(
                     PopupMenuItem::new("Set Custom Status").on_click(move |_, window, cx| {
                         open_custom_status_dialog(session.clone(), status, window, cx)
                     }),
-                )
+                );
+            // Switch Accounts: the other saved accounts, then adding one.
+            menu = menu.separator().label("SWITCH ACCOUNTS");
+            let me = menu_session.read(cx).store.my_id();
+            for account in crate::accounts::Accounts::load().accounts {
+                if account.id == me {
+                    continue;
+                }
+                let session = menu_session.clone();
+                menu = menu.item(PopupMenuItem::new(account.name).on_click(move |_, _, cx| {
+                    session.update(cx, |s, cx| s.switch_account(Some(account.id), cx));
+                }));
+            }
+            let session = menu_session.clone();
+            menu.item(
+                PopupMenuItem::new("Add an Account").on_click(move |_, _, cx| {
+                    session.update(cx, |s, cx| s.switch_account(None, cx));
+                }),
+            )
         });
 
     let muted = state.voice_settings.muted();

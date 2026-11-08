@@ -117,8 +117,12 @@ impl CrabCordApp {
         self._subscriptions =
             vec![
                 cx.subscribe_in(&login, window, |this, _, event: &LoginEvent, window, cx| {
-                    let LoginEvent::Token(token) = event;
-                    this.start_session(token.clone(), None, window, cx);
+                    match event {
+                        LoginEvent::Token(token) => {
+                            this.start_session(token.clone(), None, window, cx)
+                        }
+                        LoginEvent::UseSaved(account) => this.switch_to(*account, window, cx),
+                    }
                 }),
             ];
         self.screen = Screen::Login(login);
@@ -184,6 +188,24 @@ impl CrabCordApp {
         .detach();
     }
 
+    /// Opens a saved account in place of the current one.
+    fn switch_to(&mut self, account: Snowflake, window: &mut Window, cx: &mut Context<Self>) {
+        match Accounts::load().activate(account) {
+            Ok(token) => match crate::build_number::load() {
+                Some(build) => self.resume_session(account, token, build, window, cx),
+                None => self.start_session(token, Some(account), window, cx),
+            },
+            Err(err) => {
+                tracing::warn!("couldn't open a saved account: {err:#}");
+                self.show_login(
+                    Some("That account needs logging in again.".into()),
+                    window,
+                    cx,
+                )
+            }
+        }
+    }
+
     /// Opens the workspace for `account`, which is forgotten if Discord
     /// logs it out (even before READY says who it is).
     fn show_workspace(
@@ -198,11 +220,14 @@ impl CrabCordApp {
         self._subscriptions = vec![cx.subscribe_in(
             &session,
             window,
-            move |this, _, event: &SessionEvent, window, cx| {
-                if let SessionEvent::LoggedOut = event {
+            move |this, _, event: &SessionEvent, window, cx| match event {
+                SessionEvent::LoggedOut => {
                     forget_account(account);
                     this.show_login(Some("You have been logged out.".into()), window, cx);
                 }
+                SessionEvent::SwitchAccount(Some(other)) => this.switch_to(*other, window, cx),
+                SessionEvent::SwitchAccount(None) => this.show_login(None, window, cx),
+                _ => {}
             },
         )];
         self.screen = Screen::Main(workspace);
