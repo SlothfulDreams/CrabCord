@@ -13,6 +13,40 @@ pub struct UserSettings {
     pub guild_folders: Vec<GuildFolder>,
     pub status: Option<String>,
     pub custom_status: Option<CustomStatus>,
+    pub privacy: Privacy,
+}
+
+/// The Privacy & Safety choices kept in the settings protobuf. Each is
+/// None until Discord sends it, which means Discord's default.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Privacy {
+    /// DMs from other members of servers you're in (default: allowed).
+    pub guild_dms_allowed: Option<bool>,
+    /// DMs from server members you may not know go to message requests
+    /// (default: on).
+    pub message_requests: Option<bool>,
+    /// Who may send you friend requests: [`FRIENDS_OF_FRIENDS`],
+    /// [`SERVER_MEMBERS`] and [`EVERYONE`] (default: all three).
+    pub friend_sources: Option<u32>,
+    /// Which DMs are filtered for spam (default: [`SPAM_FILTER_NON_FRIENDS`]).
+    pub spam_filter: Option<u32>,
+}
+
+pub const FRIENDS_OF_FRIENDS: u32 = 1 << 1;
+pub const SERVER_MEMBERS: u32 = 1 << 2;
+pub const EVERYONE: u32 = 1 << 3;
+pub const SPAM_FILTER_OFF: u32 = 1;
+pub const SPAM_FILTER_NON_FRIENDS: u32 = 2;
+pub const SPAM_FILTER_EVERYONE: u32 = 3;
+
+impl Privacy {
+    /// Fields `newer` has replace those here, for partial updates.
+    pub fn merge(&mut self, newer: Privacy) {
+        self.guild_dms_allowed = newer.guild_dms_allowed.or(self.guild_dms_allowed);
+        self.message_requests = newer.message_requests.or(self.message_requests);
+        self.friend_sources = newer.friend_sources.or(self.friend_sources);
+        self.spam_filter = newer.spam_filter.or(self.spam_filter);
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -45,6 +79,8 @@ impl UserSettings {
         for field in Reader(bytes) {
             let field = field?;
             match (field.number, field.value) {
+                (6, Value::Bytes(text)) => decode_text_and_images(text, &mut settings.privacy)?,
+                (8, Value::Bytes(privacy)) => decode_privacy(privacy, &mut settings.privacy)?,
                 (11, Value::Bytes(status)) => decode_status(status, &mut settings)?,
                 (14, Value::Bytes(folders)) => settings.guild_folders = decode_folders(folders)?,
                 _ => {}
@@ -79,6 +115,73 @@ pub fn encode_status_update(status: &str, custom: Option<&CustomStatus>) -> Stri
     let mut settings = Vec::new();
     write_bytes(11, &status_settings, &mut settings);
     base64::engine::general_purpose::STANDARD.encode(settings)
+}
+
+/// Encodes a partial settings update with the Privacy & Safety choices
+/// that are set, for `PATCH /users/@me/settings-proto/1`.
+pub fn encode_privacy_update(privacy: &Privacy) -> String {
+    let wrapped = |value: u64| {
+        let mut out = Vec::new();
+        write_varint_field(1, value, &mut out);
+        out
+    };
+    let mut private = Vec::new();
+    if let Some(allowed) = privacy.guild_dms_allowed {
+        // Discord keeps this twice; both say the same.
+        write_varint_field(4, u64::from(!allowed), &mut private);
+        write_bytes(27, &wrapped(u64::from(!allowed)), &mut private);
+    }
+    if let Some(sources) = privacy.friend_sources {
+        write_bytes(11, &wrapped(u64::from(sources)), &mut private);
+    }
+    if let Some(requests) = privacy.message_requests {
+        write_bytes(17, &wrapped(u64::from(requests)), &mut private);
+    }
+    let mut settings = Vec::new();
+    if let Some(filter) = privacy.spam_filter {
+        let mut text = Vec::new();
+        write_varint_field(27, u64::from(filter), &mut text);
+        write_bytes(6, &text, &mut settings);
+    }
+    if !private.is_empty() {
+        write_bytes(8, &private, &mut settings);
+    }
+    base64::engine::general_purpose::STANDARD.encode(settings)
+}
+
+fn decode_privacy(bytes: &[u8], privacy: &mut Privacy) -> Option<()> {
+    for field in Reader(bytes) {
+        let field = field?;
+        match (field.number, field.value) {
+            (4, Value::Varint(restricted)) => privacy.guild_dms_allowed = Some(restricted == 0),
+            (27, Value::Bytes(wrapper)) => {
+                privacy.guild_dms_allowed = Some(wrapped_varint(wrapper).unwrap_or(0) == 0)
+            }
+            (11, Value::Bytes(wrapper)) => {
+                privacy.friend_sources = Some(wrapped_varint(wrapper).unwrap_or(0) as u32)
+            }
+            (17, Value::Bytes(wrapper)) => {
+                privacy.message_requests = Some(wrapped_varint(wrapper).unwrap_or(0) != 0)
+            }
+            _ => {}
+        }
+    }
+    Some(())
+}
+
+fn decode_text_and_images(bytes: &[u8], privacy: &mut Privacy) -> Option<()> {
+    for field in Reader(bytes) {
+        let field = field?;
+        if let (27, Value::Varint(filter)) = (field.number, field.value) {
+            privacy.spam_filter = Some(filter as u32);
+        }
+    }
+    Some(())
+}
+
+fn write_varint_field(number: u32, value: u64, out: &mut Vec<u8>) {
+    write_varint(u64::from(number) << 3, out);
+    write_varint(value, out);
 }
 
 fn string_wrapper(value: &str) -> Vec<u8> {
@@ -374,5 +477,27 @@ mod tests {
     fn rejects_garbage() {
         assert!(UserSettings::decode(&[0x0a, 0xff]).is_none());
         assert_eq!(UserSettings::decode(&[]), Some(UserSettings::default()));
+    }
+
+    #[test]
+    fn privacy_choices_round_trip_through_the_protobuf() {
+        let privacy = Privacy {
+            guild_dms_allowed: Some(false),
+            message_requests: Some(true),
+            friend_sources: Some(FRIENDS_OF_FRIENDS | SERVER_MEMBERS),
+            spam_filter: Some(SPAM_FILTER_EVERYONE),
+        };
+        let decoded = UserSettings::from_base64(&encode_privacy_update(&privacy)).unwrap();
+        assert_eq!(decoded.privacy, privacy);
+    }
+
+    #[test]
+    fn unchanged_privacy_choices_are_left_out() {
+        let only_filter = Privacy {
+            spam_filter: Some(SPAM_FILTER_OFF),
+            ..Default::default()
+        };
+        let decoded = UserSettings::from_base64(&encode_privacy_update(&only_filter)).unwrap();
+        assert_eq!(decoded.privacy, only_filter);
     }
 }

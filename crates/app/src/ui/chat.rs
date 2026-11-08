@@ -2326,6 +2326,54 @@ impl ChatView {
         });
     }
 
+    /// Above the composer of a message request: accept it or ignore it.
+    fn render_message_request(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let palette = palette();
+        let store = self.store(cx);
+        let channel = store
+            .channels
+            .get(&self.channel)
+            .filter(|c| c.is_message_request)?;
+        let name = store.private_channel_name(channel);
+        let id = self.channel;
+        let (accept, ignore) = (self.session.clone(), self.session.clone());
+        Some(
+            div()
+                .mb_2()
+                .p_3()
+                .rounded_lg()
+                .bg(palette.panel)
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(
+                    div()
+                        .flex_1()
+                        .text_sm()
+                        .child(format!("{name} wants to message you. Accept to reply.")),
+                )
+                .child(
+                    Button::new("ignore-request")
+                        .small()
+                        .secondary()
+                        .label("Ignore")
+                        .on_click(move |_, _, cx| {
+                            ignore.update(cx, |s, cx| s.ignore_message_request(id, cx))
+                        }),
+                )
+                .child(
+                    Button::new("accept-request")
+                        .small()
+                        .primary()
+                        .label("Accept")
+                        .on_click(move |_, _, cx| {
+                            accept.update(cx, |s, cx| s.accept_message_request(id, cx))
+                        }),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn render_compose_bar(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
         let palette = palette();
         let store = self.store(cx);
@@ -3006,6 +3054,7 @@ impl ChatView {
                     .ok();
                 }))
             })
+            .children(self.render_message_request(cx))
             .children(self.render_compose_bar(cx))
             .when(!self.uploads.is_empty(), |s| {
                 s.child(

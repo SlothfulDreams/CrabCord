@@ -523,6 +523,66 @@ impl Client {
             .await
     }
 
+    /// Changes your password; returns the new token, which replaces the old.
+    pub async fn change_password(&self, current: &str, new: &str) -> Result<String> {
+        let body: serde_json::Value = self
+            .send_json(
+                Method::PATCH,
+                "/users/@me",
+                serde_json::json!({ "password": current, "new_password": new }),
+            )
+            .await?;
+        let token = body["token"].as_str().unwrap_or_default().to_owned();
+        if !token.is_empty() {
+            self.set_token(token.clone());
+        }
+        Ok(token)
+    }
+
+    /// Your linked accounts: Steam, Spotify, GitHub and the like.
+    pub async fn connections(&self) -> Result<Vec<serde_json::Value>> {
+        self.get("/users/@me/connections").await
+    }
+
+    pub async fn remove_connection(&self, kind: &str, id: &str) -> Result<()> {
+        self.send_empty(
+            Method::DELETE,
+            &format!(
+                "/users/@me/connections/{}/{}",
+                encode_path(kind),
+                encode_path(id)
+            ),
+        )
+        .await
+    }
+
+    /// The page to link a `kind` account on, which happens in a browser.
+    pub async fn connection_authorize_url(&self, kind: &str) -> Result<String> {
+        let body: serde_json::Value = self
+            .get(&format!("/connections/{}/authorize", encode_path(kind)))
+            .await?;
+        Ok(body["url"].as_str().unwrap_or_default().to_owned())
+    }
+
+    /// Accepts a message request, making it an ordinary DM.
+    pub async fn accept_message_request(&self, channel: Snowflake) -> Result<()> {
+        self.send_json_discard(
+            Method::PUT,
+            &format!("/channels/{channel}/recipients/@me"),
+            serde_json::json!({ "consent_status": 2 }),
+        )
+        .await
+    }
+
+    /// Ignores a message request.
+    pub async fn ignore_message_request(&self, channel: Snowflake) -> Result<()> {
+        self.send_empty(
+            Method::DELETE,
+            &format!("/channels/{channel}/recipients/@me"),
+        )
+        .await
+    }
+
     /// The note you've written on `user`, if any.
     pub async fn user_note(&self, user: Snowflake) -> Result<Option<String>> {
         match self

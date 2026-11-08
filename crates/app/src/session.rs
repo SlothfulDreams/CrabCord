@@ -2034,6 +2034,60 @@ impl Session {
         });
     }
 
+    /// Accepts a message request; it becomes an ordinary DM.
+    pub fn accept_message_request(&mut self, channel: Snowflake, cx: &mut Context<Self>) {
+        if let Some(c) = self.store.channels.get_mut(&channel) {
+            c.is_message_request = false;
+        }
+        cx.emit(SessionEvent::Changed(Change::Channels(None)));
+        self.fire(cx, move |client| async move {
+            client.accept_message_request(channel).await
+        });
+    }
+
+    /// Ignores a message request, which closes it.
+    pub fn ignore_message_request(&mut self, channel: Snowflake, cx: &mut Context<Self>) {
+        self.store.private_channels.retain(|c| *c != channel);
+        cx.emit(SessionEvent::Changed(Change::Channels(None)));
+        self.fire(cx, move |client| async move {
+            client.ignore_message_request(channel).await
+        });
+    }
+
+    /// Changes a Privacy & Safety setting, showing it straight away.
+    pub fn set_privacy(&mut self, change: crabcord_api::proto::Privacy, cx: &mut Context<Self>) {
+        self.store.settings.privacy.merge(change);
+        cx.notify();
+        let body = crabcord_api::proto::encode_privacy_update(&change);
+        self.fire(cx, move |client| async move {
+            client.patch_settings_proto(body).await
+        });
+    }
+
+    /// Changes your password, then keeps the new token it returns.
+    pub fn change_password(&mut self, current: String, new: String, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        let me = self.store.my_id();
+        cx.spawn(async move |this, cx| {
+            let token = on_tokio(async move { client.change_password(&current, &new).await }).await;
+            this.update(cx, |_, cx| match token {
+                Ok(token) => {
+                    if !token.is_empty()
+                        && let Err(err) = crate::accounts::Accounts::load().update_token(me, &token)
+                    {
+                        tracing::warn!("couldn't store the new token: {err}");
+                    }
+                    cx.emit(SessionEvent::Notice("Password changed".into()));
+                }
+                Err(err) => cx.emit(SessionEvent::Error(
+                    format!("Couldn't change your password: {err}").into(),
+                )),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Creates a server; it shows up in the rail when the gateway sends it.
     pub fn create_guild(&mut self, name: String, cx: &mut Context<Self>) {
         self.fire(cx, move |client| async move {

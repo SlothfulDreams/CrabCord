@@ -568,71 +568,78 @@ pub fn render_dm_sidebar(
         .when(pending > 0, |s| s.child(mention_badge(pending)))
         .on_click(move |_, window, cx| on_friends(window, cx));
 
-    let rows = store
+    let row = |channel: &Channel| {
+        let id = channel.id;
+        let is_selected = !friends_selected && selected == Some(id);
+        let unread = store.is_unread(id);
+        let mentions = store.mention_count(id);
+        let is_group = channel.kind == ChannelType::GroupDm;
+        let (url, status) = private_channel_avatar(store, channel);
+        let subtitle = if is_group {
+            Some(format!("{} Members", channel.recipient_ids.len() + 1))
+        } else {
+            None
+        };
+        let on_select = on_select.clone();
+        div()
+            .id(ElementId::Integer(id.0))
+            .h(px(42.))
+            .px_2()
+            .my(px(1.))
+            .rounded_md()
+            .flex()
+            .items_center()
+            .gap_3()
+            .cursor_pointer()
+            .text_color(if is_selected || unread {
+                palette.text
+            } else {
+                palette.text_muted
+            })
+            .when(is_selected, |s| s.bg(palette.selected))
+            .when(!is_selected, |s| {
+                s.hover(|s| s.bg(palette.hover).text_color(palette.text))
+            })
+            .child(avatar(url, px(32.), status))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .truncate()
+                            .when(unread, |s| s.font_weight(FontWeight::SEMIBOLD))
+                            .child(store.private_channel_name(channel)),
+                    )
+                    .when_some(subtitle, |s, subtitle| {
+                        s.child(
+                            div()
+                                .text_xs()
+                                .text_color(palette.text_faint)
+                                .child(subtitle),
+                        )
+                    }),
+            )
+            .when(mentions > 0, |s| s.child(mention_badge(mentions)))
+            .on_click(move |_, window, cx| on_select(id, window, cx))
+            .context_menu({
+                let menu = menu.clone();
+                move |popup, window, cx| menu(popup, id, window, cx)
+            })
+    };
+    // Message requests wait in a section of their own; ones Discord thinks
+    // are spam stay out of sight.
+    let channels = store
         .private_channels
         .iter()
         .filter_map(|id| store.channels.get(id))
-        .map(|channel| {
-            let id = channel.id;
-            let is_selected = !friends_selected && selected == Some(id);
-            let unread = store.is_unread(id);
-            let mentions = store.mention_count(id);
-            let is_group = channel.kind == ChannelType::GroupDm;
-            let (url, status) = private_channel_avatar(store, channel);
-            let subtitle = if is_group {
-                Some(format!("{} Members", channel.recipient_ids.len() + 1))
-            } else {
-                None
-            };
-            let on_select = on_select.clone();
-            div()
-                .id(ElementId::Integer(id.0))
-                .h(px(42.))
-                .px_2()
-                .my(px(1.))
-                .rounded_md()
-                .flex()
-                .items_center()
-                .gap_3()
-                .cursor_pointer()
-                .text_color(if is_selected || unread {
-                    palette.text
-                } else {
-                    palette.text_muted
-                })
-                .when(is_selected, |s| s.bg(palette.selected))
-                .when(!is_selected, |s| {
-                    s.hover(|s| s.bg(palette.hover).text_color(palette.text))
-                })
-                .child(avatar(url, px(32.), status))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .truncate()
-                                .when(unread, |s| s.font_weight(FontWeight::SEMIBOLD))
-                                .child(store.private_channel_name(channel)),
-                        )
-                        .when_some(subtitle, |s, subtitle| {
-                            s.child(
-                                div()
-                                    .text_xs()
-                                    .text_color(palette.text_faint)
-                                    .child(subtitle),
-                            )
-                        }),
-                )
-                .when(mentions > 0, |s| s.child(mention_badge(mentions)))
-                .on_click(move |_, window, cx| on_select(id, window, cx))
-                .context_menu({
-                    let menu = menu.clone();
-                    move |popup, window, cx| menu(popup, id, window, cx)
-                })
-        });
+        .filter(|c| !c.is_spam);
+    let (requests, conversations): (Vec<&Channel>, Vec<&Channel>) =
+        channels.partition(|c| c.is_message_request);
+    let rows = conversations.into_iter().map(row).collect::<Vec<_>>();
+    let request_rows = requests.into_iter().map(row).collect::<Vec<_>>();
 
     div().size_full().flex().flex_col().child(header).child(
         div()
@@ -642,6 +649,19 @@ pub fn render_dm_sidebar(
             .px_2()
             .py_2()
             .child(friends_row)
+            .when(!request_rows.is_empty(), |s| {
+                s.child(
+                    div()
+                        .pt_4()
+                        .pb_1()
+                        .px_2()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(palette.text_faint)
+                        .child(format!("MESSAGE REQUESTS — {}", request_rows.len())),
+                )
+                .children(request_rows)
+            })
             .child(
                 div()
                     .pt_4()

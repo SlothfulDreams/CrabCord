@@ -442,6 +442,7 @@ impl Store {
                     if settings.custom_status.is_some() {
                         self.settings.custom_status = settings.custom_status;
                     }
+                    self.settings.privacy.merge(settings.privacy);
                 } else {
                     self.settings = settings;
                 }

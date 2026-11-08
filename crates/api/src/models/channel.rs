@@ -130,6 +130,10 @@ pub struct Channel {
     pub recipient_ids: Vec<Snowflake>,
     pub icon: Option<String>,
     pub owner_id: Option<Snowflake>,
+    /// A DM from someone you may not know, waiting to be accepted.
+    pub is_message_request: bool,
+    /// A message request Discord thinks is spam.
+    pub is_spam: bool,
     pub application_id: Option<Snowflake>,
     pub parent_id: Option<Snowflake>,
     pub last_pin_timestamp: Option<DateTime<Utc>>,

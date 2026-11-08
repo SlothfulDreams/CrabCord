@@ -1,3 +1,4 @@
+mod account_pages;
 mod add_server;
 mod autocomplete;
 mod avatar;

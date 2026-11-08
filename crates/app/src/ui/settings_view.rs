@@ -18,6 +18,8 @@ use crate::theme::palette;
 pub enum Section {
     Account,
     Profiles,
+    Privacy,
+    Connections,
     Appearance,
     Notifications,
     Voice,
@@ -26,9 +28,11 @@ pub enum Section {
 }
 
 impl Section {
-    const ALL: [Section; 7] = [
+    const ALL: [Section; 9] = [
         Section::Account,
         Section::Profiles,
+        Section::Privacy,
+        Section::Connections,
         Section::Appearance,
         Section::Notifications,
         Section::Voice,
@@ -40,6 +44,8 @@ impl Section {
         match self {
             Section::Account => "My Account",
             Section::Profiles => "Profiles",
+            Section::Privacy => "Privacy & Safety",
+            Section::Connections => "Connections",
             Section::Appearance => "Appearance",
             Section::Notifications => "Notifications",
             Section::Voice => "Voice & Video",
@@ -60,6 +66,8 @@ pub struct SettingsView {
     voice_panel: Option<AnyView>,
     /// Made the first time the Profiles page opens.
     profile_editor: Option<Entity<super::profile_editor::ProfileEditor>>,
+    /// Made the first time the Connections page opens.
+    connections: Option<Entity<super::account_pages::ConnectionsView>>,
     _session: Subscription,
 }
 
@@ -87,6 +95,7 @@ impl SettingsView {
             focus_handle,
             voice_panel,
             profile_editor: None,
+            connections: None,
         }
     }
 
@@ -175,7 +184,12 @@ impl SettingsView {
                         div()
                             .flex()
                             .flex_col()
-                            .child(div().text_xl().font_weight(FontWeight::BOLD).child(me.user.display_name().to_owned()))
+                            .child(
+                                div()
+                                    .text_xl()
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(me.user.display_name().to_owned()),
+                            )
                             .child(div().text_color(palette.text_muted).child(me.user.tag())),
                     ),
             )
@@ -193,14 +207,41 @@ impl SettingsView {
                     .child(field("PHONE NUMBER", phone))
                     .child(field(
                         "TWO-FACTOR AUTHENTICATION",
-                        if me.mfa_enabled { "Enabled".into() } else { "Disabled".into() },
+                        if me.mfa_enabled {
+                            "Enabled".into()
+                        } else {
+                            "Disabled".into()
+                        },
                     )),
             )
-            .child(
-                div().text_sm().text_color(palette.text_faint).child(
-                    "Changing your username, email, password or two-factor settings opens Discord in your browser.",
-                ),
-            )
+            .child({
+                let session = self.session.clone();
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(
+                        Button::new("change-password")
+                            .primary()
+                            .label("Change Password")
+                            .on_click(move |_, window, cx| {
+                                super::account_pages::open_change_password(
+                                    session.clone(),
+                                    window,
+                                    cx,
+                                )
+                            }),
+                    )
+                    .child(
+                        Button::new("account-in-browser")
+                            .secondary()
+                            .label("Manage in Browser")
+                            .on_click(|_, _, cx| cx.open_url("https://discord.com/app")),
+                    )
+            })
+            .child(div().text_sm().text_color(palette.text_faint).child(
+                "Your username, email and two-factor authentication are changed on Discord in \
+                     your browser (User Settings → My Account).",
+            ))
             .child(
                 div().flex().gap_2().child(
                     Button::new("open-account-web")
@@ -475,6 +516,11 @@ impl Focusable for SettingsView {
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = palette();
+        if self.section == Section::Connections && self.connections.is_none() {
+            let session = self.session.clone();
+            self.connections =
+                Some(cx.new(|cx| super::account_pages::ConnectionsView::new(session, cx)));
+        }
         if self.section == Section::Profiles && self.profile_editor.is_none() {
             let session = self.session.clone();
             self.profile_editor =
@@ -504,6 +550,14 @@ impl Render for SettingsView {
         });
         let content = match self.section {
             Section::Account => self.render_account(cx),
+            Section::Privacy => super::account_pages::privacy(
+                &self.session,
+                self.session.read(cx).store.settings.privacy,
+            ),
+            Section::Connections => match &self.connections {
+                Some(view) => view.clone().into_any_element(),
+                None => div().into_any_element(),
+            },
             Section::Profiles => match &self.profile_editor {
                 Some(editor) => editor.clone().into_any_element(),
                 None => div().into_any_element(),
