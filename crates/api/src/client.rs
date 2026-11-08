@@ -511,6 +511,18 @@ impl Client {
         .await
     }
 
+    /// Changes your account: `global_name`, `avatar` (a data URI) and the
+    /// like. Returns your account as it now is.
+    pub async fn update_me(&self, fields: serde_json::Value) -> Result<CurrentUser> {
+        self.send_json(Method::PATCH, "/users/@me", fields).await
+    }
+
+    /// Changes your profile: `bio`, `pronouns` and the like.
+    pub async fn update_my_profile(&self, fields: serde_json::Value) -> Result<()> {
+        self.send_json_discard(Method::PATCH, "/users/@me/profile", fields)
+            .await
+    }
+
     /// The note you've written on `user`, if any.
     pub async fn user_note(&self, user: Snowflake) -> Result<Option<String>> {
         match self

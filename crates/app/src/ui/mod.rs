@@ -26,6 +26,7 @@ mod moderation;
 mod panel;
 mod poll;
 mod profile;
+mod profile_editor;
 mod server_pages;
 mod server_settings;
 mod settings_view;
@@ -276,6 +277,39 @@ pub fn format_count(count: u64) -> String {
 fn forget_account(account: Snowflake) {
     if let Err(err) = Accounts::load().remove(account) {
         tracing::warn!("could not remove account: {err:#}");
+    }
+}
+
+/// Asks for an image file; resolves to it as a data URI, with the file's
+/// name, or None if none was picked.
+pub fn pick_image(
+    cx: &mut App,
+) -> impl std::future::Future<Output = Option<(String, String)>> + use<> {
+    let paths = cx.prompt_for_paths(PathPromptOptions {
+        files: true,
+        directories: false,
+        multiple: false,
+        prompt: Some("Choose an image".into()),
+    });
+    async move {
+        let path = paths.await.ok()?.ok()??.into_iter().next()?;
+        let bytes = std::fs::read(&path).ok()?;
+        let mime = match path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_lowercase)
+        {
+            Some(ext) if ext == "gif" => "image/gif",
+            Some(ext) if ext == "jpg" || ext == "jpeg" => "image/jpeg",
+            Some(ext) if ext == "webp" => "image/webp",
+            _ => "image/png",
+        };
+        let name = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("image")
+            .to_owned();
+        Some((crabcord_api::cdn::data_uri(mime, &bytes), name))
     }
 }
 

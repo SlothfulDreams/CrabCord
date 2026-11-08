@@ -556,39 +556,11 @@ impl ServerSettingsView {
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Self, String, String, &mut Context<Self>) + 'static,
     ) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Choose an image".into()),
-        });
+        let picked = super::pick_image(cx);
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = paths.await else {
-                return;
-            };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
-            let Ok(bytes) = std::fs::read(&path) else {
-                return;
-            };
-            let mime = match path
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(str::to_lowercase)
-            {
-                Some(ext) if ext == "gif" => "image/gif",
-                Some(ext) if ext == "jpg" || ext == "jpeg" => "image/jpeg",
-                Some(ext) if ext == "webp" => "image/webp",
-                _ => "image/png",
-            };
-            let name = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("emoji")
-                .to_owned();
-            let image = crabcord_api::cdn::data_uri(mime, &bytes);
-            this.update(cx, |this, cx| then(this, image, name, cx)).ok();
+            if let Some((image, name)) = picked.await {
+                this.update(cx, |this, cx| then(this, image, name, cx)).ok();
+            }
         })
         .detach();
     }

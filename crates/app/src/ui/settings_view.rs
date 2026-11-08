@@ -17,6 +17,7 @@ use crate::theme::palette;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
     Account,
+    Profiles,
     Appearance,
     Notifications,
     Voice,
@@ -25,8 +26,9 @@ pub enum Section {
 }
 
 impl Section {
-    const ALL: [Section; 6] = [
+    const ALL: [Section; 7] = [
         Section::Account,
+        Section::Profiles,
         Section::Appearance,
         Section::Notifications,
         Section::Voice,
@@ -37,6 +39,7 @@ impl Section {
     fn label(self) -> &'static str {
         match self {
             Section::Account => "My Account",
+            Section::Profiles => "Profiles",
             Section::Appearance => "Appearance",
             Section::Notifications => "Notifications",
             Section::Voice => "Voice & Video",
@@ -55,6 +58,8 @@ pub struct SettingsView {
     section: Section,
     focus_handle: FocusHandle,
     voice_panel: Option<AnyView>,
+    /// Made the first time the Profiles page opens.
+    profile_editor: Option<Entity<super::profile_editor::ProfileEditor>>,
     _session: Subscription,
 }
 
@@ -81,6 +86,7 @@ impl SettingsView {
             section: Section::Account,
             focus_handle,
             voice_panel,
+            profile_editor: None,
         }
     }
 
@@ -469,6 +475,11 @@ impl Focusable for SettingsView {
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = palette();
+        if self.section == Section::Profiles && self.profile_editor.is_none() {
+            let session = self.session.clone();
+            self.profile_editor =
+                Some(cx.new(|cx| super::profile_editor::ProfileEditor::new(session, window, cx)));
+        }
         let nav = Section::ALL.iter().map(|section| {
             let section = *section;
             let selected = self.section == section;
@@ -493,6 +504,10 @@ impl Render for SettingsView {
         });
         let content = match self.section {
             Section::Account => self.render_account(cx),
+            Section::Profiles => match &self.profile_editor {
+                Some(editor) => editor.clone().into_any_element(),
+                None => div().into_any_element(),
+            },
             Section::Appearance => self.render_appearance(cx),
             Section::Notifications => self.render_notifications(cx),
             Section::Advanced => self.render_advanced(cx),
