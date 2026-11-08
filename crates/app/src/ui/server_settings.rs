@@ -12,6 +12,12 @@ use gpui_kit::component::{Icon, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use serde_json::Value;
+
+use super::server_pages::{self, EventDraft, OnAction, PageAction};
 use crate::session::{Session, on_tokio};
 use crate::theme::{hex, palette};
 
@@ -19,13 +25,19 @@ pub enum ServerSettingsEvent {
     Close,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Section {
     Overview,
     Roles,
     Emoji,
     Invites,
     Bans,
+    AuditLog,
+    AutoMod,
+    Webhooks,
+    Integrations,
+    Events,
+    WelcomeScreen,
 }
 
 impl Section {
@@ -36,6 +48,12 @@ impl Section {
             Section::Emoji => "Emoji",
             Section::Invites => "Invites",
             Section::Bans => "Bans",
+            Section::AuditLog => "Audit Log",
+            Section::AutoMod => "AutoMod",
+            Section::Webhooks => "Webhooks",
+            Section::Integrations => "Integrations",
+            Section::Events => "Events",
+            Section::WelcomeScreen => "Welcome Screen",
         }
     }
 
@@ -46,14 +64,26 @@ impl Section {
             Section::Roles => Permissions::MANAGE_ROLES,
             Section::Emoji => Permissions::MANAGE_EXPRESSIONS,
             Section::Bans => Permissions::BAN_MEMBERS,
+            Section::AuditLog => Permissions::VIEW_AUDIT_LOG,
+            Section::AutoMod | Section::Integrations | Section::WelcomeScreen => {
+                Permissions::MANAGE_GUILD
+            }
+            Section::Webhooks => Permissions::MANAGE_WEBHOOKS,
+            Section::Events => Permissions::MANAGE_EVENTS,
         }
     }
 }
 
-const SECTIONS: [Section; 5] = [
+const SECTIONS: [Section; 11] = [
     Section::Overview,
     Section::Roles,
     Section::Emoji,
+    Section::WelcomeScreen,
+    Section::Integrations,
+    Section::Webhooks,
+    Section::Events,
+    Section::AutoMod,
+    Section::AuditLog,
     Section::Invites,
     Section::Bans,
 ];
@@ -83,6 +113,12 @@ pub struct ServerSettingsView {
     role: Option<RoleDraft>,
     invites: Option<Loaded<Invite>>,
     bans: Option<Loaded<GuildBan>>,
+    /// What the other pages fetched; absent until opened, None while loading.
+    pages: HashMap<Section, Option<Result<Value, String>>>,
+    event_draft: EventDraft,
+    welcome_description: Entity<InputState>,
+    /// Whether the welcome description has been filled in from Discord.
+    welcome_filled: bool,
     focus_handle: FocusHandle,
     _session: Subscription,
 }
@@ -106,6 +142,9 @@ impl ServerSettingsView {
         let name = cx.new(|cx| InputState::new(window, cx).default_value(current));
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
+        let event_draft = EventDraft::new(window, cx);
+        let welcome_description =
+            cx.new(|cx| InputState::new(window, cx).placeholder("What's this server about?"));
         let mut this = Self {
             _session: cx.observe(&session, |_, _, cx| cx.notify()),
             session,
@@ -115,6 +154,10 @@ impl ServerSettingsView {
             role: None,
             invites: None,
             bans: None,
+            pages: HashMap::new(),
+            event_draft,
+            welcome_description,
+            welcome_filled: false,
             focus_handle,
         };
         // Through `open`, so a first page that loads its data (Invites or
@@ -139,9 +182,149 @@ impl ServerSettingsView {
         match section {
             Section::Invites if self.invites.is_none() => self.load_invites(cx),
             Section::Bans if self.bans.is_none() => self.load_bans(cx),
+            Section::Overview
+            | Section::Roles
+            | Section::Emoji
+            | Section::Invites
+            | Section::Bans => {}
+            page if !self.pages.contains_key(&page) => self.load_page(page, cx),
             _ => {}
         }
         cx.notify();
+    }
+
+    /// Fetches one of the pages in `server_pages`.
+    fn load_page(&mut self, section: Section, cx: &mut Context<Self>) {
+        self.pages.insert(section, None);
+        let (client, guild) = (self.session.read(cx).client.clone(), self.guild);
+        cx.spawn(async move |this, cx| {
+            let result = on_tokio(async move {
+                let list = |items: Vec<Value>| Value::Array(items);
+                match section {
+                    Section::AuditLog => client.audit_log(guild).await,
+                    Section::AutoMod => client.automod_rules(guild).await.map(list),
+                    Section::Webhooks => client.guild_webhooks(guild).await.map(list),
+                    Section::Integrations => client.guild_integrations(guild).await.map(list),
+                    Section::Events => client.scheduled_events(guild).await.map(list),
+                    _ => client.welcome_screen(guild).await,
+                }
+            })
+            .await;
+            this.update(cx, |this, cx| {
+                this.pages
+                    .insert(section, Some(result.map_err(|e| e.to_string())));
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Carries out a page's action, then reloads the page.
+    fn act(&mut self, action: PageAction, cx: &mut Context<Self>) {
+        let (client, guild) = (self.session.read(cx).client.clone(), self.guild);
+        let section = self.section;
+        let welcome = match &action {
+            PageAction::SetWelcomeEnabled(_) | PageAction::SaveWelcome => {
+                let current = self
+                    .pages
+                    .get(&Section::WelcomeScreen)
+                    .and_then(|p| p.as_ref())
+                    .and_then(|p| p.as_ref().ok())
+                    .cloned()
+                    .unwrap_or_default();
+                let enabled = match action {
+                    PageAction::SetWelcomeEnabled(on) => on,
+                    _ => current["enabled"].as_bool().unwrap_or(false),
+                };
+                Some(serde_json::json!({
+                    "description": self.welcome_description.read(cx).value().to_string(),
+                    "welcome_channels": current["welcome_channels"].clone(),
+                    "enabled": enabled,
+                }))
+            }
+            _ => None,
+        };
+        let event = match action {
+            PageAction::CreateEvent => self.event_draft.request(cx),
+            _ => None,
+        };
+        cx.spawn(async move |this, cx| {
+            let result = on_tokio(async move {
+                match action {
+                    PageAction::SetRuleEnabled(rule, on) => {
+                        client.set_automod_rule_enabled(guild, rule, on).await
+                    }
+                    PageAction::DeleteRule(rule) => client.delete_automod_rule(guild, rule).await,
+                    PageAction::CreateWebhook(channel) => client.create_webhook(channel).await,
+                    PageAction::DeleteWebhook(hook) => client.delete_webhook(hook).await,
+                    PageAction::RemoveIntegration(id) => client.delete_integration(guild, id).await,
+                    PageAction::DeleteEvent(id) => client.delete_scheduled_event(guild, id).await,
+                    PageAction::CreateEvent => match event {
+                        Some(event) => client.create_scheduled_event(guild, event).await,
+                        None => Ok(()),
+                    },
+                    PageAction::SetWelcomeEnabled(_) | PageAction::SaveWelcome => match welcome {
+                        Some(screen) => client.update_welcome_screen(guild, screen).await,
+                        None => Ok(()),
+                    },
+                }
+            })
+            .await;
+            this.update(cx, |this, cx| {
+                if let Err(err) = result {
+                    this.session.update(cx, |_, cx| {
+                        cx.emit(crate::session::SessionEvent::Error(err.to_string().into()))
+                    });
+                }
+                this.load_page(section, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// One of the `server_pages` pages, once loaded.
+    fn render_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let palette = palette();
+        let Some(Some(page)) = self.pages.get(&self.section) else {
+            return div()
+                .text_color(palette.text_muted)
+                .child("Loading…")
+                .into_any_element();
+        };
+        let page = match page {
+            Ok(page) => page.clone(),
+            Err(err) => {
+                return div()
+                    .text_color(palette.danger)
+                    .child(err.clone())
+                    .into_any_element();
+            }
+        };
+        let this = cx.weak_entity();
+        let on_action: OnAction = Rc::new(move |action, cx| {
+            this.update(cx, |this, cx| this.act(action, cx)).ok();
+        });
+        match self.section {
+            Section::AuditLog => server_pages::audit_log(&page),
+            Section::AutoMod => server_pages::automod(&page, &on_action),
+            Section::Webhooks => {
+                let store = &self.session.read(cx).store;
+                server_pages::webhooks(&page, store, self.guild, &on_action)
+            }
+            Section::Integrations => server_pages::integrations(&page, &on_action),
+            Section::Events => server_pages::events(&page, &self.event_draft, &on_action, cx),
+            _ => {
+                if !self.welcome_filled {
+                    self.welcome_filled = true;
+                    let text = page["description"].as_str().unwrap_or_default().to_owned();
+                    self.welcome_description
+                        .update(cx, |input, cx| input.set_value(text, window, cx));
+                }
+                server_pages::welcome_screen(&page, &self.welcome_description, &on_action)
+            }
+        }
     }
 
     fn load_invites(&mut self, cx: &mut Context<Self>) {
@@ -827,7 +1010,7 @@ impl Focusable for ServerSettingsView {
 }
 
 impl Render for ServerSettingsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = palette();
         let content = match self.section {
             Section::Overview => self.render_overview(cx),
@@ -835,6 +1018,7 @@ impl Render for ServerSettingsView {
             Section::Emoji => self.render_emoji(cx),
             Section::Invites => self.render_invites(cx),
             Section::Bans => self.render_bans(cx),
+            _ => self.render_page(window, cx),
         };
         div()
             .size_full()

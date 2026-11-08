@@ -371,6 +371,124 @@ impl Client {
         Ok(serde_json::from_value(guild["id"].clone())?)
     }
 
+    /// The latest 50 audit log entries, with the users they mention.
+    pub async fn audit_log(&self, guild: Snowflake) -> Result<serde_json::Value> {
+        self.get(&format!("/guilds/{guild}/audit-logs?limit=50"))
+            .await
+    }
+
+    pub async fn guild_webhooks(&self, guild: Snowflake) -> Result<Vec<serde_json::Value>> {
+        self.get(&format!("/guilds/{guild}/webhooks")).await
+    }
+
+    /// A webhook in `channel` with one of Discord's default names.
+    pub async fn create_webhook(&self, channel: Snowflake) -> Result<()> {
+        let name = if Snowflake::nonce().0.is_multiple_of(2) {
+            "Spidey Bot"
+        } else {
+            "Captain Hook"
+        };
+        self.send_json_discard(
+            Method::POST,
+            &format!("/channels/{channel}/webhooks"),
+            serde_json::json!({ "name": name }),
+        )
+        .await
+    }
+
+    pub async fn delete_webhook(&self, webhook: Snowflake) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/webhooks/{webhook}"))
+            .await
+    }
+
+    pub async fn guild_integrations(&self, guild: Snowflake) -> Result<Vec<serde_json::Value>> {
+        self.get(&format!(
+            "/guilds/{guild}/integrations?include_applications=true&include_role_connections_metadata=true"
+        ))
+        .await
+    }
+
+    pub async fn delete_integration(&self, guild: Snowflake, integration: Snowflake) -> Result<()> {
+        self.send_empty(
+            Method::DELETE,
+            &format!("/guilds/{guild}/integrations/{integration}"),
+        )
+        .await
+    }
+
+    pub async fn scheduled_events(&self, guild: Snowflake) -> Result<Vec<serde_json::Value>> {
+        self.get(&format!(
+            "/guilds/{guild}/scheduled-events?with_user_count=true"
+        ))
+        .await
+    }
+
+    pub async fn create_scheduled_event(
+        &self,
+        guild: Snowflake,
+        event: serde_json::Value,
+    ) -> Result<()> {
+        self.send_json_discard(
+            Method::POST,
+            &format!("/guilds/{guild}/scheduled-events"),
+            event,
+        )
+        .await
+    }
+
+    pub async fn delete_scheduled_event(&self, guild: Snowflake, event: Snowflake) -> Result<()> {
+        self.send_empty(
+            Method::DELETE,
+            &format!("/guilds/{guild}/scheduled-events/{event}"),
+        )
+        .await
+    }
+
+    pub async fn automod_rules(&self, guild: Snowflake) -> Result<Vec<serde_json::Value>> {
+        self.get(&format!("/guilds/{guild}/auto-moderation/rules"))
+            .await
+    }
+
+    pub async fn set_automod_rule_enabled(
+        &self,
+        guild: Snowflake,
+        rule: Snowflake,
+        enabled: bool,
+    ) -> Result<()> {
+        self.send_json_discard(
+            Method::PATCH,
+            &format!("/guilds/{guild}/auto-moderation/rules/{rule}"),
+            serde_json::json!({ "enabled": enabled }),
+        )
+        .await
+    }
+
+    pub async fn delete_automod_rule(&self, guild: Snowflake, rule: Snowflake) -> Result<()> {
+        self.send_empty(
+            Method::DELETE,
+            &format!("/guilds/{guild}/auto-moderation/rules/{rule}"),
+        )
+        .await
+    }
+
+    pub async fn welcome_screen(&self, guild: Snowflake) -> Result<serde_json::Value> {
+        self.get(&format!("/guilds/{guild}/welcome-screen")).await
+    }
+
+    /// Saves the welcome screen; the web client sends every field together.
+    pub async fn update_welcome_screen(
+        &self,
+        guild: Snowflake,
+        screen: serde_json::Value,
+    ) -> Result<()> {
+        self.send_json_discard(
+            Method::PATCH,
+            &format!("/guilds/{guild}/welcome-screen"),
+            screen,
+        )
+        .await
+    }
+
     /// The note you've written on `user`, if any.
     pub async fn user_note(&self, user: Snowflake) -> Result<Option<String>> {
         match self

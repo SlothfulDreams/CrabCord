@@ -25,6 +25,7 @@ mod moderation;
 mod panel;
 mod poll;
 mod profile;
+mod server_pages;
 mod server_settings;
 mod settings_view;
 mod sidebar;
