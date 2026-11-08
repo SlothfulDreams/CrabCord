@@ -14,6 +14,7 @@ mod forward;
 mod friends;
 mod guild_rail;
 pub(crate) mod image_cache;
+mod inline_video;
 mod invites;
 mod links;
 mod login;

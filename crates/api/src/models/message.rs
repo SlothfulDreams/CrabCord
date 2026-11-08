@@ -241,6 +241,19 @@ impl Attachment {
             .is_some_and(|ty| ty.starts_with("video/"))
     }
 
+    /// The largest video played inline; bigger ones open in the browser.
+    pub const MAX_INLINE_VIDEO: u64 = 100 * 1024 * 1024;
+
+    /// A video CrabCord can play in chat: MP4 or QuickTime (with H.264, which
+    /// is only known once it's opened), not too big to load.
+    pub fn is_playable_video(&self) -> bool {
+        let container = matches!(
+            self.content_type.as_deref(),
+            Some("video/mp4" | "video/quicktime" | "video/x-m4v")
+        );
+        container && self.size <= Self::MAX_INLINE_VIDEO && !self.is_spoiler()
+    }
+
     pub fn is_audio(&self) -> bool {
         self.content_type
             .as_deref()
@@ -382,6 +395,20 @@ pub struct MessageCall {
 #[cfg(test)]
 mod update_tests {
     use super::*;
+
+    #[test]
+    fn only_small_mp4_and_quicktime_videos_play_inline() {
+        let video = |kind: &str, size: u64| Attachment {
+            content_type: Some(kind.to_owned()),
+            size,
+            filename: "clip".into(),
+            ..Default::default()
+        };
+        assert!(video("video/mp4", 1_000).is_playable_video());
+        assert!(video("video/quicktime", 1_000).is_playable_video());
+        assert!(!video("video/webm", 1_000).is_playable_video());
+        assert!(!video("video/mp4", Attachment::MAX_INLINE_VIDEO + 1).is_playable_video());
+    }
 
     #[test]
     fn partial_update_keeps_other_fields() {

@@ -9,6 +9,7 @@ pub mod discovery;
 mod error;
 #[cfg(feature = "hardware-encoding")]
 mod hardware;
+pub mod movie;
 pub mod processing;
 pub mod recorder;
 pub mod rtp;

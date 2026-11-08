@@ -28,6 +28,7 @@ gpui_kit::assets::icon_assets!(
         MicOff,
         Paperclip,
         Phone,
+        RotateCcw,
         PhoneOff,
         Pencil,
         Pin,

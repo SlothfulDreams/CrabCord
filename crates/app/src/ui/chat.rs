@@ -140,6 +140,8 @@ pub struct ChatView {
     /// The GIF and sticker picker, when open.
     media_picker: Option<(Entity<MediaPicker>, Subscription)>,
     completion: Option<Completion>,
+    /// Videos played in this channel, by attachment.
+    videos: HashMap<Snowflake, Entity<super::inline_video::InlineVideo>>,
     /// Misspelled words in the composer, as byte ranges.
     misspelled: Vec<std::ops::Range<usize>>,
     /// The word a right-click menu offered corrections for, and those.
@@ -330,6 +332,7 @@ impl ChatView {
             media_picker: None,
             completion: None,
             misspelled: Vec::new(),
+            videos: HashMap::new(),
             spelling: None,
             pending_jump: None,
             hovered: None,
@@ -1214,6 +1217,33 @@ impl ChatView {
         (view, total)
     }
 
+    /// A video attachment: playing in place once clicked.
+    fn video_player(&self, attachment: &Attachment, cx: &Context<Self>) -> AnyElement {
+        if let Some(video) = self.videos.get(&attachment.id) {
+            return video.clone().into_any_element();
+        }
+        let Some(poster) = video_poster(attachment) else {
+            return div().into_any_element();
+        };
+        let attachment = attachment.clone();
+        poster
+            .id(ElementId::Name(format!("video-{}", attachment.id).into()))
+            .on_click(cx.listener(move |this, _, _, cx| this.play_video(&attachment, cx)))
+            .into_any_element()
+    }
+
+    fn play_video(&mut self, attachment: &Attachment, cx: &mut Context<Self>) {
+        let (Some(w), Some(h)) = (attachment.width, attachment.height) else {
+            return;
+        };
+        let size = fit(w, h, 400, 300);
+        let poster = proxied_image(&attachment.proxy_url, size, (w, h));
+        let url = attachment.url.clone();
+        let video = cx.new(|cx| super::inline_video::InlineVideo::new(url, poster, size, cx));
+        self.videos.insert(attachment.id, video);
+        self.invalidate_rows(cx);
+    }
+
     /// A player for an audio file attached to a message.
     fn audio_player(&self, attachment: Attachment, cx: &Context<Self>) -> AnyElement {
         let (view, total) = self.clip_view(attachment.id);
@@ -1567,7 +1597,11 @@ impl ChatView {
                         .iter()
                         .cloned()
                         .partition(Attachment::is_audio);
+                    let (videos, other): (Vec<Attachment>, Vec<Attachment>) = other
+                        .into_iter()
+                        .partition(|a| a.is_playable_video() && video_poster(a).is_some());
                     s.children(render_attachments(&other))
+                        .children(videos.iter().map(|a| self.video_player(a, cx)))
                         .children(audio.into_iter().map(|a| self.audio_player(a, cx)))
                 }
             })
@@ -2675,34 +2709,22 @@ pub(super) fn image_tile(
         .into_any_element()
 }
 
-fn render_attachment(attachment: &Attachment) -> AnyElement {
-    let palette = palette();
-    if attachment.is_image() && !attachment.is_spoiler() {
-        let size = fit(
-            attachment.width.unwrap_or(400),
-            attachment.height.unwrap_or(300),
-            400,
-            300,
-        );
-        return image_tile(attachment, size, false);
+/// A video's poster frame (rendered by Discord's media proxy) with a play
+/// button, sized for chat; None if its size isn't known.
+fn video_poster(attachment: &Attachment) -> Option<Div> {
+    if !attachment.is_video() || attachment.is_spoiler() {
+        return None;
     }
-    let url = attachment.url.clone();
-    let id = ElementId::Name(format!("attachment-{}", attachment.id).into());
-    if attachment.is_video()
-        && !attachment.is_spoiler()
-        && let (Some(w), Some(h)) = (attachment.width, attachment.height)
-    {
-        // CrabCord can't play video inline; show the poster frame Discord's
-        // media proxy renders, and open the file on click.
-        let (width, height) = fit(w, h, 400, 300);
-        return div()
-            .id(id)
+    let (w, h) = (attachment.width?, attachment.height?);
+    let (width, height) = fit(w, h, 400, 300);
+    Some(
+        div()
             .relative()
             .w(px(width as f32))
             .h(px(height as f32))
             .rounded_md()
             .overflow_hidden()
-            .bg(palette.input)
+            .bg(palette().input)
             .cursor_pointer()
             .child(
                 img(proxied_image(
@@ -2731,7 +2753,26 @@ fn render_attachment(attachment: &Attachment) -> AnyElement {
                             .text_color(gpui_kit::white())
                             .child(Icon::new(IconName::Play).size_6()),
                     ),
-            )
+            ),
+    )
+}
+
+fn render_attachment(attachment: &Attachment) -> AnyElement {
+    let palette = palette();
+    if attachment.is_image() && !attachment.is_spoiler() {
+        let size = fit(
+            attachment.width.unwrap_or(400),
+            attachment.height.unwrap_or(300),
+            400,
+            300,
+        );
+        return image_tile(attachment, size, false);
+    }
+    let url = attachment.url.clone();
+    let id = ElementId::Name(format!("attachment-{}", attachment.id).into());
+    if let Some(poster) = video_poster(attachment) {
+        return poster
+            .id(id)
             .tooltip(tip("Open video"))
             .on_click(move |_, _, cx| cx.open_url(&url))
             .into_any_element();
