@@ -297,6 +297,16 @@ impl Client {
         .await
     }
 
+    /// Stops a DM call ringing `recipients`; declining rings yourself off.
+    pub async fn stop_ringing(&self, channel: Snowflake, recipients: &[Snowflake]) -> Result<()> {
+        self.send_json_discard(
+            Method::POST,
+            &format!("/channels/{channel}/call/stop-ringing"),
+            serde_json::json!({ "recipients": recipients }),
+        )
+        .await
+    }
+
     /// The note you've written on `user`, if any.
     pub async fn user_note(&self, user: Snowflake) -> Result<Option<String>> {
         match self

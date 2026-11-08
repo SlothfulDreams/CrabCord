@@ -85,6 +85,8 @@ pub struct Store {
     pub me: Option<CurrentUser>,
     pub session_id: Option<String>,
     pub users: HashMap<Snowflake, User>,
+    /// DM calls and whom each is ringing, by channel.
+    pub ringing: HashMap<Snowflake, Vec<Snowflake>>,
     /// Messages you've saved for later, as far as known: those in the
     /// saved list once loaded, and any saved or unsaved since.
     pub saved_messages: HashSet<Snowflake>,
@@ -397,6 +399,14 @@ impl Store {
                 self.users.insert(user.user.id, user.user.clone());
                 self.me = Some(*user);
                 Change::User
+            }
+            Event::CallCreate(call) | Event::CallUpdate(call) => {
+                self.ringing.insert(call.channel_id, call.ringing);
+                Change::VoiceStates(None)
+            }
+            Event::CallDelete(call) => {
+                self.ringing.remove(&call.channel_id);
+                Change::VoiceStates(None)
             }
             Event::SavedMessageCreate(saved) => {
                 if let Some((_, message)) = crabcord_api::saved_ids(&saved) {

@@ -12,6 +12,7 @@ mod hardware;
 pub mod recorder;
 pub mod rtp;
 mod simulcast;
+pub mod sounds;
 pub mod video;
 mod video_worker;
 pub use capture::VideoSource;

@@ -22,6 +22,7 @@ use crabcord_api::{Anchor, Client, CreateMessage, MessagesQuery, Snowflake};
 use crabcord_gateway::{Command, Event, Gateway, GatewayEvent, GuildSubscription};
 use crabcord_store::{Change, PendingMessage, Store};
 use crabcord_voice::audio::AudioConfig;
+use crabcord_voice::sounds::Sound;
 use crabcord_voice::{VideoSource, VoiceConnection, VoiceEvent, VoiceInfo};
 
 use crate::settings::AppSettings;
@@ -250,6 +251,11 @@ pub struct Session {
     decoded_sounds: HashMap<Snowflake, Arc<[f32]>>,
     /// Sounds playing on the speakers right now.
     playing_sounds: Vec<crabcord_voice::clip::ClipPlayer>,
+    /// Interface sounds still playing.
+    ui_sounds: Vec<crabcord_voice::clip::ClipPlayer>,
+    /// A DM call ringing you, which you haven't joined or declined.
+    pub incoming_call: Option<Snowflake>,
+    _ringing: Option<Task<()>>,
     /// Polls with vote changes in flight.
     poll_votes: HashMap<Snowflake, PollVotes>,
     /// Component interactions waiting on Discord, by nonce.
@@ -364,6 +370,9 @@ impl Session {
             sounds_requested: false,
             decoded_sounds: HashMap::new(),
             playing_sounds: Vec::new(),
+            ui_sounds: Vec::new(),
+            incoming_call: None,
+            _ringing: None,
             poll_votes: HashMap::new(),
             pending_interactions: HashMap::new(),
             failed_interactions: HashSet::new(),
@@ -443,10 +452,18 @@ impl Session {
             Event::MessageCreate(message) if self.store.should_notify(message) => {
                 let notification = self.describe_notification(message);
                 cx.emit(notification);
+                self.play_ui_sound(Sound::Message, cx);
+            }
+            Event::VoiceStateUpdate(state) if state.user_id != self.store.my_id() => {
+                self.sound_for_call_change(state, cx);
             }
             _ => {}
         }
         self.observe_voice(&event, cx);
+        let calls = matches!(
+            event,
+            Event::CallCreate(_) | Event::CallUpdate(_) | Event::CallDelete(_)
+        );
         let is_ready = matches!(event, Event::Ready(_));
         let activities = matches!(
             event,
@@ -456,6 +473,9 @@ impl Session {
         if is_ready {
             // The new store starts without app names; fetch them again.
             self.requested_app_names.clear();
+        }
+        if calls {
+            self.update_incoming_call(cx);
         }
         if activities {
             self.load_app_names(cx);
@@ -2042,6 +2062,110 @@ impl Session {
         });
     }
 
+    /// Plays an interface sound, unless sounds are turned off.
+    fn play_ui_sound(&mut self, sound: Sound, cx: &mut Context<Self>) {
+        let settings = AppSettings::get(cx);
+        if !settings.play_sounds {
+            return;
+        }
+        self.ui_sounds.retain(|p| !p.finished());
+        let (output, volume) = (settings.output_device.clone(), settings.output_volume);
+        let samples: Arc<[f32]> = crabcord_voice::sounds::samples(sound).into();
+        cx.spawn(async move |this, cx| {
+            let player = cx
+                .background_executor()
+                .spawn(async move {
+                    crabcord_voice::clip::ClipPlayer::start(samples, 0, output, volume)
+                })
+                .await;
+            if let Ok(player) = player {
+                this.update(cx, |this, _| this.ui_sounds.push(player)).ok();
+            }
+        })
+        .detach();
+    }
+
+    /// The join or leave sound when someone else enters or leaves your call.
+    fn sound_for_call_change(
+        &mut self,
+        state: &crabcord_api::models::VoiceState,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(call) = self.voice.as_ref().map(|c| c.channel_id) else {
+            return;
+        };
+        let was_here = self
+            .store
+            .voice_members(call)
+            .iter()
+            .any(|s| s.user_id == state.user_id);
+        let is_here = state.channel_id == Some(call);
+        match (was_here, is_here) {
+            (false, true) => self.play_ui_sound(Sound::Join, cx),
+            (true, false) => self.play_ui_sound(Sound::Leave, cx),
+            _ => {}
+        }
+    }
+
+    /// Notices a DM call starting or stopping ringing you, and rings until
+    /// it's answered, declined or given up.
+    fn update_incoming_call(&mut self, cx: &mut Context<Self>) {
+        let me = self.store.my_id();
+        let in_call = self.voice.as_ref().map(|c| c.channel_id);
+        let ringing = self
+            .store
+            .ringing
+            .iter()
+            .find(|(channel, users)| users.contains(&me) && in_call != Some(**channel))
+            .map(|(channel, _)| *channel);
+        if ringing == self.incoming_call {
+            return;
+        }
+        self.incoming_call = ringing;
+        self._ringing = ringing.map(|_| {
+            cx.spawn(async move |this, cx| {
+                let ring = crabcord_voice::sounds::samples(Sound::Ring).len();
+                let ring = Duration::from_secs_f64(
+                    ring as f64 / f64::from(crabcord_voice::audio::SAMPLE_RATE),
+                );
+                loop {
+                    let ringing = this
+                        .update(cx, |this, cx| this.play_ui_sound(Sound::Ring, cx))
+                        .is_ok();
+                    if !ringing {
+                        break;
+                    }
+                    cx.background_executor().timer(ring).await;
+                }
+            })
+        });
+        cx.notify();
+    }
+
+    /// Joins the call ringing you.
+    pub fn accept_call(&mut self, cx: &mut Context<Self>) {
+        if let Some(channel) = self.incoming_call {
+            self.join_voice(channel, cx);
+            self.update_incoming_call(cx);
+        }
+    }
+
+    /// Stops the call ringing you, as Discord's Decline does.
+    pub fn decline_call(&mut self, cx: &mut Context<Self>) {
+        let Some(channel) = self.incoming_call.take() else {
+            return;
+        };
+        self._ringing = None;
+        let me = self.store.my_id();
+        if let Some(users) = self.store.ringing.get_mut(&channel) {
+            users.retain(|u| *u != me);
+        }
+        self.fire(cx, move |client| async move {
+            client.stop_ringing(channel, &[me]).await
+        });
+        cx.notify();
+    }
+
     /// Fetches your note on `user` unless it's known.
     pub fn load_note(&mut self, user: Snowflake, cx: &mut Context<Self>) {
         if self.store.user_notes.contains_key(&user) {
@@ -2169,6 +2293,7 @@ impl Session {
         let Some(mut call) = self.voice.take() else {
             return;
         };
+        self.play_ui_sound(Sound::Disconnect, cx);
         self.voice_settings.control.release_ptt();
         release_video(&mut call, cx);
         self._voice_events = None;
@@ -2191,6 +2316,7 @@ impl Session {
         if !muted {
             control.deafened.store(false, Ordering::Relaxed);
         }
+        self.play_ui_sound(if muted { Sound::Mute } else { Sound::Unmute }, cx);
         self.send_voice_state(cx);
     }
 
@@ -2201,6 +2327,14 @@ impl Session {
         if deafened {
             self.playing_sounds.clear();
         }
+        self.play_ui_sound(
+            if deafened {
+                Sound::Deafen
+            } else {
+                Sound::Undeafen
+            },
+            cx,
+        );
         self.send_voice_state(cx);
     }
 
@@ -2305,6 +2439,7 @@ impl Session {
                         return false;
                     };
                     let frame = matches!(event, VoiceEvent::VideoFrame { .. });
+                    let connected = matches!(event, VoiceEvent::Connected);
                     let keep = call.apply(event, me);
                     // Each video frame replaces the last; free the old ones.
                     for image in call.retired.drain(..) {
@@ -2312,6 +2447,9 @@ impl Session {
                     }
                     if !keep {
                         this.retry_voice(cx);
+                    }
+                    if connected {
+                        this.play_ui_sound(Sound::Join, cx);
                     }
                     if frame {
                         cx.emit(SessionEvent::VideoFrame);

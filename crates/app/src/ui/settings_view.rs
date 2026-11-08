@@ -304,6 +304,14 @@ impl SettingsView {
                 AppSettings::get(cx).desktop_notifications,
                 |s, v| s.desktop_notifications = v,
             ))
+            .child(self.toggle_row(
+                "play-sounds",
+                "Play sounds",
+                "Sounds for new messages, calls ringing, people joining and leaving, \
+                 and muting or deafening.",
+                AppSettings::get(cx).play_sounds,
+                |s, v| s.play_sounds = v,
+            ))
             .into_any_element()
     }
 

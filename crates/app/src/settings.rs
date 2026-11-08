@@ -168,6 +168,8 @@ pub struct AppSettings {
     /// Voice activity threshold in dBFS.
     pub vad_threshold_db: f32,
     pub noise_suppression: bool,
+    /// Whether to play interface sounds: messages, calls, mute and so on.
+    pub play_sounds: bool,
     /// Sites whose masked links open without asking.
     pub trusted_domains: Vec<String>,
     /// The channel open when CrabCord last closed, reopened on start.
@@ -189,6 +191,7 @@ impl Default for AppSettings {
             input_mode: InputMode::VoiceActivity,
             vad_threshold_db: -50.0,
             noise_suppression: true,
+            play_sounds: true,
             trusted_domains: Vec::new(),
             last_channel: None,
         }

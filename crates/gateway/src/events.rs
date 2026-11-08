@@ -252,6 +252,21 @@ pub struct UserNote {
     pub note: String,
 }
 
+/// CALL_CREATE and CALL_UPDATE: a DM call, and who it's ringing.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Call {
+    pub channel_id: Snowflake,
+    pub ringing: Vec<Snowflake>,
+}
+
+/// CALL_DELETE: a DM call ended.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct CallDelete {
+    pub channel_id: Snowflake,
+}
+
 /// STREAM_CREATE and STREAM_UPDATE: a Go Live stream.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
@@ -474,6 +489,9 @@ pub enum Event {
     MessageAck(MessageAck),
     ReactionAdd(ReactionEvent),
     PollVoteAdd(PollVoteEvent),
+    CallCreate(Call),
+    CallUpdate(Call),
+    CallDelete(CallDelete),
     StreamCreate(Stream),
     StreamUpdate(Stream),
     StreamServerUpdate(StreamServer),
@@ -555,6 +573,9 @@ impl Event {
             "MESSAGE_ACK" => Self::MessageAck(de(&data)?),
             "MESSAGE_REACTION_ADD" => Self::ReactionAdd(de(&data)?),
             "MESSAGE_POLL_VOTE_ADD" => Self::PollVoteAdd(de(&data)?),
+            "CALL_CREATE" => Self::CallCreate(de(&data)?),
+            "CALL_UPDATE" => Self::CallUpdate(de(&data)?),
+            "CALL_DELETE" => Self::CallDelete(de(&data)?),
             "STREAM_CREATE" => Self::StreamCreate(de(&data)?),
             "STREAM_UPDATE" => Self::StreamUpdate(de(&data)?),
             "STREAM_SERVER_UPDATE" => Self::StreamServerUpdate(de(&data)?),

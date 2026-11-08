@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use crabcord_api::Snowflake;
 use crabcord_store::{Change, Store};
 use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Icon, TitleBar, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -97,6 +98,7 @@ struct Overview {
     muted: bool,
     deafened: bool,
     call: Option<(Snowflake, VoiceStatus, bool, Option<String>, bool)>,
+    incoming_call: Option<Snowflake>,
 }
 
 impl Overview {
@@ -131,6 +133,7 @@ impl Overview {
                     call.video_source.is_some(),
                 )
             }),
+            incoming_call: session.incoming_call,
         }
     }
 }
@@ -667,6 +670,65 @@ impl Workspace {
 
     /// Discord's top bar: where the user is, the inbox, and on Linux and
     /// Windows the window controls.
+    /// The card for a DM call ringing you, with Accept and Decline.
+    fn render_incoming_call(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let palette = palette();
+        let session = self.session.read(cx);
+        let channel = session.store.channels.get(&session.incoming_call?)?;
+        let name = session.store.private_channel_name(channel);
+        let (url, _) = super::sidebar::private_channel_avatar(&session.store, channel);
+        let (accept, decline) = (self.session.clone(), self.session.clone());
+        Some(
+            div()
+                .absolute()
+                .top(px(48.))
+                .right(px(16.))
+                .w(px(260.))
+                .p_3()
+                .rounded_lg()
+                .bg(palette.panel)
+                .border_1()
+                .border_color(palette.divider)
+                .shadow_lg()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(super::avatar::avatar(url, px(40.), None))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .truncate()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(name),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(palette.text_muted)
+                                .child("Incoming call…"),
+                        ),
+                )
+                .child(
+                    Button::new("decline-call")
+                        .icon(Icon::new(IconName::PhoneOff))
+                        .danger()
+                        .tooltip("Decline")
+                        .on_click(move |_, _, cx| decline.update(cx, |s, cx| s.decline_call(cx))),
+                )
+                .child(
+                    Button::new("accept-call")
+                        .icon(Icon::new(IconName::Phone))
+                        .success()
+                        .tooltip("Accept")
+                        .on_click(move |_, _, cx| accept.update(cx, |s, cx| s.accept_call(cx))),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn render_title_bar(&self, place: String, cx: &Context<Self>) -> impl IntoElement {
         let palette = palette();
         TitleBar::new()
@@ -1218,6 +1280,7 @@ impl Render for Workspace {
                 cx.notify();
             }))
             .children(switcher)
+            .children(self.render_incoming_call(cx))
             .child(title_bar)
             .when(reconnecting, |s| {
                 s.child(
