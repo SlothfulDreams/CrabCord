@@ -2002,6 +2002,38 @@ impl Session {
         });
     }
 
+    /// Sets a permission override on a channel, showing it straight away.
+    pub fn set_overwrite(
+        &mut self,
+        channel: Snowflake,
+        overwrite: crabcord_api::models::PermissionOverwrite,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(c) = self.store.channels.get_mut(&channel) {
+            c.permission_overwrites.retain(|o| o.id != overwrite.id);
+            c.permission_overwrites.push(overwrite.clone());
+        }
+        cx.emit(SessionEvent::Changed(Change::Channels(None)));
+        self.fire(cx, move |client| async move {
+            client.set_overwrite(channel, &overwrite).await
+        });
+    }
+
+    pub fn delete_overwrite(
+        &mut self,
+        channel: Snowflake,
+        target: Snowflake,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(c) = self.store.channels.get_mut(&channel) {
+            c.permission_overwrites.retain(|o| o.id != target);
+        }
+        cx.emit(SessionEvent::Changed(Change::Channels(None)));
+        self.fire(cx, move |client| async move {
+            client.delete_overwrite(channel, target).await
+        });
+    }
+
     /// Creates a server; it shows up in the rail when the gateway sends it.
     pub fn create_guild(&mut self, name: String, cx: &mut Context<Self>) {
         self.fire(cx, move |client| async move {

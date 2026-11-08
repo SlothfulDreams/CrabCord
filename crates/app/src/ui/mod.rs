@@ -3,6 +3,7 @@ mod autocomplete;
 mod avatar;
 mod call;
 mod channel_dialogs;
+mod channel_permissions;
 mod chat;
 mod components;
 mod embeds;

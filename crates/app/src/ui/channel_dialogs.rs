@@ -119,6 +119,21 @@ pub fn open_edit_channel(
             )
             .footer(
                 DialogFooter::new()
+                    .child({
+                        let session = session.clone();
+                        Button::new("edit-channel-permissions")
+                            .ghost()
+                            .label("Permissions")
+                            .on_click(move |_, window, cx| {
+                                window.close_dialog(cx);
+                                super::channel_permissions::open_channel_permissions(
+                                    session.clone(),
+                                    channel,
+                                    window,
+                                    cx,
+                                );
+                            })
+                    })
                     .child(
                         Button::new("edit-channel-cancel")
                             .ghost()

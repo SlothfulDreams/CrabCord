@@ -489,6 +489,28 @@ impl Client {
         .await
     }
 
+    /// Sets a role's or member's permission override on a channel.
+    pub async fn set_overwrite(
+        &self,
+        channel: Snowflake,
+        overwrite: &crate::models::PermissionOverwrite,
+    ) -> Result<()> {
+        self.send_json_discard(
+            Method::PUT,
+            &format!("/channels/{channel}/permissions/{}", overwrite.id),
+            serde_json::to_value(overwrite)?,
+        )
+        .await
+    }
+
+    pub async fn delete_overwrite(&self, channel: Snowflake, target: Snowflake) -> Result<()> {
+        self.send_empty(
+            Method::DELETE,
+            &format!("/channels/{channel}/permissions/{target}"),
+        )
+        .await
+    }
+
     /// The note you've written on `user`, if any.
     pub async fn user_note(&self, user: Snowflake) -> Result<Option<String>> {
         match self
