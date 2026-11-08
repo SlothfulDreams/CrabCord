@@ -15,6 +15,7 @@ use gpui_kit::*;
 use serde_json::Value;
 
 use crate::session::{Session, on_tokio};
+use crate::settings::AppSettings;
 use crate::theme::palette;
 
 /// Accounts Discord can link, as (type, name), in its Connections order.
@@ -312,6 +313,11 @@ impl Render for ConnectionsView {
                         .map(|(index, connection)| {
                             let kind = connection["type"].as_str().unwrap_or_default().to_owned();
                             let id = connection["id"].as_str().unwrap_or_default().to_owned();
+                            let name = if AppSettings::get(cx).hide_personal_info() {
+                                "Hidden by Streamer Mode".to_owned()
+                            } else {
+                                connection["name"].as_str().unwrap_or_default().to_owned()
+                            };
                             let service = LINKABLE
                                 .iter()
                                 .find(|(k, _)| *k == kind)
@@ -325,22 +331,12 @@ impl Render for ConnectionsView {
                                 .items_center()
                                 .gap_3()
                                 .child(
-                                    div()
-                                        .flex_1()
-                                        .child(
-                                            div().text_sm().child(
-                                                connection["name"]
-                                                    .as_str()
-                                                    .unwrap_or_default()
-                                                    .to_owned(),
-                                            ),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(palette.text_muted)
-                                                .child(service),
-                                        ),
+                                    div().flex_1().child(div().text_sm().child(name)).child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(palette.text_muted)
+                                            .child(service),
+                                    ),
                                 )
                                 .child(
                                     Button::new(SharedString::from(format!("unlink-{index}")))

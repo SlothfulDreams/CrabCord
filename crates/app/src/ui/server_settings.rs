@@ -19,6 +19,7 @@ use serde_json::Value;
 
 use super::server_pages::{self, EventDraft, OnAction, PageAction};
 use crate::session::{Session, on_tokio};
+use crate::settings::AppSettings;
 use crate::theme::{hex, palette};
 
 pub enum ServerSettingsEvent {
@@ -838,11 +839,17 @@ impl ServerSettingsView {
             }
             Some(Loaded::Ready(invites)) => invites,
         };
+        let hidden = AppSettings::get(cx).hide_invite_links();
         div()
             .flex()
             .flex_col()
             .children(invites.iter().map(|invite| {
                 let code = invite.code.clone();
+                let shown = if hidden {
+                    "••••••••".into()
+                } else {
+                    code.clone()
+                };
                 let inviter = invite
                     .inviter
                     .as_ref()
@@ -865,7 +872,7 @@ impl ServerSettingsView {
                     .gap_4()
                     .border_b_1()
                     .border_color(palette.divider)
-                    .child(div().w(px(140.)).child(code.clone()))
+                    .child(div().w(px(140.)).child(shown))
                     .child(
                         div()
                             .flex_1()

@@ -31,7 +31,7 @@ use crate::actions::{
     NextMentionChannel, NextServer, NextUnreadChannel, OpenEmojiPicker, OpenHelp, OpenSettings,
     PreviousChannel, PreviousMentionChannel, PreviousServer, PreviousUnreadChannel, ReturnToCall,
     ShowShortcuts, StartCall, ToggleDeafen, ToggleInbox, ToggleMemberList, ToggleMute, TogglePins,
-    ToggleQuickSwitcher, UploadFile,
+    ToggleQuickSwitcher, ToggleStreamerMode, UploadFile,
 };
 use crate::session::{ConnectionState, Session, SessionEvent};
 use crate::settings::AppSettings;
@@ -360,7 +360,7 @@ impl Workspace {
                 title,
                 body,
             } => {
-                let enabled = AppSettings::get(cx).desktop_notifications;
+                let enabled = AppSettings::get(cx).notifications_enabled();
                 let viewing = !enabled
                     || window.is_window_active()
                         && self
@@ -1275,6 +1275,9 @@ impl Render for Workspace {
                     settings.update(cx, |settings, cx| settings.show_keybinds(cx));
                 }
             }))
+            .on_action(|_: &ToggleStreamerMode, _, cx| {
+                AppSettings::update(cx, |s| s.streamer_mode = !s.streamer_mode);
+            })
             .on_action(cx.listener(|this, _: &ToggleMemberList, _, cx| {
                 this.show_members = !this.show_members;
                 cx.notify();
@@ -1282,6 +1285,32 @@ impl Render for Workspace {
             .children(switcher)
             .children(self.render_incoming_call(cx))
             .child(title_bar)
+            .when(AppSettings::get(cx).streamer_mode, |s| {
+                s.child(
+                    div()
+                        .flex_none()
+                        .h(px(24.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .gap_2()
+                        .bg(palette.accent)
+                        .text_xs()
+                        .text_color(gpui_kit::white())
+                        .child("Streamer Mode is on.")
+                        .child(
+                            div()
+                                .id("streamer-mode-off")
+                                .font_weight(FontWeight::BOLD)
+                                .cursor_pointer()
+                                .hover(|s| s.underline())
+                                .child("Turn off")
+                                .on_click(|_, _, cx| {
+                                    AppSettings::update(cx, |s| s.streamer_mode = false)
+                                }),
+                        ),
+                )
+            })
             .when(reconnecting, |s| {
                 s.child(
                     div()

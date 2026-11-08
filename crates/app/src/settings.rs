@@ -179,6 +179,31 @@ pub struct AppSettings {
     pub last_channel: Option<Snowflake>,
     /// Shortcuts you've changed: action name to keystroke ("ctrl-shift-m").
     pub keybinds: BTreeMap<String, String>,
+    pub streamer_mode: bool,
+    pub streamer: StreamerOptions,
+}
+
+/// What Streamer Mode hides or silences while it's on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StreamerOptions {
+    /// Your email, phone number and linked accounts.
+    pub hide_personal_info: bool,
+    /// Invite links you create, and server invite codes.
+    pub hide_invite_links: bool,
+    pub disable_sounds: bool,
+    pub disable_notifications: bool,
+}
+
+impl Default for StreamerOptions {
+    fn default() -> Self {
+        Self {
+            hide_personal_info: true,
+            hide_invite_links: true,
+            disable_sounds: true,
+            disable_notifications: true,
+        }
+    }
 }
 
 impl Default for AppSettings {
@@ -202,6 +227,8 @@ impl Default for AppSettings {
             trusted_domains: Vec::new(),
             last_channel: None,
             keybinds: BTreeMap::new(),
+            streamer_mode: false,
+            streamer: StreamerOptions::default(),
         }
     }
 }
@@ -216,6 +243,27 @@ impl AppSettings {
             noise_suppression: self.noise_suppression,
             automatic_gain: self.automatic_gain_control,
         }
+    }
+
+    /// The Streamer Mode choices in effect, or None while it's off.
+    fn streaming(&self) -> Option<StreamerOptions> {
+        self.streamer_mode.then_some(self.streamer)
+    }
+
+    pub fn hide_personal_info(&self) -> bool {
+        self.streaming().is_some_and(|s| s.hide_personal_info)
+    }
+
+    pub fn hide_invite_links(&self) -> bool {
+        self.streaming().is_some_and(|s| s.hide_invite_links)
+    }
+
+    pub fn sounds_enabled(&self) -> bool {
+        self.play_sounds && !self.streaming().is_some_and(|s| s.disable_sounds)
+    }
+
+    pub fn notifications_enabled(&self) -> bool {
+        self.desktop_notifications && !self.streaming().is_some_and(|s| s.disable_notifications)
     }
 
     fn path() -> Option<PathBuf> {
@@ -281,5 +329,25 @@ mod tests {
         assert_eq!(settings.theme, super::ThemeChoice::Light);
         assert!(settings.desktop_notifications);
         assert_eq!(settings.input_volume, 1.0);
+    }
+
+    #[test]
+    fn streamer_mode_only_hides_what_it_is_set_to() {
+        let mut settings = AppSettings::default();
+        assert!(settings.sounds_enabled() && settings.notifications_enabled());
+        assert!(!settings.hide_personal_info() && !settings.hide_invite_links());
+
+        settings.streamer_mode = true;
+        assert!(!settings.sounds_enabled() && !settings.notifications_enabled());
+        assert!(settings.hide_personal_info() && settings.hide_invite_links());
+
+        settings.streamer.disable_sounds = false;
+        settings.play_sounds = false;
+        assert!(
+            !settings.sounds_enabled(),
+            "the sounds switch still applies"
+        );
+        settings.play_sounds = true;
+        assert!(settings.sounds_enabled());
     }
 }

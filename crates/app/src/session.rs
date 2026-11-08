@@ -1979,9 +1979,12 @@ impl Session {
                 Ok(invite) => {
                     let link = format!("https://discord.gg/{}", invite.code);
                     cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
-                    cx.emit(SessionEvent::Notice(
-                        format!("Invite link copied: {link}").into(),
-                    ));
+                    let notice = if AppSettings::get(cx).hide_invite_links() {
+                        "Invite link copied".to_owned()
+                    } else {
+                        format!("Invite link copied: {link}")
+                    };
+                    cx.emit(SessionEvent::Notice(notice.into()));
                 }
                 Err(err) => cx.emit(SessionEvent::Error(err.to_string().into())),
             })
@@ -2158,7 +2161,7 @@ impl Session {
     /// Plays an interface sound, unless sounds are turned off.
     fn play_ui_sound(&mut self, sound: Sound, cx: &mut Context<Self>) {
         let settings = AppSettings::get(cx);
-        if !settings.play_sounds {
+        if !settings.sounds_enabled() {
             return;
         }
         self.ui_sounds.retain(|p| !p.finished());

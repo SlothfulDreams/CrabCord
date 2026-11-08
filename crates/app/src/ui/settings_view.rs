@@ -20,6 +20,7 @@ pub enum Section {
     Profiles,
     Privacy,
     Connections,
+    StreamerMode,
     Appearance,
     Notifications,
     Voice,
@@ -28,11 +29,12 @@ pub enum Section {
 }
 
 impl Section {
-    const ALL: [Section; 9] = [
+    const ALL: [Section; 10] = [
         Section::Account,
         Section::Profiles,
         Section::Privacy,
         Section::Connections,
+        Section::StreamerMode,
         Section::Appearance,
         Section::Notifications,
         Section::Voice,
@@ -46,6 +48,7 @@ impl Section {
             Section::Profiles => "Profiles",
             Section::Privacy => "Privacy & Safety",
             Section::Connections => "Connections",
+            Section::StreamerMode => "Streamer Mode",
             Section::Appearance => "Appearance",
             Section::Notifications => "Notifications",
             Section::Voice => "Voice & Video",
@@ -202,14 +205,17 @@ impl SettingsView {
                 )
                 .child(div().child(value))
         };
-        let email = me
-            .email
-            .clone()
-            .map_or_else(|| "Not set".to_owned(), redact_email);
-        let phone = me
-            .phone
-            .as_deref()
-            .map_or_else(|| "Not set".to_owned(), redact_phone);
+        let hidden = AppSettings::get(cx).hide_personal_info();
+        let email = match &me.email {
+            _ if hidden => "Hidden by Streamer Mode".to_owned(),
+            Some(email) => redact_email(email.clone()),
+            None => "Not set".to_owned(),
+        };
+        let phone = match me.phone.as_deref() {
+            _ if hidden => "Hidden by Streamer Mode".to_owned(),
+            Some(phone) => redact_phone(phone),
+            None => "Not set".to_owned(),
+        };
         div()
             .flex()
             .flex_col()
@@ -372,6 +378,48 @@ impl SettingsView {
             .into_any_element()
     }
 
+    fn render_streamer_mode(&self, cx: &Context<Self>) -> AnyElement {
+        let settings = AppSettings::get(cx);
+        let options = settings.streamer;
+        div()
+            .child(self.toggle_row(
+                "streamer-mode",
+                "Enable Streamer Mode",
+                "Hide personal details and quiet CrabCord while you stream.",
+                settings.streamer_mode,
+                |s, v| s.streamer_mode = v,
+            ))
+            .child(self.toggle_row(
+                "streamer-personal",
+                "Hide personal information",
+                "Your email, phone number and connected accounts.",
+                options.hide_personal_info,
+                |s, v| s.streamer.hide_personal_info = v,
+            ))
+            .child(self.toggle_row(
+                "streamer-invites",
+                "Hide instant invite links",
+                "Invite links you create and the codes in Server Settings.",
+                options.hide_invite_links,
+                |s, v| s.streamer.hide_invite_links = v,
+            ))
+            .child(self.toggle_row(
+                "streamer-sounds",
+                "Disable sounds",
+                "No message, call or voice sounds.",
+                options.disable_sounds,
+                |s, v| s.streamer.disable_sounds = v,
+            ))
+            .child(self.toggle_row(
+                "streamer-notifications",
+                "Disable notifications",
+                "No desktop notifications.",
+                options.disable_notifications,
+                |s, v| s.streamer.disable_notifications = v,
+            ))
+            .into_any_element()
+    }
+
     fn render_notifications(&self, cx: &Context<Self>) -> AnyElement {
         div()
             .child(self.toggle_row(
@@ -439,8 +487,9 @@ impl SettingsView {
             ("Toggle deafen", &actions::ToggleDeafen),
             ("Start a call in a direct message", &actions::StartCall),
         ];
-        let other: [(&str, &dyn Action); 5] = [
+        let other: [(&str, &dyn Action); 6] = [
             ("Mark the server read", &actions::MarkServerRead),
+            ("Toggle Streamer Mode", &actions::ToggleStreamerMode),
             ("Show keyboard shortcuts", &actions::ShowShortcuts),
             ("Open settings", &actions::OpenSettings),
             ("Open the help centre", &actions::OpenHelp),
@@ -637,6 +686,7 @@ impl Render for SettingsView {
             },
             Section::Appearance => self.render_appearance(cx),
             Section::Notifications => self.render_notifications(cx),
+            Section::StreamerMode => self.render_streamer_mode(cx),
             Section::Advanced => self.render_advanced(cx),
             Section::Keybinds => self.render_keybinds(window, cx),
             Section::Voice => match &self.voice_panel {

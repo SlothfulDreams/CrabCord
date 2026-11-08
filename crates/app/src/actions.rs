@@ -58,6 +58,8 @@ actions!(
         ToggleMemberList,
         /// Opens user settings.
         OpenSettings,
+        /// Turns Streamer Mode on or off (no key until you choose one).
+        ToggleStreamerMode,
         /// Quits the application.
         Quit,
     ]
