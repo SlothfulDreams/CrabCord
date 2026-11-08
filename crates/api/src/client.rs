@@ -275,8 +275,12 @@ impl Client {
         if let Some(before) = before {
             path.push_str(&format!("&before={}", encode_path(before)));
         }
-        let body: serde_json::Value = self.get(&path).await?;
-        Ok(SavedPage::from_json(&body))
+        match self.get::<serde_json::Value>(&path).await {
+            Ok(body) => Ok(SavedPage::from_json(&body)),
+            // Discord's answer while nothing has been saved yet.
+            Err(Error::Api { status: 404, .. }) => Ok(SavedPage::default()),
+            Err(err) => Err(err),
+        }
     }
 
     /// Saves a message for later, as the message menu does.
