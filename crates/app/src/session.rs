@@ -1945,6 +1945,28 @@ impl Session {
         });
     }
 
+    /// Archives, unarchives, locks or unlocks a thread.
+    pub fn set_thread_state(
+        &mut self,
+        thread: Snowflake,
+        action: crabcord_api::threads::ThreadAction,
+        cx: &mut Context<Self>,
+    ) {
+        let archived = self
+            .store
+            .channels
+            .get(&thread)
+            .and_then(|c| c.thread_metadata.as_ref())
+            .is_some_and(|m| m.archived);
+        let steps = crabcord_api::threads::patches(action, archived);
+        self.fire(cx, move |client| async move {
+            for step in steps {
+                client.update_channel(thread, step).await?;
+            }
+            Ok(())
+        });
+    }
+
     pub fn create_channel(
         &mut self,
         guild: Snowflake,

@@ -12,6 +12,7 @@ pub mod properties;
 pub mod proto;
 mod ratelimit;
 mod snowflake;
+pub mod threads;
 
 pub use client::*;
 pub use error::*;

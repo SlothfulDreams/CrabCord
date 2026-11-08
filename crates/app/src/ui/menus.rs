@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use crabcord_api::models::ChannelType;
+use crabcord_api::models::{Channel, ChannelType};
 use crabcord_api::{Permissions, Snowflake};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::ButtonVariant;
@@ -106,6 +106,9 @@ pub fn channel_menu(session: Entity<Session>) -> MenuFor {
                     }),
                 );
         }
+        if channel.kind.is_thread() {
+            menu = thread_items(menu, &session, channel, permissions, store.my_id());
+        }
         if channel.kind == ChannelType::Dm {
             let session = session.clone();
             menu =
@@ -116,6 +119,44 @@ pub fn channel_menu(session: Entity<Session>) -> MenuFor {
         }
         menu
     })
+}
+
+/// Archive and lock for a thread: its owner may archive it, and those who
+/// manage threads may do either.
+fn thread_items(
+    menu: PopupMenu,
+    session: &Entity<Session>,
+    thread: &Channel,
+    permissions: Permissions,
+    me: Snowflake,
+) -> PopupMenu {
+    use crabcord_api::threads::ThreadAction;
+    let manage = permissions.contains(Permissions::MANAGE_THREADS);
+    let owner = thread.owner_id == Some(me);
+    let meta = thread.thread_metadata.clone().unwrap_or_default();
+    let id = thread.id;
+    let item = |label: &'static str, action: ThreadAction| {
+        let session = session.clone();
+        PopupMenuItem::new(label).on_click(move |_, _, cx| {
+            session.update(cx, |s, cx| s.set_thread_state(id, action, cx));
+        })
+    };
+    if !manage && !owner {
+        return menu;
+    }
+    let mut menu = menu.separator().item(if meta.archived {
+        item("Unarchive Thread", ThreadAction::Unarchive)
+    } else {
+        item("Archive Thread", ThreadAction::Archive)
+    });
+    if manage {
+        menu = menu.item(if meta.locked {
+            item("Unlock Thread", ThreadAction::Unlock)
+        } else {
+            item("Lock Thread", ThreadAction::Lock)
+        });
+    }
+    menu
 }
 
 pub fn guild_menu(session: Entity<Session>) -> MenuFor {
