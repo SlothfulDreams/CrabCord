@@ -55,8 +55,8 @@ fn main() {
             ]) {
                 tracing::warn!("could not load the bundled fonts: {err:#}");
             }
-            actions::bind_keys(cx);
             let app_settings = settings::AppSettings::load();
+            actions::bind_keys(&app_settings.keybinds, cx);
             app_settings.theme.apply(cx);
             cx.set_global(app_settings);
             cx.set_http_client(Arc::new(media_http::MediaHttpClient::new()));

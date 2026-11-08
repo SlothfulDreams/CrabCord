@@ -1,6 +1,7 @@
 //! Client preferences stored in the config directory (separate from the
 //! account settings Discord syncs).
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use crabcord_api::Snowflake;
@@ -176,6 +177,8 @@ pub struct AppSettings {
     pub trusted_domains: Vec<String>,
     /// The channel open when CrabCord last closed, reopened on start.
     pub last_channel: Option<Snowflake>,
+    /// Shortcuts you've changed: action name to keystroke ("ctrl-shift-m").
+    pub keybinds: BTreeMap<String, String>,
 }
 
 impl Default for AppSettings {
@@ -198,6 +201,7 @@ impl Default for AppSettings {
             play_sounds: true,
             trusted_domains: Vec::new(),
             last_channel: None,
+            keybinds: BTreeMap::new(),
         }
     }
 }

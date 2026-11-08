@@ -1,6 +1,9 @@
 //! Application-wide actions and their default key bindings.
 
-use gpui_kit::{App, KeyBinding, actions};
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use gpui_kit::{Action, App, KeyBinding, KeyBindingContextPredicate, Keystroke, Unbind, actions};
 
 actions!(
     crabcord,
@@ -87,9 +90,67 @@ const FORWARD: &str = if cfg!(target_os = "macos") {
 /// cursors, jump words or move to the line end); Discord's meaning wins
 /// there too, so those are bound again in the `Input` context, which
 /// takes precedence as the later binding.
-pub fn bind_keys(cx: &mut App) {
+pub fn bind_keys(overrides: &BTreeMap<String, String>, cx: &mut App) {
+    cx.bind_keys(defaults());
+    for (name, keys) in overrides {
+        match cx.build_action(name, None) {
+            Ok(action) => rebind(action.as_ref(), Some(keys), cx),
+            Err(err) => tracing::warn!("ignoring the shortcut for {name}: {err}"),
+        }
+    }
+    cx.on_action(|_: &Quit, cx| cx.quit());
+}
+
+/// Replaces every key bound to `action` with `keys`, or puts Discord's
+/// default back when `keys` is None. The new key works while typing too.
+pub fn rebind(action: &dyn Action, keys: Option<&str>, cx: &mut App) {
+    let os = cx.platform_info().os;
+    let current: Vec<String> = cx
+        .key_bindings()
+        .borrow()
+        .bindings_for_action(action)
+        .filter_map(|binding| match binding.keystrokes() {
+            [key] => Some(key.inner().unparse(os)),
+            _ => None,
+        })
+        .collect();
+    let name = action.name();
+    let mut bindings = Vec::new();
+    for key in current {
+        match KeyBinding::load(&key, Box::new(Unbind(name.into())), None, false, None, cx) {
+            Ok(unbind) => bindings.push(unbind),
+            Err(err) => tracing::warn!("couldn't unbind {key}: {err}"),
+        }
+    }
+    match keys {
+        Some(keys) => {
+            let input = KeyBindingContextPredicate::parse("Input").ok().map(Rc::new);
+            for context in [None, input] {
+                match KeyBinding::load(keys, action.boxed_clone(), context, false, None, cx) {
+                    Ok(binding) => bindings.push(binding),
+                    Err(err) => tracing::warn!("couldn't bind {keys}: {err}"),
+                }
+            }
+        }
+        None => bindings.extend(defaults().into_iter().filter(|b| b.action().name() == name)),
+    }
+    cx.bind_keys(bindings);
+}
+
+/// Whether `keystroke` can be a shortcut: it needs Ctrl, Alt or Cmd, or to
+/// be a function key, so typing never sets one off.
+pub fn usable_shortcut(keystroke: &Keystroke) -> bool {
+    let modifiers = &keystroke.modifiers;
+    let function_key = keystroke
+        .key
+        .strip_prefix('f')
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    modifiers.control || modifiers.alt || modifiers.platform || function_key
+}
+
+fn defaults() -> Vec<KeyBinding> {
     let input = Some("Input");
-    cx.bind_keys([
+    vec![
         // The later binding is the one shown in Settings → Keybinds.
         KeyBinding::new(primary!("t"), ToggleQuickSwitcher, None),
         KeyBinding::new(primary!("k"), ToggleQuickSwitcher, None),
@@ -125,8 +186,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(primary!("/"), ShowShortcuts, None),
         KeyBinding::new(primary!(","), OpenSettings, None),
         KeyBinding::new(primary!("q"), Quit, None),
-    ]);
-    cx.on_action(|_: &Quit, cx| cx.quit());
+    ]
 }
 
 #[cfg(test)]
@@ -147,5 +207,18 @@ mod tests {
         ] {
             assert!(gpui_kit::Keystroke::parse(binding).is_ok(), "{binding}");
         }
+    }
+
+    #[test]
+    fn shortcuts_need_a_modifier_or_function_key() {
+        let usable = |keys| {
+            super::usable_shortcut(&gpui_kit::Keystroke::parse(keys).expect("valid keystroke"))
+        };
+        assert!(usable("ctrl-m"));
+        assert!(usable("alt-shift-x"));
+        assert!(usable("f5"));
+        assert!(!usable("m"));
+        assert!(!usable("shift-m"));
+        assert!(!usable("f"));
     }
 }

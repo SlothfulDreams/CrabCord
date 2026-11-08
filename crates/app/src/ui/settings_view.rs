@@ -1,10 +1,10 @@
 //! The full-window user settings screen.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::switch::Switch;
+use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -68,6 +68,9 @@ pub struct SettingsView {
     profile_editor: Option<Entity<super::profile_editor::ProfileEditor>>,
     /// Made the first time the Connections page opens.
     connections: Option<Entity<super::account_pages::ConnectionsView>>,
+    /// The shortcut being recorded: its action, and the key catcher that
+    /// stops the keys from doing anything else meanwhile.
+    recording: Option<(Box<dyn Action>, Subscription)>,
     _session: Subscription,
 }
 
@@ -96,7 +99,47 @@ impl SettingsView {
             voice_panel,
             profile_editor: None,
             connections: None,
+            recording: None,
         }
+    }
+
+    /// Waits for the next shortcut pressed and binds `action` to it. Esc
+    /// cancels; keys without Ctrl, Alt or Cmd are ignored.
+    fn record(&mut self, action: Box<dyn Action>, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        let catcher = cx.intercept_keystrokes(move |event, _, cx| {
+            cx.stop_propagation();
+            let keystroke = event.keystroke.clone();
+            this.update(cx, |this, cx| this.recorded(&keystroke, cx))
+                .ok();
+        });
+        self.recording = Some((action, catcher));
+        cx.notify();
+    }
+
+    fn recorded(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) {
+        if keystroke.key == "escape" && !keystroke.modifiers.modified() {
+            self.recording = None;
+        } else if actions::usable_shortcut(keystroke)
+            && let Some((action, _)) = self.recording.take()
+        {
+            let keys = keystroke.unparse(cx.platform_info().os);
+            actions::rebind(action.as_ref(), Some(&keys), cx);
+            let name = action.name().to_owned();
+            AppSettings::update(cx, |s| {
+                s.keybinds.insert(name, keys);
+            });
+        }
+        cx.notify();
+    }
+
+    fn reset_shortcut(&mut self, action: Box<dyn Action>, cx: &mut Context<Self>) {
+        actions::rebind(action.as_ref(), None, cx);
+        let name = action.name();
+        AppSettings::update(cx, |s| {
+            s.keybinds.remove(name);
+        });
+        cx.notify();
     }
 
     fn toggle_row(
@@ -216,27 +259,14 @@ impl SettingsView {
             )
             .child({
                 let session = self.session.clone();
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(
-                        Button::new("change-password")
-                            .primary()
-                            .label("Change Password")
-                            .on_click(move |_, window, cx| {
-                                super::account_pages::open_change_password(
-                                    session.clone(),
-                                    window,
-                                    cx,
-                                )
-                            }),
-                    )
-                    .child(
-                        Button::new("account-in-browser")
-                            .secondary()
-                            .label("Manage in Browser")
-                            .on_click(|_, _, cx| cx.open_url("https://discord.com/app")),
-                    )
+                div().flex().gap_2().child(
+                    Button::new("change-password")
+                        .primary()
+                        .label("Change Password")
+                        .on_click(move |_, window, cx| {
+                            super::account_pages::open_change_password(session.clone(), window, cx)
+                        }),
+                )
             })
             .child(div().text_sm().text_color(palette.text_faint).child(
                 "Your username, email and two-factor authentication are changed on Discord in \
@@ -363,7 +393,7 @@ impl SettingsView {
     }
 
     /// The keyboard shortcuts, read from the live key bindings.
-    fn render_keybinds(&self, window: &Window) -> AnyElement {
+    fn render_keybinds(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
         let palette = palette();
         let navigation: [(&str, &dyn Action); 12] = [
             ("Open the quick switcher", &actions::ToggleQuickSwitcher),
@@ -436,13 +466,56 @@ impl SettingsView {
                 .text_color(palette.text_muted)
                 .child(title)
         };
+        let changed = &AppSettings::get(cx).keybinds;
+        let recording = self.recording.as_ref().map(|(action, _)| action.name());
         let bound = |group: &[(&'static str, &dyn Action)]| {
             group
                 .iter()
                 .map(|(label, action)| {
-                    let keys = Kbd::global_binding_for_action(*action, window)
-                        .map_or_else(|| div().into_any_element(), IntoElement::into_any_element);
-                    row(label, keys)
+                    let name = action.name();
+                    let keys = if recording == Some(name) {
+                        div()
+                            .px_1p5()
+                            .rounded_sm()
+                            .bg(palette.accent)
+                            .text_sm()
+                            .text_color(gpui_kit::white())
+                            .child("Press a shortcut… (Esc to cancel)")
+                            .into_any_element()
+                    } else {
+                        Kbd::global_binding_for_action(*action, window)
+                            .map_or_else(|| div().into_any_element(), IntoElement::into_any_element)
+                    };
+                    let (edit, reset) = (action.boxed_clone(), action.boxed_clone());
+                    let controls = div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(keys)
+                        .when(changed.contains_key(name), |s| {
+                            s.child(
+                                Button::new(SharedString::from(format!("reset-{name}")))
+                                    .xsmall()
+                                    .ghost()
+                                    .label("Reset")
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        // The button goes away; keep the keyboard here.
+                                        window.focus(&this.focus_handle, cx);
+                                        this.reset_shortcut(reset.boxed_clone(), cx)
+                                    })),
+                            )
+                        })
+                        .child(
+                            Button::new(SharedString::from(format!("edit-{name}")))
+                                .xsmall()
+                                .ghost()
+                                .icon(IconName::Pencil)
+                                .tooltip("Change shortcut")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.record(edit.boxed_clone(), cx)
+                                })),
+                        );
+                    row(label, controls.into_any_element())
                 })
                 .collect::<Vec<_>>()
         };
@@ -565,7 +638,7 @@ impl Render for SettingsView {
             Section::Appearance => self.render_appearance(cx),
             Section::Notifications => self.render_notifications(cx),
             Section::Advanced => self.render_advanced(cx),
-            Section::Keybinds => self.render_keybinds(window),
+            Section::Keybinds => self.render_keybinds(window, cx),
             Section::Voice => match &self.voice_panel {
                 Some(panel) => panel.clone().into_any_element(),
                 None => div()
