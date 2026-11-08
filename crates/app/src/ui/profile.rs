@@ -156,10 +156,10 @@ impl Render for ProfileCard {
             guild: self.guild,
             id: format!("profile-{}", self.user).into(),
             spoilers_revealed: false,
-            on_link: Rc::new(|target, _, cx| {
-                if let LinkTarget::Url(url) = target {
-                    cx.open_url(&url);
-                }
+            on_link: Rc::new(|target, window, cx| match target {
+                LinkTarget::Url(url) => cx.open_url(&url),
+                LinkTarget::MaskedUrl(url) => super::links::open_masked(url, window, cx),
+                _ => {}
             }),
         };
 

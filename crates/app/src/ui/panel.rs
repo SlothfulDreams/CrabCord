@@ -280,10 +280,10 @@ impl MessagePanel {
             guild,
             id: format!("panel-{id}").into(),
             spoilers_revealed: false,
-            on_link: std::rc::Rc::new(|target, _, cx| {
-                if let LinkTarget::Url(url) = target {
-                    cx.open_url(&url);
-                }
+            on_link: std::rc::Rc::new(|target, window, cx| match target {
+                LinkTarget::Url(url) => cx.open_url(&url),
+                LinkTarget::MaskedUrl(url) => super::links::open_masked(url, window, cx),
+                _ => {}
             }),
         };
         div()

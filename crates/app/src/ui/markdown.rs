@@ -20,6 +20,9 @@ use crate::theme::{EMOJI_FONT, hex, palette};
 #[derive(Debug, Clone)]
 pub enum LinkTarget {
     Url(String),
+    /// A `[text](url)` link, confirmed before opening: its text needn't
+    /// match where it goes.
+    MaskedUrl(String),
     User(Snowflake),
     Channel(Snowflake),
     Message {
@@ -510,7 +513,7 @@ fn flatten(inlines: &[Inline], style: Style, cx: &MarkdownContext, flat: &mut Fl
                 flatten(label, style, cx, flat);
                 let range = start..flat.text.len();
                 flat.highlights.push((range.clone(), color(palette.link)));
-                flat.links.push((range, LinkTarget::Url(url.clone())));
+                flat.links.push((range, LinkTarget::MaskedUrl(url.clone())));
             }
             Inline::Url(url) => {
                 let start = flat.text.len();

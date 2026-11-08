@@ -734,10 +734,10 @@ fn open_topic(
             guild: None,
             id: "channel-topic".into(),
             spoilers_revealed: true,
-            on_link: Rc::new(|target, _, cx| {
-                if let LinkTarget::Url(url) = target {
-                    cx.open_url(&url);
-                }
+            on_link: Rc::new(|target, window, cx| match target {
+                LinkTarget::Url(url) => cx.open_url(&url),
+                LinkTarget::MaskedUrl(url) => super::links::open_masked(url, window, cx),
+                _ => {}
             }),
         };
         dialog
@@ -2040,8 +2040,9 @@ impl ChatView {
 
     fn link_handler(&self, message: Snowflake, cx: &Context<Self>) -> OnLink {
         let this = cx.weak_entity();
-        Rc::new(move |target, _, cx| match target {
+        Rc::new(move |target, window, cx| match target {
             LinkTarget::Url(url) => cx.open_url(&url),
+            LinkTarget::MaskedUrl(url) => super::links::open_masked(url, window, cx),
             LinkTarget::RevealSpoilers => {
                 this.update(cx, |this, cx| {
                     this.revealed_spoilers.insert(message);

@@ -11,6 +11,7 @@ mod friends;
 mod guild_rail;
 pub(crate) mod image_cache;
 mod invites;
+mod links;
 mod login;
 mod markdown;
 mod media;
