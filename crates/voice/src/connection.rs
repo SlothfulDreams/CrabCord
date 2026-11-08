@@ -496,7 +496,7 @@ async fn run(
                         // Two frames of slack; capture drops frames the
                         // encoder can't keep up with.
                         let (captured_tx, captured) = mpsc::channel(2);
-                        let started = match start_video(source, info.quality, &layers, captured_tx).await {
+                        let started = match start_video(source, info.quality, control.clone(), &layers, captured_tx).await {
                             Ok((capture, encoders)) => outgoing_video.start(capture, encoders, captured),
                             Err(err) => Err(err),
                         };
@@ -664,11 +664,13 @@ fn speaking_flags(speaking: bool, go_live: bool) -> u8 {
 async fn start_video(
     source: VideoSource,
     quality: VideoQuality,
+    control: Arc<AudioControl>,
     layers: &[Layer],
     frames: mpsc::Sender<VideoFrame>,
 ) -> Result<(Capture, Vec<VideoEncoder>), VoiceError> {
     let capture =
-        tokio::task::spawn_blocking(move || capture::start(source, quality, frames)).await??;
+        tokio::task::spawn_blocking(move || capture::start(source, quality, control, frames))
+            .await??;
     let encoders = layers
         .iter()
         .map(|layer| VideoEncoder::new(layer.bitrate, layer.fps as f32))

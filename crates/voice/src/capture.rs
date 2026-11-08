@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
 use crate::VoiceError;
+use crate::audio::AudioControl;
+use crate::blur::BackgroundBlur;
 use crate::simulcast::VideoQuality;
 use crate::video::VideoFrame;
 
@@ -71,6 +73,7 @@ impl Drop for Capture {
 pub fn start(
     source: VideoSource,
     quality: VideoQuality,
+    control: Arc<AudioControl>,
     frames: mpsc::Sender<VideoFrame>,
 ) -> Result<Capture, VoiceError> {
     let stop = Arc::new(AtomicBool::new(false));
@@ -83,7 +86,9 @@ pub fn start(
     std::thread::Builder::new()
         .name("crabcord-capture".into())
         .spawn(move || match source {
-            VideoSource::Camera(index) => camera_loop(index, pace, &thread_stop, &frames, ready_tx),
+            VideoSource::Camera(index) => {
+                camera_loop(index, pace, &control, &thread_stop, &frames, ready_tx)
+            }
             VideoSource::Screen(id) => screen_loop(id, pace, &thread_stop, &frames, ready_tx),
         })
         .map_err(VoiceError::Thread)?;
@@ -110,6 +115,7 @@ struct Pace {
 fn camera_loop(
     index: u32,
     pace: Pace,
+    control: &AudioControl,
     stop: &AtomicBool,
     frames: &mpsc::Sender<VideoFrame>,
     ready: std::sync::mpsc::Sender<Result<(), VoiceError>>,
@@ -136,6 +142,8 @@ fn camera_loop(
     }
     let _ = ready.send(Ok(()));
     let mut next = Instant::now();
+    // Made when blur is first switched on; None after it failed to load.
+    let mut blur: Option<Option<BackgroundBlur>> = None;
     while !stop.load(Ordering::Relaxed) {
         let Ok(buffer) = camera.frame() else {
             std::thread::sleep(Duration::from_millis(20));
@@ -156,17 +164,27 @@ fn camera_loop(
             .iter()
             .flat_map(|[r, g, b]| [*r, *g, *b, 255])
             .collect();
-        if !offer(
-            frames,
-            downscale(
-                VideoFrame {
-                    width,
-                    height,
-                    rgba,
-                },
-                pace.max,
-            ),
-        ) {
+        let mut frame = downscale(
+            VideoFrame {
+                width,
+                height,
+                rgba,
+            },
+            pace.max,
+        );
+        if control.background_blur() {
+            let blur = blur.get_or_insert_with(|| {
+                BackgroundBlur::new()
+                    .inspect_err(|err| tracing::warn!("{err}"))
+                    .ok()
+            });
+            if let Some(blur) = blur {
+                blur.apply(&mut frame);
+            }
+        } else {
+            blur = None;
+        }
+        if !offer(frames, frame) {
             break;
         }
     }

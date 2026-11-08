@@ -363,6 +363,32 @@ impl Render for VoiceSettingsView {
                     ),
             )
             .child(processing)
+            .child({
+                let control = self.control.clone();
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(heading("VIDEO"))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(div().text_sm().child("Blur Camera Background"))
+                            .child(
+                                Switch::new("background-blur")
+                                    .checked(settings.background_blur)
+                                    .on_click(move |value, _, cx| {
+                                        let (value, control) = (*value, control.clone());
+                                        AppSettings::update(cx, move |s| {
+                                            s.background_blur = value;
+                                            control.set_background_blur(value);
+                                        });
+                                    }),
+                            ),
+                    )
+            })
             .child(
                 div()
                     .text_xs()

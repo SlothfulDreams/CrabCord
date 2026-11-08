@@ -188,6 +188,8 @@ pub struct AppSettings {
     pub stream_quality: StreamQuality,
     /// Send what the computer is playing along with a Go Live stream.
     pub stream_audio: bool,
+    /// Blur what's behind you on camera.
+    pub background_blur: bool,
     /// Words added to the dictionary, lowercase.
     pub dictionary: Vec<String>,
 }
@@ -293,6 +295,7 @@ impl Default for AppSettings {
             tts: true,
             stream_quality: StreamQuality::default(),
             stream_audio: true,
+            background_blur: false,
             dictionary: Vec::new(),
         }
     }

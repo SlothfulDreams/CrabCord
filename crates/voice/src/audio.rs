@@ -69,6 +69,8 @@ pub struct AudioControl {
     /// Shared by capture, which it cleans up, and playback, which it hears
     /// as the echo to cancel.
     processor: Mutex<Processor>,
+    /// Blur the camera's background.
+    background_blur: AtomicBool,
     /// Cancels the call's own sound out of system audio being streamed,
     /// so viewers don't hear themselves; only there while streaming it.
     system_echo: Mutex<Option<Processor>>,
@@ -92,6 +94,7 @@ impl Default for AudioControl {
             automatic_gain: AtomicBool::new(false),
             processor: Mutex::new(Processor::default()),
             system_echo: Mutex::new(None),
+            background_blur: AtomicBool::new(false),
         }
     }
 }
@@ -142,6 +145,14 @@ impl AudioControl {
             noise_suppression: self.noise_suppression.load(Ordering::Relaxed),
             automatic_gain: self.automatic_gain.load(Ordering::Relaxed),
         }
+    }
+
+    pub fn set_background_blur(&self, on: bool) {
+        self.background_blur.store(on, Ordering::Relaxed);
+    }
+
+    pub fn background_blur(&self) -> bool {
+        self.background_blur.load(Ordering::Relaxed)
     }
 
     fn system_echo(&self) -> std::sync::MutexGuard<'_, Option<Processor>> {

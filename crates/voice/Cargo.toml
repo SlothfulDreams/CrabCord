@@ -27,6 +27,7 @@ tokio = { version = "1.54.1", features = ["rt", "net", "time", "sync", "macros"]
 tracing.workspace = true
 xcap = "0.9.8"
 mp4 = "0.14.0"
+tract-onnx = "0.23.10"
 
 [features]
 # Encode video on the GPU through FFmpeg (VAAPI, NVENC, Quick Sync,
