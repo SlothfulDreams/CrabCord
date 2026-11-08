@@ -352,6 +352,25 @@ impl Client {
         .await
     }
 
+    /// Creates a server from Discord's "Create My Own" template, as the
+    /// web client does; returns its ID.
+    pub async fn create_guild(&self, name: &str, icon: Option<String>) -> Result<Snowflake> {
+        let guild: serde_json::Value = self
+            .send_json(
+                Method::POST,
+                "/guilds",
+                serde_json::json!({
+                    "name": name,
+                    "icon": icon,
+                    "channels": [],
+                    "system_channel_id": null,
+                    "guild_template_code": "2TffvPucqHkN",
+                }),
+            )
+            .await?;
+        Ok(serde_json::from_value(guild["id"].clone())?)
+    }
+
     /// The note you've written on `user`, if any.
     pub async fn user_note(&self, user: Snowflake) -> Result<Option<String>> {
         match self

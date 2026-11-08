@@ -2002,6 +2002,13 @@ impl Session {
         });
     }
 
+    /// Creates a server; it shows up in the rail when the gateway sends it.
+    pub fn create_guild(&mut self, name: String, cx: &mut Context<Self>) {
+        self.fire(cx, move |client| async move {
+            client.create_guild(&name, None).await.map(drop)
+        });
+    }
+
     /// Starts a thread on `message` named `name`, and passes its ID to
     /// `opened` once it exists.
     pub fn start_thread(

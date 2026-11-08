@@ -1,3 +1,4 @@
+mod add_server;
 mod autocomplete;
 mod avatar;
 mod call;

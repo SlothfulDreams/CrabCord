@@ -239,6 +239,7 @@ pub struct RailView {
     on_toggle_folder: OnToggleFolder,
     on_open_dm: OnOpenDm,
     menu: MenuFor,
+    session: Entity<Session>,
     /// The server under the pointer, whose animated icon plays.
     hovered: Option<Snowflake>,
     _subscription: Subscription,
@@ -282,6 +283,7 @@ impl RailView {
             on_toggle_folder,
             on_open_dm,
             menu,
+            session,
             hovered: None,
             _subscription: subscription,
         }
@@ -513,6 +515,29 @@ impl RailView {
                     .bg(palette.divider),
             )
             .children(children)
+            .child({
+                let session = self.session.clone();
+                rail_button(
+                    "add-server",
+                    "Add a Server".into(),
+                    RailState {
+                        selected: false,
+                        radius: px(ICON_SIZE / 2.),
+                        unread: false,
+                        mentions: 0,
+                    },
+                    div()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(palette.online)
+                        .child(Icon::new(IconName::Plus).size_6()),
+                    move |window, cx| {
+                        super::add_server::open_add_server(session.clone(), window, cx)
+                    },
+                )
+            })
     }
 
     /// Mirrors the workspace's selection and open folders.
