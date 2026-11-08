@@ -16,6 +16,7 @@ mod simulcast;
 pub mod sounds;
 pub mod video;
 mod video_worker;
+pub use audio::AudioSource;
 pub use capture::VideoSource;
 pub use connection::{VoiceConnection, VoiceEvent, VoiceInfo};
 pub use error::VoiceError;

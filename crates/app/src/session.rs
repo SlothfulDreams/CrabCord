@@ -21,7 +21,7 @@ use crabcord_api::models::{
 use crabcord_api::{Anchor, Client, CreateMessage, MessagesQuery, Snowflake};
 use crabcord_gateway::{Command, Event, Gateway, GatewayEvent, GuildSubscription};
 use crabcord_store::{Change, PendingMessage, Store};
-use crabcord_voice::audio::AudioConfig;
+use crabcord_voice::audio::{AudioConfig, AudioSource};
 use crabcord_voice::sounds::Sound;
 use crabcord_voice::{VideoSource, VoiceConnection, VoiceEvent, VoiceInfo};
 
@@ -1432,16 +1432,20 @@ impl Session {
             .as_ref()
             .and_then(|call| call.session_id())
             .map(str::to_owned);
+        let Some((_, sending)) = self.stream_mut(key) else {
+            return;
+        };
         let settings = AppSettings::get(cx);
         let audio = AudioConfig {
             input_device: None,
             output_device: settings.output_device.clone(),
-            capture: false,
+            capture: if sending && settings.stream_audio {
+                AudioSource::System
+            } else {
+                AudioSource::None
+            },
         };
         let control = self.voice_settings.control.clone();
-        let Some((_, sending)) = self.stream_mut(key) else {
-            return;
-        };
         // Stop reading the old connection first, so its closing isn't taken
         // for the stream ending.
         if sending {
@@ -2536,7 +2540,7 @@ impl Session {
         let audio = AudioConfig {
             input_device: settings.input_device.clone(),
             output_device: settings.output_device.clone(),
-            capture: true,
+            capture: AudioSource::Microphone,
         };
         let control = self.voice_settings.control.clone();
         control.set_input_volume(settings.input_volume);

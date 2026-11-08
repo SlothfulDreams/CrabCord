@@ -8,6 +8,8 @@ pub enum VoiceError {
     NoMicrophone,
     #[error("no audio output found")]
     NoSpeaker,
+    #[error("can't record what the computer is playing")]
+    NoSystemAudio,
     #[error("unsupported {device} sample format {format}")]
     SampleFormat {
         device: &'static str,

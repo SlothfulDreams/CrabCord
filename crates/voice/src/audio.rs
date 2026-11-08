@@ -25,6 +25,8 @@ pub const FRAME_SAMPLES: usize = 960;
 pub const SILENCE_FRAME: [u8; 3] = [0xF8, 0xFF, 0xFE];
 /// How long speech is considered ongoing after the level drops (in frames).
 const VAD_HANGOVER_FRAMES: u32 = 15;
+/// System audio quieter than this is taken for silence.
+const SYSTEM_AUDIO_FLOOR_DB: f32 = -70.0;
 /// Max buffered playback per speaker before old audio is dropped (~200 ms).
 const MAX_BUFFERED: usize = SAMPLE_RATE as usize / 5 * CHANNELS;
 
@@ -32,9 +34,18 @@ const MAX_BUFFERED: usize = SAMPLE_RATE as usize / 5 * CHANNELS;
 pub struct AudioConfig {
     pub input_device: Option<String>,
     pub output_device: Option<String>,
-    /// Whether to open the microphone. Go Live connections don't: a stream
-    /// sends a screen, and watching one only listens.
-    pub capture: bool,
+    /// What to send: the microphone for calls, what the computer is playing
+    /// for a Go Live stream, or nothing when only listening.
+    pub capture: AudioSource,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AudioSource {
+    #[default]
+    None,
+    Microphone,
+    /// The computer's own output, sent with a Go Live stream.
+    System,
 }
 
 /// Live controls shared with the audio threads.
@@ -58,6 +69,9 @@ pub struct AudioControl {
     /// Shared by capture, which it cleans up, and playback, which it hears
     /// as the echo to cancel.
     processor: Mutex<Processor>,
+    /// Cancels the call's own sound out of system audio being streamed,
+    /// so viewers don't hear themselves; only there while streaming it.
+    system_echo: Mutex<Option<Processor>>,
 }
 
 impl Default for AudioControl {
@@ -77,6 +91,7 @@ impl Default for AudioControl {
             noise_suppression: AtomicBool::new(false),
             automatic_gain: AtomicBool::new(false),
             processor: Mutex::new(Processor::default()),
+            system_echo: Mutex::new(None),
         }
     }
 }
@@ -127,6 +142,12 @@ impl AudioControl {
             noise_suppression: self.noise_suppression.load(Ordering::Relaxed),
             automatic_gain: self.automatic_gain.load(Ordering::Relaxed),
         }
+    }
+
+    fn system_echo(&self) -> std::sync::MutexGuard<'_, Option<Processor>> {
+        self.system_echo
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     fn processor(&self) -> std::sync::MutexGuard<'_, Processor> {
@@ -367,7 +388,7 @@ impl AudioEngine {
         frames: mpsc::UnboundedSender<Captured>,
     ) -> Result<Self, VoiceError> {
         let mixer = Arc::new(Mutex::new(Mixer::default()));
-        let idle_frames = (!config.capture).then(|| frames.clone());
+        let idle_frames = (config.capture == AudioSource::None).then(|| frames.clone());
         let streams = {
             let (control, mixer) = (control.clone(), mixer.clone());
             StreamThread::spawn("crabcord-audio", move || {
@@ -422,10 +443,10 @@ fn open_streams(
     mixer: Arc<Mutex<Mixer>>,
     frames: mpsc::UnboundedSender<Captured>,
 ) -> Result<(Option<cpal::Stream>, cpal::Stream), VoiceError> {
-    let input_stream = if config.capture {
-        Some(open_input(config, control.clone(), frames)?)
-    } else {
-        None
+    let input_stream = match config.capture {
+        AudioSource::None => None,
+        AudioSource::Microphone => Some(open_input(config, control.clone(), frames)?),
+        AudioSource::System => Some(open_system_audio(control.clone(), frames)?),
     };
     let output_stream = open_output(config, control, mixer)?;
     if let Some(input) = &input_stream {
@@ -443,10 +464,46 @@ fn open_input(
     let input =
         find_device(true, config.input_device.as_deref()).ok_or(VoiceError::NoMicrophone)?;
     let input_config = input.default_input_config()?;
-    let mut capture = Capture::new(input_config.sample_rate(), control, frames)?;
+    let mut capture = Capture::new(input_config.sample_rate(), control, frames, false)?;
     input_stream_for(&input, &input_config, move |samples, channels| {
         capture.push(samples, channels);
     })
+}
+
+/// Records what the computer is playing, for a Go Live stream.
+fn open_system_audio(
+    control: Arc<AudioControl>,
+    frames: mpsc::UnboundedSender<Captured>,
+) -> Result<cpal::Stream, VoiceError> {
+    let (device, config) = system_audio_device().ok_or(VoiceError::NoSystemAudio)?;
+    let mut capture = Capture::new(config.sample_rate(), control, frames, true)?;
+    input_stream_for(&device, &config, move |samples, channels| {
+        capture.push(samples, channels);
+    })
+}
+
+/// The default output's monitor, through PulseAudio or PipeWire's Pulse
+/// server.
+#[cfg(target_os = "linux")]
+fn system_audio_device() -> Option<(cpal::Device, cpal::SupportedStreamConfig)> {
+    let host = cpal::host_from_id(cpal::HostId::PulseAudio).ok()?;
+    let sink = host.default_output_device()?.id().ok()?;
+    let monitor = format!("{}.monitor", sink.id());
+    let device = host
+        .input_devices()
+        .ok()?
+        .find(|d| d.id().is_ok_and(|id| id.id() == monitor))?;
+    let config = device.default_input_config().ok()?;
+    Some((device, config))
+}
+
+/// The default output, which WASAPI and Core Audio (macOS 14.6 and later)
+/// record in loopback when it's opened for input.
+#[cfg(not(target_os = "linux"))]
+fn system_audio_device() -> Option<(cpal::Device, cpal::SupportedStreamConfig)> {
+    let device = cpal::default_host().default_output_device()?;
+    let config = device.default_output_config().ok()?;
+    Some((device, config))
 }
 
 /// Opens the microphone in its own sample format, handing `push` each
@@ -480,7 +537,9 @@ fn open_output(
     let output =
         find_device(false, config.output_device.as_deref()).ok_or(VoiceError::NoSpeaker)?;
     let output_config = output.default_output_config()?;
-    let playback = Playback::new(output_config.sample_rate(), control, mixer);
+    // Only the call's sound is the echo its microphone hears.
+    let reference = config.capture == AudioSource::Microphone;
+    let playback = Playback::new(output_config.sample_rate(), control, mixer, reference);
     match output_config.sample_format() {
         SampleFormat::F32 => output_stream::<f32>(&output, &output_config, playback),
         SampleFormat::F64 => output_stream::<f64>(&output, &output_config, playback),
@@ -562,6 +621,16 @@ struct Capture {
     speaking: bool,
     hangover: u32,
     silence_left: u8,
+    /// Recording the computer's output rather than the microphone.
+    system: bool,
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        if self.system {
+            *self.control.system_echo() = None;
+        }
+    }
 }
 
 impl Capture {
@@ -569,10 +638,24 @@ impl Capture {
         input_rate: u32,
         control: Arc<AudioControl>,
         frames: mpsc::UnboundedSender<Captured>,
+        system: bool,
     ) -> Result<Self, VoiceError> {
-        let mut encoder =
-            opus::Encoder::new(SAMPLE_RATE, opus::Channels::Stereo, opus::Application::Voip)?;
-        let _ = encoder.set_bitrate(opus::Bitrate::Bits(64_000));
+        let (application, bitrate) = if system {
+            (opus::Application::Audio, 128_000)
+        } else {
+            (opus::Application::Voip, 64_000)
+        };
+        let mut encoder = opus::Encoder::new(SAMPLE_RATE, opus::Channels::Stereo, application)?;
+        let _ = encoder.set_bitrate(opus::Bitrate::Bits(bitrate));
+        if system {
+            let mut echo = Processor::default();
+            echo.set_stages(Stages {
+                echo_cancellation: true,
+                noise_suppression: false,
+                automatic_gain: false,
+            });
+            *control.system_echo() = Some(echo);
+        }
         let _ = encoder.set_inband_fec(true);
         let _ = encoder.set_packet_loss_perc(5);
         Ok(Self {
@@ -586,6 +669,7 @@ impl Capture {
             speaking: false,
             hangover: 0,
             silence_left: 0,
+            system,
         })
     }
 
@@ -607,19 +691,30 @@ impl Capture {
 
     fn process_frame(&mut self, frame: &[f32]) {
         let mut cleaned = frame.to_vec();
-        self.control.processor().capture(&mut cleaned);
+        if self.system {
+            if let Some(echo) = self.control.system_echo().as_mut() {
+                echo.capture(&mut cleaned);
+            }
+        } else {
+            self.control.processor().capture(&mut cleaned);
+        }
         let frame = &cleaned[..];
         let level = level_db(frame);
-        store(&self.control.input_level_db, level);
-        let threshold = load(&self.control.vad_threshold_db);
-        let push_to_talk = self.control.push_to_talk.load(Ordering::Relaxed);
-        let voice = push_to_talk || level >= threshold;
-        if voice {
+        let sound = if self.system {
+            // Anything audible is sent, whatever the microphone is doing.
+            level >= SYSTEM_AUDIO_FLOOR_DB
+        } else {
+            store(&self.control.input_level_db, level);
+            let threshold = load(&self.control.vad_threshold_db);
+            self.control.push_to_talk.load(Ordering::Relaxed) || level >= threshold
+        };
+        if sound {
             self.hangover = VAD_HANGOVER_FRAMES;
         } else {
             self.hangover = self.hangover.saturating_sub(1);
         }
-        let active = self.control.transmitting() && self.hangover > 0;
+        let allowed = self.system || self.control.transmitting();
+        let active = allowed && self.hangover > 0;
 
         if active != self.speaking {
             self.speaking = active;
@@ -642,6 +737,8 @@ impl Capture {
 }
 
 struct Playback {
+    /// Whether what's played is the echo reference for the microphone.
+    reference: bool,
     control: Arc<AudioControl>,
     mixer: Arc<Mutex<Mixer>>,
     /// Converts the 48 kHz mix to the device rate, per channel.
@@ -651,8 +748,14 @@ struct Playback {
 }
 
 impl Playback {
-    fn new(output_rate: u32, control: Arc<AudioControl>, mixer: Arc<Mutex<Mixer>>) -> Self {
+    fn new(
+        output_rate: u32,
+        control: Arc<AudioControl>,
+        mixer: Arc<Mutex<Mixer>>,
+        reference: bool,
+    ) -> Self {
         Self {
+            reference,
             control,
             mixer,
             resamplers: [
@@ -705,7 +808,12 @@ impl Playback {
                 .iter()
                 .map(|pair| pair.iter().sum::<f32>() / CHANNELS as f32 * gain)
                 .collect();
-            self.control.processor().render(&heard);
+            if self.reference {
+                self.control.processor().render(&heard);
+                if let Some(echo) = self.control.system_echo().as_mut() {
+                    echo.render(&heard);
+                }
+            }
             let left: Vec<f32> = mixed.iter().step_by(2).copied().collect();
             let right: Vec<f32> = mixed.iter().skip(1).step_by(2).copied().collect();
             let (mut l, mut r) = (Vec::new(), Vec::new());
@@ -763,7 +871,7 @@ mod tests {
     fn vad_gates_frames() {
         let control = Arc::new(AudioControl::default());
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let mut capture = Capture::new(SAMPLE_RATE, control.clone(), tx).unwrap();
+        let mut capture = Capture::new(SAMPLE_RATE, control.clone(), tx, false).unwrap();
 
         // Quiet input never transmits.
         capture.push(&[0.0; FRAME_SAMPLES * 2], 1);
@@ -810,7 +918,7 @@ mod tests {
             FRAME_SAMPLES * 2
         );
 
-        let mut playback = Playback::new(SAMPLE_RATE, control, mixer);
+        let mut playback = Playback::new(SAMPLE_RATE, control, mixer, true);
         let mut data = vec![0f32; 480 * 2];
         playback.fill(&mut data, 2);
         assert_eq!(data.len(), 960);

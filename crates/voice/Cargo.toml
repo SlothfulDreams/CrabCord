@@ -9,7 +9,7 @@ publish.workspace = true
 [dependencies]
 aes-gcm = "0.11.1"
 chacha20poly1305 = "0.11.0"
-cpal = "0.18.2"
+cpal = { version = "0.18.2", features = ["pulseaudio"] }
 crabcord-api.workspace = true
 davey = "0.2.0-beta.1"
 ffmpeg-next = { version = "9.0.0", default-features = false, features = ["codec", "format", "software-scaling"], optional = true }

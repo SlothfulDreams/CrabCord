@@ -302,7 +302,13 @@ fn go_live_button(session: &Entity<Session>, live: bool) -> AnyElement {
                         }),
                 );
             }
-            menu = menu.separator();
+            let audio = AppSettings::get(cx).stream_audio;
+            menu =
+                menu.separator()
+                    .item(PopupMenuItem::new("Stream Audio").checked(audio).on_click(
+                        move |_, _, cx| AppSettings::update(cx, |s| s.stream_audio = !audio),
+                    ))
+                    .separator();
             for screen in screens {
                 let session = session.clone();
                 let source = screen.source;

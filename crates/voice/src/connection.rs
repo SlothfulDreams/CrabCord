@@ -536,7 +536,7 @@ async fn run(
                         send_json(
                             &mut socket,
                             op::SPEAKING,
-                            json!({ "speaking": u8::from(speaking), "delay": 0, "ssrc": ssrc }),
+                            json!({ "speaking": speaking_flags(speaking, info.go_live), "delay": 0, "ssrc": ssrc }),
                         )
                         .await?;
                         let _ = events.send(VoiceEvent::SelfSpeaking(speaking));
@@ -647,6 +647,16 @@ async fn run(
                 }
             }
         }
+    }
+}
+
+/// The speaking flags for our audio: a stream's sound is SOUNDSHARE (2),
+/// which shows no speaking ring; a call's is VOICE (1).
+fn speaking_flags(speaking: bool, go_live: bool) -> u8 {
+    match (speaking, go_live) {
+        (false, _) => 0,
+        (true, false) => 1,
+        (true, true) => 2,
     }
 }
 
@@ -788,5 +798,22 @@ impl OutgoingVideo {
             }
         }
         packets
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::speaking_flags;
+
+    #[test]
+    fn stream_audio_is_soundshare() {
+        assert_eq!(
+            [
+                speaking_flags(true, false),
+                speaking_flags(true, true),
+                speaking_flags(false, true)
+            ],
+            [1, 2, 0]
+        );
     }
 }

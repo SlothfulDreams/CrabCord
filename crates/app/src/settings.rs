@@ -186,6 +186,8 @@ pub struct AppSettings {
     /// Read /tts messages aloud in the open channel, and allow sending them.
     pub tts: bool,
     pub stream_quality: StreamQuality,
+    /// Send what the computer is playing along with a Go Live stream.
+    pub stream_audio: bool,
     /// Words added to the dictionary, lowercase.
     pub dictionary: Vec<String>,
 }
@@ -290,6 +292,7 @@ impl Default for AppSettings {
             spellcheck: true,
             tts: true,
             stream_quality: StreamQuality::default(),
+            stream_audio: true,
             dictionary: Vec::new(),
         }
     }
