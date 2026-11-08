@@ -582,10 +582,12 @@ impl Client {
         channel: Snowflake,
         message: Snowflake,
         emoji: &PartialEmoji,
+        burst: bool,
     ) -> Result<()> {
         let path = format!(
-            "/channels/{channel}/messages/{message}/reactions/{}/@me?location=Message&type=0",
-            encode_path(&emoji.reaction_key())
+            "/channels/{channel}/messages/{message}/reactions/{}/@me?location=Message&type={}",
+            encode_path(&emoji.reaction_key()),
+            u8::from(burst)
         );
         self.send_empty(Method::PUT, &path).await
     }
@@ -595,10 +597,12 @@ impl Client {
         channel: Snowflake,
         message: Snowflake,
         emoji: &PartialEmoji,
+        burst: bool,
     ) -> Result<()> {
         let path = format!(
-            "/channels/{channel}/messages/{message}/reactions/{}/0/@me?location=Message",
-            encode_path(&emoji.reaction_key())
+            "/channels/{channel}/messages/{message}/reactions/{}/{}/@me?location=Message",
+            encode_path(&emoji.reaction_key()),
+            u8::from(burst)
         );
         self.send_empty(Method::DELETE, &path).await
     }

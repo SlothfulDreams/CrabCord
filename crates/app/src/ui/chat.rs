@@ -79,6 +79,7 @@ enum Row {
 enum PickerTarget {
     Composer,
     React(Snowflake),
+    SuperReact(Snowflake),
 }
 
 pub enum ChatEvent {
@@ -1431,12 +1432,25 @@ impl ChatView {
             palette.text
         };
 
-        let reactions = message.reactions.iter().map(|reaction| {
+        // Super reactions get a pill of their own beside the normal one.
+        let pills = message.reactions.iter().flat_map(|reaction| {
+            let details = &reaction.count_details;
+            let normal = if details.burst + details.normal == 0 {
+                reaction.count
+            } else {
+                details.normal
+            };
+            [(true, details.burst), (false, normal)]
+                .into_iter()
+                .filter(|(_, count)| *count > 0)
+                .map(move |(burst, count)| (reaction, burst, count))
+        });
+        let reactions = pills.map(|(reaction, burst, count)| {
             let emoji = reaction.emoji.clone();
             let message_id = message.id;
-            render_reaction(reaction)
+            render_reaction(reaction, burst, count)
                 .id(ElementId::Name(
-                    format!("reaction-{message_id}-{}", emoji.reaction_key()).into(),
+                    format!("reaction-{message_id}-{}-{burst}", emoji.reaction_key()).into(),
                 ))
                 .cursor_pointer()
                 .tooltip({
@@ -1451,7 +1465,7 @@ impl ChatView {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let emoji = emoji.clone();
                     this.session.update(cx, |session, cx| {
-                        session.toggle_reaction(channel, message_id, emoji, cx)
+                        session.toggle_reaction(channel, message_id, emoji, burst, cx)
                     });
                 }))
         });
@@ -1712,11 +1726,12 @@ impl ChatView {
                             this.composer
                                 .update(cx, |state, cx| state.insert(text, window, cx));
                         }
-                        PickerTarget::React(message) => {
+                        PickerTarget::React(message) | PickerTarget::SuperReact(message) => {
                             let channel = this.channel;
                             let emoji = item.emoji.clone();
+                            let burst = matches!(target, PickerTarget::SuperReact(_));
                             this.session.update(cx, |session, cx| {
-                                session.toggle_reaction(channel, message, emoji, cx)
+                                session.toggle_reaction(channel, message, emoji, burst, cx)
                             });
                         }
                     }
@@ -1994,6 +2009,9 @@ impl ChatView {
             let mut menu = menu
                 .item(action("Add Reaction", |view, window, cx, id| {
                     view.open_picker(PickerTarget::React(id), window, cx)
+                }))
+                .item(action("Add Super Reaction", |view, window, cx, id| {
+                    view.open_picker(PickerTarget::SuperReact(id), window, cx)
                 }))
                 .item(action("Reply", |view, window, cx, id| {
                     view.start_reply(id, window, cx)
@@ -2509,8 +2527,19 @@ fn render_sticker(sticker: &StickerItem) -> AnyElement {
 /// Stickers are drawn this many points square.
 const STICKER_SIZE: u32 = 160;
 
-fn render_reaction(reaction: &Reaction) -> Div {
+/// A reaction pill: normal, or a super reaction outlined in its colour.
+fn render_reaction(reaction: &Reaction, burst: bool, count: u32) -> Div {
     let palette = palette();
+    let mine = if burst {
+        reaction.me_burst
+    } else {
+        reaction.me
+    };
+    let glow = reaction
+        .burst_colors
+        .first()
+        .and_then(|c| u32::from_str_radix(c.trim_start_matches('#'), 16).ok())
+        .map_or(palette.accent, crate::theme::hex);
     let emoji: AnyElement = match reaction.emoji.url(64) {
         Some(url) => super::media::media(url).size(px(16.)).into_any_element(),
         None => div()
@@ -2525,23 +2554,23 @@ fn render_reaction(reaction: &Reaction) -> Div {
         .flex()
         .items_center()
         .gap_1()
-        .bg(if reaction.me {
+        .bg(if mine {
             palette.mention_bg
         } else {
             palette.input
         })
         .border_1()
-        .border_color(if reaction.me {
-            palette.mention_text.opacity(0.5)
-        } else {
-            palette.input
+        .border_color(match (burst, mine) {
+            (true, _) => glow,
+            (false, true) => palette.mention_text.opacity(0.5),
+            (false, false) => palette.input,
         })
         .text_sm()
         .child(emoji)
         .child(
             div()
                 .text_color(palette.text_muted)
-                .child(reaction.count.to_string()),
+                .child(count.to_string()),
         )
 }
 

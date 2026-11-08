@@ -914,6 +914,7 @@ impl Session {
         channel: Snowflake,
         message: Snowflake,
         emoji: PartialEmoji,
+        burst: bool,
         cx: &mut Context<Self>,
     ) {
         let reacted = self
@@ -921,14 +922,16 @@ impl Session {
             .messages(channel)
             .and_then(|c| c.find(message))
             .and_then(|m| m.reactions.iter().find(|r| r.emoji == emoji))
-            .is_some_and(|r| r.me);
+            .is_some_and(|r| if burst { r.me_burst } else { r.me });
         if reacted {
-            self.fire(cx, |client| async move {
-                client.remove_reaction(channel, message, &emoji).await
+            self.fire(cx, move |client| async move {
+                client
+                    .remove_reaction(channel, message, &emoji, burst)
+                    .await
             });
         } else {
-            self.fire(cx, |client| async move {
-                client.add_reaction(channel, message, &emoji).await
+            self.fire(cx, move |client| async move {
+                client.add_reaction(channel, message, &emoji, burst).await
             });
         }
     }
