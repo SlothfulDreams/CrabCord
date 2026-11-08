@@ -1979,6 +1979,43 @@ impl Session {
         });
     }
 
+    /// Starts a thread on `message` named `name`, and passes its ID to
+    /// `opened` once it exists.
+    pub fn start_thread(
+        &mut self,
+        channel: Snowflake,
+        message: Snowflake,
+        name: String,
+        opened: impl FnOnce(Snowflake, &mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let parent = self.store.channels.get(&channel);
+        let announcement =
+            parent.is_some_and(|c| c.kind == crabcord_api::models::ChannelType::GuildAnnouncement);
+        let archive = parent
+            .and_then(|c| c.default_auto_archive_duration)
+            .unwrap_or(crabcord_api::threads::DEFAULT_AUTO_ARCHIVE);
+        let client = self.client.clone();
+        cx.spawn(async move |this, cx| {
+            let thread = on_tokio(async move {
+                client
+                    .start_thread(channel, message, &name, announcement, archive)
+                    .await
+            })
+            .await;
+            this.update(cx, |this, cx| {
+                if let Some(thread) = Self::report(thread, cx) {
+                    let id = thread.id;
+                    this.store.apply(Event::ThreadCreate(Box::new(thread)));
+                    cx.emit(SessionEvent::Changed(Change::Channels(None)));
+                    opened(id, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Fetches your note on `user` unless it's known.
     pub fn load_note(&mut self, user: Snowflake, cx: &mut Context<Self>) {
         if self.store.user_notes.contains_key(&user) {

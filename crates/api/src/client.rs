@@ -245,6 +245,29 @@ impl Client {
         self.get(&path).await
     }
 
+    /// Starts a thread on `message`: public, or an announcement thread in
+    /// an announcement channel.
+    pub async fn start_thread(
+        &self,
+        channel: Snowflake,
+        message: Snowflake,
+        name: &str,
+        announcement: bool,
+        auto_archive_duration: u32,
+    ) -> Result<Channel> {
+        let kind = if announcement { 10 } else { 11 };
+        self.send_json(
+            Method::POST,
+            &format!("/channels/{channel}/messages/{message}/threads"),
+            serde_json::json!({
+                "name": name,
+                "type": kind,
+                "auto_archive_duration": auto_archive_duration,
+            }),
+        )
+        .await
+    }
+
     /// The note you've written on `user`, if any.
     pub async fn user_note(&self, user: Snowflake) -> Result<Option<String>> {
         match self

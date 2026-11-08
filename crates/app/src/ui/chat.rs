@@ -19,6 +19,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::input::{self, Position};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
+use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Icon, WindowExt as _};
@@ -2001,6 +2002,18 @@ impl ChatView {
                     let (session, channel) = (view.session.clone(), view.channel);
                     super::forward::open_forward(session, channel, id, window, cx)
                 }));
+            let threads_allowed = permissions.contains(Permissions::CREATE_PUBLIC_THREADS)
+                && store.channels.get(&channel).is_some_and(|c| {
+                    matches!(
+                        c.kind,
+                        ChannelType::GuildText | ChannelType::GuildAnnouncement
+                    )
+                });
+            if threads_allowed && message.thread.is_none() {
+                menu = menu.item(action("Create Thread", |view, window, cx, id| {
+                    view.open_create_thread(id, window, cx)
+                }));
+            }
             if editable {
                 menu = menu.item(action("Edit Message", |view, window, cx, id| {
                     view.start_edit(id, window, cx)
@@ -2042,6 +2055,73 @@ impl ChatView {
             }
             menu
         }
+    }
+
+    /// Asks for a name, suggesting one from the message, then starts a
+    /// thread on it and opens the thread.
+    fn open_create_thread(
+        &mut self,
+        message: Snowflake,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let content = self
+            .store(cx)
+            .messages(self.channel)
+            .and_then(|m| m.find(message))
+            .map(|m| m.content.clone())
+            .unwrap_or_default();
+        let suggested = crabcord_api::threads::default_name(&content);
+        let name = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Thread name")
+                .default_value(suggested)
+        });
+        name.read(cx).focus_handle(cx).focus(window, cx);
+        let (session, channel, this) = (self.session.clone(), self.channel, cx.weak_entity());
+        window.open_dialog(cx, move |dialog, _, _| {
+            let (session, name, this) = (session.clone(), name.clone(), this.clone());
+            dialog
+                .w(px(420.))
+                .title("Create Thread")
+                .child(Input::new(&name))
+                .footer(
+                    DialogFooter::new()
+                        .child(
+                            Button::new("thread-cancel")
+                                .ghost()
+                                .label("Cancel")
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        )
+                        .child(
+                            Button::new("thread-create")
+                                .primary()
+                                .label("Create")
+                                .on_click(move |_, window, cx| {
+                                    let name = name.read(cx).value().trim().to_owned();
+                                    if name.is_empty() {
+                                        return;
+                                    }
+                                    let this = this.clone();
+                                    session.update(cx, |s, cx| {
+                                        s.start_thread(
+                                            channel,
+                                            message,
+                                            name,
+                                            move |thread, cx| {
+                                                this.update(cx, |_, cx| {
+                                                    cx.emit(ChatEvent::OpenChannel(thread))
+                                                })
+                                                .ok();
+                                            },
+                                            cx,
+                                        )
+                                    });
+                                    window.close_dialog(cx);
+                                }),
+                        ),
+                )
+        });
     }
 
     fn link_handler(&self, message: Snowflake, cx: &Context<Self>) -> OnLink {
