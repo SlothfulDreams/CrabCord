@@ -11,14 +11,21 @@ use gpui_kit::*;
 use super::avatar::avatar;
 use super::image_cache::with_image_cache;
 use super::markdown::{LinkTarget, MarkdownContext, render_markdown};
-use crate::session::{Session, on_tokio};
+use crate::session::{Session, SessionEvent, on_tokio};
 use crate::theme::{hex, palette};
+use crabcord_store::Change;
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 
 pub struct ProfileCard {
     session: Entity<Session>,
     user: Snowflake,
     guild: Option<Snowflake>,
     profile: Option<UserProfile>,
+    /// Your note on the user, once it has loaded.
+    note: Option<Entity<InputState>>,
+    _note_events: Option<Subscription>,
+    _session_events: Subscription,
     _fetch: Task<()>,
 }
 
@@ -53,13 +60,63 @@ impl ProfileCard {
                 })
             }
         };
+        session.update(cx, |session, cx| session.load_note(user, cx));
+        let session_events = cx.subscribe(&session, |_, _, event: &SessionEvent, cx| {
+            if let SessionEvent::Changed(Change::User) = event {
+                cx.notify();
+            }
+        });
         Self {
             session,
             user,
             guild,
             profile: cached,
+            note: None,
+            _note_events: None,
+            _session_events: session_events,
             _fetch: fetch,
         }
+    }
+
+    /// The note field, made once the note has loaded. It saves when you
+    /// press Enter or leave it.
+    fn note_field(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.note.is_none() {
+            let session = self.session.read(cx);
+            if self.user == session.store.my_id() {
+                return None;
+            }
+            let current = session.store.user_notes.get(&self.user)?.clone();
+            let input = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder("Click to add a note")
+                    .default_value(current)
+            });
+            let (session, user) = (self.session.clone(), self.user);
+            self._note_events = Some(cx.subscribe(&input, move |_, input, event, cx| {
+                if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                    let note = input.read(cx).value().trim().to_owned();
+                    session.update(cx, |s, cx| s.set_note(user, note, cx));
+                }
+            }));
+            self.note = Some(input);
+        }
+        let input = self.note.as_ref()?;
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(palette().text_muted)
+                        .child("NOTE"),
+                )
+                .child(Input::new(input).small())
+                .into_any_element(),
+        )
     }
 }
 
@@ -81,7 +138,8 @@ pub fn open_profile(
 }
 
 impl Render for ProfileCard {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let note = self.note_field(window, cx);
         let palette = palette();
         let store = &self.session.read(cx).store;
         // The fetched profile carries fields the cached user lacks (banner).
@@ -247,6 +305,7 @@ impl Render for ProfileCard {
                                 div().text_sm().text_color(palette.text_muted).child(line)
                             })),
                     )
+                    .children(note)
                     .when(!roles.is_empty(), |s| {
                         s.child(
                             div()

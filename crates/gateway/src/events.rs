@@ -244,6 +244,14 @@ pub struct ModalApplication {
     pub icon: Option<String>,
 }
 
+/// USER_NOTE_UPDATE: your note on a user changed.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct UserNote {
+    pub id: Snowflake,
+    pub note: String,
+}
+
 /// STREAM_CREATE and STREAM_UPDATE: a Go Live stream.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
@@ -494,6 +502,7 @@ pub enum Event {
     RelationshipUpdate(Box<Relationship>),
     RelationshipRemove(RelationshipRemove),
     UserUpdate(Box<CurrentUser>),
+    UserNoteUpdate(UserNote),
     UserGuildSettingsUpdate(Box<UserGuildSettings>),
     UserSettingsProtoUpdate(UserSettingsProtoUpdate),
     VoiceStateUpdate(Box<VoiceState>),
@@ -568,6 +577,7 @@ impl Event {
             "RELATIONSHIP_UPDATE" => Self::RelationshipUpdate(de(&data)?),
             "RELATIONSHIP_REMOVE" => Self::RelationshipRemove(de(&data)?),
             "USER_UPDATE" => Self::UserUpdate(de(&data)?),
+            "USER_NOTE_UPDATE" => Self::UserNoteUpdate(de(&data)?),
             "USER_GUILD_SETTINGS_UPDATE" => Self::UserGuildSettingsUpdate(de(&data)?),
             "USER_SETTINGS_PROTO_UPDATE" => Self::UserSettingsProtoUpdate(de(&data)?),
             "VOICE_STATE_UPDATE" => Self::VoiceStateUpdate(de(&data)?),

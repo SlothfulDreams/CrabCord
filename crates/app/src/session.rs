@@ -1945,6 +1945,40 @@ impl Session {
         });
     }
 
+    /// Fetches your note on `user` unless it's known.
+    pub fn load_note(&mut self, user: Snowflake, cx: &mut Context<Self>) {
+        if self.store.user_notes.contains_key(&user) {
+            return;
+        }
+        self.store.user_notes.insert(user, String::new());
+        let client = self.client.clone();
+        cx.spawn(async move |this, cx| {
+            let note = on_tokio(async move { client.user_note(user).await }).await;
+            this.update(cx, |this, cx| match note {
+                Ok(note) => {
+                    this.store.user_notes.insert(user, note.unwrap_or_default());
+                    cx.emit(SessionEvent::Changed(Change::User));
+                }
+                // Try again next time the profile opens.
+                Err(_) => {
+                    this.store.user_notes.remove(&user);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub fn set_note(&mut self, user: Snowflake, note: String, cx: &mut Context<Self>) {
+        if self.store.user_notes.get(&user) == Some(&note) {
+            return;
+        }
+        self.store.user_notes.insert(user, note.clone());
+        self.fire(cx, move |client| async move {
+            client.set_user_note(user, &note).await
+        });
+    }
+
     /// Archives, unarchives, locks or unlocks a thread.
     pub fn set_thread_state(
         &mut self,

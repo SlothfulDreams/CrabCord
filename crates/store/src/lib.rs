@@ -85,6 +85,8 @@ pub struct Store {
     pub me: Option<CurrentUser>,
     pub session_id: Option<String>,
     pub users: HashMap<Snowflake, User>,
+    /// Your notes on users, as fetched; empty when there isn't one.
+    pub user_notes: HashMap<Snowflake, String>,
     pub guilds: HashMap<Snowflake, Guild>,
     /// Guild display order.
     pub guild_order: Vec<Snowflake>,
@@ -391,6 +393,10 @@ impl Store {
             Event::UserUpdate(user) => {
                 self.users.insert(user.user.id, user.user.clone());
                 self.me = Some(*user);
+                Change::User
+            }
+            Event::UserNoteUpdate(note) => {
+                self.user_notes.insert(note.id, note.note);
                 Change::User
             }
             Event::UserSettingsProtoUpdate(update) => {

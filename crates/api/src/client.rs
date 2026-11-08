@@ -245,6 +245,32 @@ impl Client {
         self.get(&path).await
     }
 
+    /// The note you've written on `user`, if any.
+    pub async fn user_note(&self, user: Snowflake) -> Result<Option<String>> {
+        match self
+            .get::<serde_json::Value>(&format!("/users/@me/notes/{user}"))
+            .await
+        {
+            Ok(body) => Ok(body["note"]
+                .as_str()
+                .filter(|note| !note.is_empty())
+                .map(str::to_owned)),
+            // No note yet.
+            Err(Error::Api { status: 404, .. }) => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Sets the note on `user`; an empty note removes it.
+    pub async fn set_user_note(&self, user: Snowflake, note: &str) -> Result<()> {
+        self.send_json_discard(
+            Method::PUT,
+            &format!("/users/@me/notes/{user}"),
+            serde_json::json!({ "note": note }),
+        )
+        .await
+    }
+
     /// Opens (or returns the existing) DM with a user.
     pub async fn create_dm(&self, recipient: Snowflake) -> Result<Channel> {
         self.send_json(
