@@ -1426,6 +1426,7 @@ impl Session {
     /// whichever order they come.
     fn connect_stream(&mut self, key: &str, cx: &mut Context<Self>) {
         let me = self.store.my_id();
+        let quality = AppSettings::get(cx).stream_quality.video(self.has_nitro());
         let session_id = self
             .voice
             .as_ref()
@@ -1465,6 +1466,7 @@ impl Session {
             channel_id: channel_id.0,
             user_id: me.0,
             go_live: true,
+            quality,
         };
         let (connection, mut events) =
             VoiceConnection::connect(runtime().handle(), info, audio, control);
@@ -2896,6 +2898,11 @@ impl Session {
             }
         })
         .detach();
+    }
+
+    /// Whether the account has full Nitro, which streams above 720p30.
+    pub fn has_nitro(&self) -> bool {
+        self.store.me.as_ref().and_then(|me| me.premium_type) == Some(2)
     }
 
     /// Leaves any call and disconnects, then asks for `account` (or the

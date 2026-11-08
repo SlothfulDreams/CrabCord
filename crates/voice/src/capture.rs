@@ -7,10 +7,10 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
 use crate::VoiceError;
+use crate::simulcast::VideoQuality;
 use crate::video::VideoFrame;
 
 /// Frames wider than this are scaled down before encoding.
-const MAX_WIDTH: u32 = 1280;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VideoSource {
@@ -70,20 +70,21 @@ impl Drop for Capture {
 
 pub fn start(
     source: VideoSource,
-    fps: u32,
+    quality: VideoQuality,
     frames: mpsc::Sender<VideoFrame>,
 ) -> Result<Capture, VoiceError> {
     let stop = Arc::new(AtomicBool::new(false));
-    let interval = Duration::from_secs_f64(1.0 / f64::from(fps.max(1)));
+    let pace = Pace {
+        interval: Duration::from_secs_f64(1.0 / f64::from(quality.fps.max(1))),
+        max: (quality.max_width, quality.max_height),
+    };
     let thread_stop = stop.clone();
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
     std::thread::Builder::new()
         .name("crabcord-capture".into())
         .spawn(move || match source {
-            VideoSource::Camera(index) => {
-                camera_loop(index, interval, &thread_stop, &frames, ready_tx)
-            }
-            VideoSource::Screen(id) => screen_loop(id, interval, &thread_stop, &frames, ready_tx),
+            VideoSource::Camera(index) => camera_loop(index, pace, &thread_stop, &frames, ready_tx),
+            VideoSource::Screen(id) => screen_loop(id, pace, &thread_stop, &frames, ready_tx),
         })
         .map_err(VoiceError::Thread)?;
     ready_rx.recv().map_err(|_| VoiceError::ThreadGone)??;
@@ -99,9 +100,16 @@ fn offer(frames: &mpsc::Sender<VideoFrame>, frame: VideoFrame) -> bool {
     )
 }
 
+/// How often frames are taken, and the largest size they're sent at.
+#[derive(Clone, Copy)]
+struct Pace {
+    interval: Duration,
+    max: (u32, u32),
+}
+
 fn camera_loop(
     index: u32,
-    interval: Duration,
+    pace: Pace,
     stop: &AtomicBool,
     frames: &mpsc::Sender<VideoFrame>,
     ready: std::sync::mpsc::Sender<Result<(), VoiceError>>,
@@ -136,7 +144,7 @@ fn camera_loop(
         if Instant::now() < next {
             continue;
         }
-        next = Instant::now() + interval;
+        next = Instant::now() + pace.interval;
         let Ok(image) = buffer.decode_image::<RgbFormat>() else {
             continue;
         };
@@ -150,11 +158,14 @@ fn camera_loop(
             .collect();
         if !offer(
             frames,
-            downscale(VideoFrame {
-                width,
-                height,
-                rgba,
-            }),
+            downscale(
+                VideoFrame {
+                    width,
+                    height,
+                    rgba,
+                },
+                pace.max,
+            ),
         ) {
             break;
         }
@@ -164,7 +175,7 @@ fn camera_loop(
 
 fn screen_loop(
     id: u32,
-    interval: Duration,
+    pace: Pace,
     stop: &AtomicBool,
     frames: &mpsc::Sender<VideoFrame>,
     ready: std::sync::mpsc::Sender<Result<(), VoiceError>>,
@@ -200,26 +211,28 @@ fn screen_loop(
         if Instant::now() < next {
             continue;
         }
-        next = Instant::now() + interval;
+        next = Instant::now() + pace.interval;
         let frame = VideoFrame {
             width: frame.width,
             height: frame.height,
             rgba: frame.raw,
         };
-        if !offer(frames, downscale(frame)) {
+        if !offer(frames, downscale(frame, pace.max)) {
             break;
         }
     }
     let _ = recorder.stop();
 }
 
-/// Nearest-neighbour downscale to at most [`MAX_WIDTH`], keeping even sizes.
-pub fn downscale(frame: VideoFrame) -> VideoFrame {
-    if frame.width <= MAX_WIDTH {
+/// Nearest-neighbour downscale to fit within `max`, keeping the shape and
+/// even sizes.
+pub fn downscale(frame: VideoFrame, max: (u32, u32)) -> VideoFrame {
+    if frame.width <= max.0 && frame.height <= max.1 {
         return frame;
     }
-    let scale = f64::from(MAX_WIDTH) / f64::from(frame.width);
-    let width = MAX_WIDTH & !1;
+    let scale =
+        (f64::from(max.0) / f64::from(frame.width)).min(f64::from(max.1) / f64::from(frame.height));
+    let width = ((f64::from(frame.width) * scale) as u32).max(2) & !1;
     let height = ((f64::from(frame.height) * scale) as u32).max(2) & !1;
     let mut rgba = Vec::with_capacity((width * height * 4) as usize);
     for y in 0..height {
@@ -248,7 +261,7 @@ mod tests {
             height: 1440,
             rgba: vec![9; 2560 * 1440 * 4],
         };
-        let small = downscale(frame);
+        let small = downscale(frame, (1280, 720));
         assert_eq!((small.width, small.height), (1280, 720));
         assert_eq!(small.rgba.len(), 1280 * 720 * 4);
 
@@ -257,6 +270,14 @@ mod tests {
             height: 480,
             rgba: vec![0; 640 * 480 * 4],
         };
-        assert_eq!(downscale(tiny).width, 640);
+        assert_eq!(downscale(tiny, (1280, 720)).width, 640);
+
+        let tall = VideoFrame {
+            width: 1080,
+            height: 1920,
+            rgba: vec![0; 1080 * 1920 * 4],
+        };
+        let fitted = downscale(tall, (1280, 720));
+        assert_eq!((fitted.width, fitted.height), (404, 720));
     }
 }

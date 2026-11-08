@@ -102,6 +102,7 @@ impl VoiceCall {
             channel_id: self.channel_id.0,
             user_id: user_id.0,
             go_live: false,
+            quality: crabcord_voice::VideoQuality::default(),
         };
         let (connection, events) =
             VoiceConnection::connect(crate::session::runtime().handle(), info, audio, control);

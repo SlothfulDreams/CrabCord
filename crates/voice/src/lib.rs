@@ -19,4 +19,5 @@ mod video_worker;
 pub use capture::VideoSource;
 pub use connection::{VoiceConnection, VoiceEvent, VoiceInfo};
 pub use error::VoiceError;
+pub use simulcast::VideoQuality;
 pub use video::{BgraFrame, VideoFrame};

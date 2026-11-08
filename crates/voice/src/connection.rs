@@ -19,7 +19,7 @@ use crate::capture::{self, Capture, VideoSource};
 use crate::dave::{self, Dave, Outgoing};
 use crate::discovery;
 use crate::rtp::{self, Mode, Transport};
-use crate::simulcast::{self, Layer};
+use crate::simulcast::{self, Layer, VideoQuality};
 use crate::video::{self, BgraFrame, Depacketizer, VideoEncoder, VideoFrame};
 use crate::video_worker::{self, Decoder, Encoded, LayerControl, LayerEncoder};
 
@@ -52,6 +52,7 @@ pub struct VoiceInfo {
     /// A Go Live stream's connection rather than a call's: its video is a
     /// screen share.
     pub go_live: bool,
+    pub quality: VideoQuality,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -280,7 +281,7 @@ async fn handshake(info: &VoiceInfo, dave: &mut Dave) -> Result<Handshake, Voice
 
     let ready = expect(&mut socket, op::READY, dave).await?;
     let ssrc = ready["ssrc"].as_u64().unwrap_or(0) as u32;
-    let layers = simulcast::assigned(&ready, info.go_live, ssrc);
+    let layers = simulcast::assigned(&ready, info.go_live, ssrc, info.quality);
     let modes: Vec<String> = serde_json::from_value(ready["modes"].clone()).unwrap_or_default();
     let mode = Mode::choose(&modes).ok_or(VoiceError::NoEncryptionMode)?;
     let server: SocketAddr = format!(
@@ -495,7 +496,7 @@ async fn run(
                         // Two frames of slack; capture drops frames the
                         // encoder can't keep up with.
                         let (captured_tx, captured) = mpsc::channel(2);
-                        let started = match start_video(source, &layers, captured_tx).await {
+                        let started = match start_video(source, info.quality, &layers, captured_tx).await {
                             Ok((capture, encoders)) => outgoing_video.start(capture, encoders, captured),
                             Err(err) => Err(err),
                         };
@@ -652,15 +653,15 @@ async fn run(
 /// Opens the capture source and an encoder for each layer.
 async fn start_video(
     source: VideoSource,
+    quality: VideoQuality,
     layers: &[Layer],
     frames: mpsc::Sender<VideoFrame>,
 ) -> Result<(Capture, Vec<VideoEncoder>), VoiceError> {
     let capture =
-        tokio::task::spawn_blocking(move || capture::start(source, simulcast::FPS, frames))
-            .await??;
+        tokio::task::spawn_blocking(move || capture::start(source, quality, frames)).await??;
     let encoders = layers
         .iter()
-        .map(|layer| VideoEncoder::new(layer.bitrate, simulcast::FPS as f32))
+        .map(|layer| VideoEncoder::new(layer.bitrate, layer.fps as f32))
         .collect::<Result<_, _>>()?;
     Ok((capture, encoders))
 }

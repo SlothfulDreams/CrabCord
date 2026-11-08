@@ -18,6 +18,7 @@ use gpui_kit::*;
 use super::avatar::decorated_avatar;
 use super::tip;
 use crate::session::Session;
+use crate::settings::{AppSettings, StreamQuality};
 use crate::theme::palette;
 use crate::voice::VoiceStatus;
 
@@ -258,11 +259,50 @@ fn go_live_button(session: &Entity<Session>, live: bool) -> AnyElement {
         .ghost()
         .icon(Icon::new(IconName::Monitor))
         .tooltip("Go Live")
-        .dropdown_menu_with_anchor(Anchor::BottomRight, move |mut menu, _, _| {
+        .dropdown_menu_with_anchor(Anchor::BottomRight, move |mut menu, _, cx| {
             let screens = crabcord_voice::capture::screens();
             if screens.is_empty() {
                 return menu.item(PopupMenuItem::new("No screens found").disabled(true));
             }
+            // Stream quality, which needs Nitro above 720p and 30 FPS.
+            let nitro = session.read(cx).has_nitro();
+            let current = AppSettings::get(cx).stream_quality;
+            menu = menu.label("RESOLUTION");
+            for resolution in StreamQuality::RESOLUTIONS {
+                let quality = StreamQuality {
+                    resolution,
+                    ..current
+                };
+                let quality = if quality.allowed(nitro) {
+                    quality
+                } else {
+                    StreamQuality {
+                        resolution,
+                        fps: 30,
+                    }
+                };
+                menu = menu.item(
+                    PopupMenuItem::new(StreamQuality::resolution_label(resolution))
+                        .checked(current.resolution == resolution)
+                        .disabled(!quality.allowed(nitro))
+                        .on_click(move |_, _, cx| {
+                            AppSettings::update(cx, |s| s.stream_quality = quality)
+                        }),
+                );
+            }
+            menu = menu.separator().label("FRAME RATE");
+            for fps in StreamQuality::FRAME_RATES {
+                let quality = StreamQuality { fps, ..current };
+                menu = menu.item(
+                    PopupMenuItem::new(format!("{fps} FPS"))
+                        .checked(current.fps == fps)
+                        .disabled(!quality.allowed(nitro))
+                        .on_click(move |_, _, cx| {
+                            AppSettings::update(cx, |s| s.stream_quality = quality)
+                        }),
+                );
+            }
+            menu = menu.separator();
             for screen in screens {
                 let session = session.clone();
                 let source = screen.source;

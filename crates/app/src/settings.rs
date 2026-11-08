@@ -185,8 +185,60 @@ pub struct AppSettings {
     pub spellcheck: bool,
     /// Read /tts messages aloud in the open channel, and allow sending them.
     pub tts: bool,
+    pub stream_quality: StreamQuality,
     /// Words added to the dictionary, lowercase.
     pub dictionary: Vec<String>,
+}
+
+/// The resolution and frame rate a Go Live stream is sent at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StreamQuality {
+    /// Frame height: 720, 1080 or 1440, or 0 for the screen's own size.
+    pub resolution: u32,
+    pub fps: u32,
+}
+
+impl Default for StreamQuality {
+    fn default() -> Self {
+        Self {
+            resolution: 720,
+            fps: 30,
+        }
+    }
+}
+
+impl StreamQuality {
+    pub const RESOLUTIONS: [u32; 4] = [720, 1080, 1440, 0];
+    pub const FRAME_RATES: [u32; 3] = [15, 30, 60];
+
+    /// Without Nitro, Discord streams at up to 720p and 30 frames a second.
+    pub fn allowed(self, nitro: bool) -> bool {
+        nitro || (self.resolution == 720 && self.fps <= 30)
+    }
+
+    pub fn resolution_label(resolution: u32) -> String {
+        match resolution {
+            0 => "Source".to_owned(),
+            height => format!("{height}p"),
+        }
+    }
+
+    /// The quality to send at, falling back to the default when this one
+    /// needs Nitro the account doesn't have.
+    pub fn video(self, nitro: bool) -> crabcord_voice::VideoQuality {
+        let quality = if self.allowed(nitro) {
+            self
+        } else {
+            Self::default()
+        };
+        let (width, height) = match quality.resolution {
+            // Big enough for any screen up to 4K.
+            0 => (3840, 2160),
+            height => (height * 16 / 9, height),
+        };
+        crabcord_voice::VideoQuality::new(width, height, quality.fps)
+    }
 }
 
 /// What Streamer Mode hides or silences while it's on.
@@ -237,6 +289,7 @@ impl Default for AppSettings {
             streamer: StreamerOptions::default(),
             spellcheck: true,
             tts: true,
+            stream_quality: StreamQuality::default(),
             dictionary: Vec::new(),
         }
     }
@@ -338,6 +391,24 @@ mod tests {
         assert_eq!(settings.theme, super::ThemeChoice::Light);
         assert!(settings.desktop_notifications);
         assert_eq!(settings.input_volume, 1.0);
+    }
+
+    #[test]
+    fn streams_need_nitro_above_720p30() {
+        use super::StreamQuality;
+        let hd = StreamQuality {
+            resolution: 1080,
+            fps: 60,
+        };
+        assert_eq!(hd.video(true).max_height, 1080);
+        assert_eq!(hd.video(true).fps, 60);
+        assert_eq!(hd.video(false), StreamQuality::default().video(false));
+        let slow = StreamQuality {
+            resolution: 720,
+            fps: 15,
+        };
+        assert!(slow.allowed(false));
+        assert_eq!(slow.video(false).max_width, 1280);
     }
 
     #[test]
