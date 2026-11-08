@@ -2833,6 +2833,11 @@ impl ChatView {
         {
             return self.render_recording(recorder.seconds(), cx);
         }
+        let can_poll = self
+            .store(cx)
+            .permissions_in(self.channel)
+            .contains(Permissions::SEND_POLLS)
+            && self.editing.is_none();
         let can_record = self
             .store(cx)
             .permissions_in(self.channel)
@@ -2907,6 +2912,20 @@ impl ChatView {
                             .tooltip(tip("Upload a File"))
                             .on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))),
                     )
+                    .when(can_poll, |s| {
+                        s.child(
+                            composer_button("create-poll", IconName::ChartBar)
+                                .tooltip(tip("Create Poll"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    super::poll::open_create_poll(
+                                        this.session.clone(),
+                                        this.channel,
+                                        window,
+                                        cx,
+                                    )
+                                })),
+                        )
+                    })
                     .capture_action(Self::composer_key_listener::<input::MoveUp>(
                         ComposerKey::Up,
                         cx,

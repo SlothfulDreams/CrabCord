@@ -1092,6 +1092,8 @@ pub struct CreateMessage {
     pub sticker_ids: Vec<Snowflake>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<AttachmentMeta>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub poll: Option<serde_json::Value>,
     #[serde(skip)]
     pub files: Vec<UploadFile>,
 }
@@ -1122,6 +1124,27 @@ impl CreateMessage {
             content_type: None,
         });
         self
+    }
+
+    /// A poll, as the web client makes one: an empty message with the
+    /// question, text answers, how many hours it runs, and whether more
+    /// than one answer may be picked.
+    pub fn poll(question: &str, answers: &[String], hours: u32, multiselect: bool) -> Self {
+        let answers: Vec<serde_json::Value> = answers
+            .iter()
+            .map(|text| serde_json::json!({ "poll_media": { "text": text.trim() } }))
+            .collect();
+        Self {
+            nonce: Some(Snowflake::nonce().to_string()),
+            poll: Some(serde_json::json!({
+                "question": { "text": question.trim() },
+                "answers": answers,
+                "allow_multiselect": multiselect,
+                "duration": hours,
+                "layout_type": 1,
+            })),
+            ..Default::default()
+        }
     }
 
     /// Forwards `message` from `channel` (in `guild`, if any), as the web
@@ -1206,6 +1229,28 @@ mod tests {
         assert_eq!(json["content"], "hi");
         assert_eq!(json["attachments"][0]["filename"], "SPOILER_a.png");
         assert!(json.get("files").is_none());
+    }
+
+    #[test]
+    fn polls_send_their_question_answers_and_duration() {
+        let msg = CreateMessage::poll(" Lunch? ", &["Tacos".into(), "Crab".into()], 24, false);
+        let json = serde_json::to_value(&msg).unwrap();
+        assert_eq!(
+            (json["content"].clone(), json["poll"].clone()),
+            (
+                serde_json::json!(""),
+                serde_json::json!({
+                    "question": { "text": "Lunch?" },
+                    "answers": [
+                        { "poll_media": { "text": "Tacos" } },
+                        { "poll_media": { "text": "Crab" } },
+                    ],
+                    "allow_multiselect": false,
+                    "duration": 24,
+                    "layout_type": 1,
+                })
+            )
+        );
     }
 
     #[test]

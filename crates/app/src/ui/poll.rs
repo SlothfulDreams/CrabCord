@@ -2,19 +2,25 @@
 //! Vote; results show once you've voted, chosen to see them, or the poll
 //! has closed.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use chrono::{DateTime, Utc};
 use crabcord_api::Snowflake;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Disableable as _, Icon, Sizable as _};
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::dialog::DialogFooter;
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::{Disableable as _, Icon, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde_json::Value;
 
 use super::format_count;
+use crate::session::Session;
 use crate::theme::palette;
+use crabcord_api::CreateMessage;
 
 /// What a chat needs to let you vote; pins and search show polls without it.
 pub struct PollActions {
@@ -268,6 +274,159 @@ fn time_left(left: chrono::TimeDelta) -> String {
     } else {
         format!("{}m left", left.num_minutes().max(1))
     }
+}
+
+/// How long a new poll can run, as Discord offers: (label, hours).
+const DURATIONS: [(&str, u32); 7] = [
+    ("1 hour", 1),
+    ("4 hours", 4),
+    ("8 hours", 8),
+    ("24 hours", 24),
+    ("3 days", 72),
+    ("1 week", 168),
+    ("2 weeks", 336),
+];
+const MAX_ANSWERS: usize = 10;
+const QUESTION_LENGTH: usize = 300;
+const ANSWER_LENGTH: usize = 55;
+
+/// The poll being written in the Create Poll dialog.
+struct Draft {
+    question: Entity<InputState>,
+    answers: Vec<Entity<InputState>>,
+    hours: u32,
+    multiselect: bool,
+}
+
+fn answer_input(window: &mut Window, cx: &mut App) -> Entity<InputState> {
+    cx.new(|cx| {
+        InputState::new(window, cx)
+            .placeholder("Type your answer")
+            .validate(|text, _| text.chars().count() <= ANSWER_LENGTH)
+    })
+}
+
+/// Opens the Create Poll dialog for `channel`.
+pub fn open_create_poll(
+    session: Entity<Session>,
+    channel: Snowflake,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let question = cx.new(|cx| {
+        InputState::new(window, cx)
+            .placeholder("What question do you want to ask?")
+            .validate(|text, _| text.chars().count() <= QUESTION_LENGTH)
+    });
+    question.read(cx).focus_handle(cx).focus(window, cx);
+    let draft = Rc::new(RefCell::new(Draft {
+        question,
+        answers: vec![answer_input(window, cx), answer_input(window, cx)],
+        hours: 24,
+        multiselect: false,
+    }));
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let palette = palette();
+        let state = draft.borrow();
+        let label = |text: &'static str| {
+            div()
+                .text_xs()
+                .font_weight(FontWeight::BOLD)
+                .text_color(palette.text_muted)
+                .child(text)
+        };
+        let durations = DURATIONS.iter().map(|&(name, hours)| {
+            let draft = draft.clone();
+            Button::new(SharedString::from(format!("poll-hours-{hours}")))
+                .small()
+                .label(name)
+                .when(state.hours == hours, |b| b.primary())
+                .when(state.hours != hours, |b| b.ghost())
+                .on_click(move |_, window, _| {
+                    draft.borrow_mut().hours = hours;
+                    window.refresh();
+                })
+        });
+        let can_add = state.answers.len() < MAX_ANSWERS;
+        let ready = !state.question.read(cx).value().trim().is_empty()
+            && state
+                .answers
+                .iter()
+                .any(|a| !a.read(cx).value().trim().is_empty());
+        let (add_draft, multi_draft, post_draft) = (draft.clone(), draft.clone(), draft.clone());
+        let session = session.clone();
+        dialog
+            .w(px(480.))
+            .title("Create a Poll")
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(label("QUESTION"))
+                    .child(Input::new(&state.question))
+                    .child(label("ANSWERS"))
+                    .children(state.answers.iter().map(Input::new))
+                    .when(can_add, |s| {
+                        s.child(
+                            Button::new("poll-add-answer")
+                                .small()
+                                .ghost()
+                                .icon(Icon::new(IconName::Plus))
+                                .label("Add Answer")
+                                .on_click(move |_, window, cx| {
+                                    let input = answer_input(window, cx);
+                                    add_draft.borrow_mut().answers.push(input);
+                                    window.refresh();
+                                }),
+                        )
+                    })
+                    .child(label("DURATION"))
+                    .child(div().flex().flex_wrap().gap_1().children(durations))
+                    .child(
+                        Checkbox::new("poll-multiselect")
+                            .label("Allow multiple answers")
+                            .checked(state.multiselect)
+                            .on_click(move |checked, window, _| {
+                                multi_draft.borrow_mut().multiselect = *checked;
+                                window.refresh();
+                            }),
+                    ),
+            )
+            .footer(
+                DialogFooter::new()
+                    .child(
+                        Button::new("poll-cancel")
+                            .ghost()
+                            .label("Cancel")
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        Button::new("poll-post")
+                            .primary()
+                            .label("Post")
+                            .disabled(!ready)
+                            .on_click(move |_, window, cx| {
+                                let draft = post_draft.borrow();
+                                let question = draft.question.read(cx).value().to_string();
+                                let answers: Vec<String> = draft
+                                    .answers
+                                    .iter()
+                                    .map(|a| a.read(cx).value().trim().to_owned())
+                                    .filter(|a| !a.is_empty())
+                                    .collect();
+                                let poll = CreateMessage::poll(
+                                    &question,
+                                    &answers,
+                                    draft.hours,
+                                    draft.multiselect,
+                                );
+                                session.update(cx, |s, cx| s.send_message(channel, poll, cx));
+                                window.close_dialog(cx);
+                            }),
+                    ),
+            )
+    });
 }
 
 #[cfg(test)]
