@@ -1,8 +1,9 @@
-//! Settings → Profiles: your display name, avatar, pronouns and bio.
+//! Settings → Profiles: your display name, avatar, banner, pronouns and bio.
 
 use crabcord_gateway::Event;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -18,9 +19,30 @@ pub struct ProfileEditor {
     bio: Entity<TextareaState>,
     /// A new avatar picked but not saved, as a data URI.
     avatar: Option<String>,
+    /// The banner as loaded (its hash), and a change not yet saved.
+    banner: Option<String>,
+    new_banner: Option<BannerChange>,
+    /// The banner colour shown when there's no banner picture.
+    accent: Entity<ColorPickerState>,
+    loaded_accent: Option<u32>,
+    _accent: Subscription,
     /// What was loaded, to send only what changed.
     loaded: (String, String, String),
     saving: bool,
+}
+
+#[derive(Clone)]
+enum BannerChange {
+    /// A data URI.
+    Picked(String),
+    Removed,
+}
+
+/// A colour as Discord stores it: 0xRRGGBB.
+fn to_rgb(color: Hsla) -> u32 {
+    let rgba = color.to_rgb();
+    let channel = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
+    channel(rgba.r) << 16 | channel(rgba.g) << 8 | channel(rgba.b)
 }
 
 impl ProfileEditor {
@@ -39,12 +61,18 @@ impl ProfileEditor {
                 .auto_grow(3, 8)
                 .placeholder("Tell everyone a bit about yourself")
         });
+        let accent = cx.new(|cx| ColorPickerState::new(window, cx));
         let this = Self {
             session,
             display_name,
             pronouns,
             bio,
             avatar: None,
+            banner: None,
+            new_banner: None,
+            _accent: cx.subscribe(&accent, |_, _, _: &ColorPickerEvent, cx| cx.notify()),
+            accent,
+            loaded_accent: None,
             loaded: (name, String::new(), String::new()),
             saving: false,
         };
@@ -66,7 +94,15 @@ impl ProfileEditor {
                 meta.bio.unwrap_or_default(),
                 meta.pronouns.unwrap_or_default(),
             );
+            let (banner, accent) = (meta.banner, meta.accent_color);
             this.update_in(cx, |this, window, cx| {
+                this.banner = banner;
+                this.loaded_accent = accent;
+                if let Some(color) = accent {
+                    this.accent.update(cx, |picker, cx| {
+                        picker.set_value(crate::theme::hex(color), window, cx)
+                    });
+                }
                 this.bio
                     .update(cx, |input, cx| input.set_value(bio.clone(), window, cx));
                 this.pronouns.update(cx, |input, cx| {
@@ -95,8 +131,22 @@ impl ProfileEditor {
         .detach();
     }
 
+    fn pick_banner(&mut self, cx: &mut Context<Self>) {
+        let picked = super::pick_image(cx);
+        cx.spawn(async move |this, cx| {
+            if let Some((image, _)) = picked.await {
+                this.update(cx, |this, cx| {
+                    this.new_banner = Some(BannerChange::Picked(image));
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
     /// Saves what changed: the account part (name, avatar) and the profile
-    /// part (pronouns, bio) go to different places.
+    /// part (pronouns, bio, banner) go to different places.
     fn save(&mut self, cx: &mut Context<Self>) {
         let name = self.display_name.read(cx).value().trim().to_owned();
         let pronouns = self.pronouns.read(cx).value().trim().to_owned();
@@ -114,6 +164,21 @@ impl ProfileEditor {
         }
         if bio != self.loaded.2 {
             profile.insert("bio".into(), serde_json::json!(bio));
+        }
+        match self.new_banner.take() {
+            Some(BannerChange::Picked(image)) => {
+                profile.insert("banner".into(), serde_json::json!(image));
+            }
+            Some(BannerChange::Removed) => {
+                profile.insert("banner".into(), serde_json::Value::Null);
+                self.banner = None;
+            }
+            None => {}
+        }
+        let accent = self.accent.read(cx).value().map(to_rgb);
+        if accent != self.loaded_accent {
+            profile.insert("accent_color".into(), serde_json::json!(accent));
+            self.loaded_accent = accent;
         }
         self.loaded = (name, pronouns, bio);
         self.saving = true;
@@ -171,6 +236,27 @@ impl Render for ProfileEditor {
             .map(|me| me.user.avatar_url(160))
             .unwrap_or_default();
         let shown = self.avatar.clone().unwrap_or(current);
+        let me = self.session.read(cx).store.me.as_ref();
+        let nitro = self.session.read(cx).has_nitro();
+        let banner_image = match &self.new_banner {
+            Some(BannerChange::Picked(image)) => Some(image.clone()),
+            Some(BannerChange::Removed) => None,
+            None => self
+                .banner
+                .as_ref()
+                .zip(me)
+                .map(|(hash, me)| crabcord_api::cdn::user_banner(me.user.id, hash, 600, false)),
+        };
+        let accent = self.accent.read(cx).value().unwrap_or(palette.accent);
+        let banner = div()
+            .h(px(100.))
+            .w_full()
+            .rounded_lg()
+            .overflow_hidden()
+            .bg(accent)
+            .when_some(banner_image.clone(), |s, image| {
+                s.child(img(image).size_full().object_fit(ObjectFit::Cover))
+            });
         div()
             .flex()
             .flex_col()
@@ -188,6 +274,42 @@ impl Render for ProfileEditor {
                             .secondary()
                             .label("Change Avatar")
                             .on_click(cx.listener(|this, _, _, cx| this.pick_avatar(cx))),
+                    ),
+            )
+            .child(label("BANNER"))
+            .child(banner)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Button::new("change-banner")
+                            .secondary()
+                            .label("Change Banner")
+                            .disabled(!nitro)
+                            .tooltip(if nitro {
+                                "Upload a picture for your banner"
+                            } else {
+                                "Banner pictures need Nitro"
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| this.pick_banner(cx))),
+                    )
+                    .when(banner_image.is_some(), |s| {
+                        s.child(
+                            Button::new("remove-banner")
+                                .ghost()
+                                .label("Remove Banner")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.new_banner = Some(BannerChange::Removed);
+                                    cx.notify();
+                                })),
+                        )
+                    })
+                    .child(
+                        div()
+                            .text_sm()
+                            .child(ColorPicker::new(&self.accent).label("Banner Color")),
                     ),
             )
             .child(label("DISPLAY NAME"))
@@ -215,5 +337,17 @@ impl Render for ProfileEditor {
                         .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
                 ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::to_rgb;
+
+    #[test]
+    fn colours_round_trip_as_discord_stores_them() {
+        for color in [0x5865f2, 0x000000, 0xffffff, 0xed4245] {
+            assert_eq!(to_rgb(crate::theme::hex(color)), color);
+        }
     }
 }
