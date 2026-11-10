@@ -2094,28 +2094,14 @@ impl Session {
         });
     }
 
-    /// Changes your password, then keeps the new token it returns.
-    pub fn change_password(&mut self, current: String, new: String, cx: &mut Context<Self>) {
-        let client = self.client.clone();
-        let me = self.store.my_id();
-        cx.spawn(async move |this, cx| {
-            let token = on_tokio(async move { client.change_password(&current, &new).await }).await;
-            this.update(cx, |_, cx| match token {
-                Ok(token) => {
-                    if !token.is_empty()
-                        && let Err(err) = crate::accounts::Accounts::load().update_token(me, &token)
-                    {
-                        tracing::warn!("couldn't store the new token: {err}");
-                    }
-                    cx.emit(SessionEvent::Notice("Password changed".into()));
-                }
-                Err(err) => cx.emit(SessionEvent::Error(
-                    format!("Couldn't change your password: {err}").into(),
-                )),
-            })
-            .ok();
-        })
-        .detach();
+    /// Keeps the client's current token for next time; changing your
+    /// password, email or two-factor replaces it.
+    pub fn save_token(&self) {
+        let token = self.client.token();
+        if let Err(err) = crate::accounts::Accounts::load().update_token(self.store.my_id(), &token)
+        {
+            tracing::warn!("couldn't store the new token: {err}");
+        }
     }
 
     /// Creates a server; it shows up in the rail when the gateway sends it.

@@ -264,20 +264,59 @@ impl SettingsView {
                     )),
             )
             .child({
-                let session = self.session.clone();
-                div().flex().gap_2().child(
-                    Button::new("change-password")
-                        .primary()
-                        .label("Change Password")
-                        .on_click(move |_, window, cx| {
-                            super::account_pages::open_change_password(session.clone(), window, cx)
-                        }),
-                )
+                let (password, email, totp) = (
+                    self.session.clone(),
+                    self.session.clone(),
+                    self.session.clone(),
+                );
+                let mfa_on = me.mfa_enabled;
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(
+                        Button::new("change-password")
+                            .primary()
+                            .label("Change Password")
+                            .on_click(move |_, window, cx| {
+                                super::account_pages::open_change_password(
+                                    password.clone(),
+                                    window,
+                                    cx,
+                                )
+                            }),
+                    )
+                    .child(
+                        Button::new("change-email")
+                            .secondary()
+                            .label("Change Email")
+                            .on_click(move |_, window, cx| {
+                                super::security::open_change_email(email.clone(), window, cx)
+                            }),
+                    )
+                    .child(
+                        Button::new("toggle-totp")
+                            .map(|b| if mfa_on { b.danger() } else { b.secondary() })
+                            .label(if mfa_on {
+                                "Remove Authenticator App"
+                            } else {
+                                "Enable Authenticator App"
+                            })
+                            .on_click(move |_, window, cx| {
+                                if mfa_on {
+                                    super::security::disable_totp(totp.clone(), window, cx)
+                                } else {
+                                    super::security::open_enable_totp(totp.clone(), window, cx)
+                                }
+                            }),
+                    )
             })
-            .child(div().text_sm().text_color(palette.text_faint).child(
-                "Your username, email and two-factor authentication are changed on Discord in \
-                     your browser (User Settings → My Account).",
-            ))
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(palette.text_faint)
+                    .child("Changing your username opens Discord in your browser."),
+            )
             .child(
                 div().flex().gap_2().child(
                     Button::new("open-account-web")

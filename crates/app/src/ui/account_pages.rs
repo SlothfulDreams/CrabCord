@@ -90,8 +90,8 @@ pub fn open_change_password(session: Entity<Session>, window: &mut Window, cx: &
                                     return;
                                 }
                                 let (now, wanted) = (now.clone(), wanted.clone());
-                                session.update(cx, |s, cx| s.change_password(now, wanted, cx));
                                 window.close_dialog(cx);
+                                super::security::change_password(&session, now, wanted, window, cx);
                             }),
                     ),
             )

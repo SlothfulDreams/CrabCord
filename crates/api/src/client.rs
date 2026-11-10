@@ -114,6 +114,18 @@ impl Client {
     }
 
     async fn request_raw(&self, method: Method, path: &str, body: Body) -> Result<Vec<u8>> {
+        self.request_raw_with_mfa(method, path, body, None).await
+    }
+
+    /// Sends a request, with an MFA verification token from
+    /// [`Self::finish_mfa`] if one is given.
+    async fn request_raw_with_mfa(
+        &self,
+        method: Method,
+        path: &str,
+        body: Body,
+        mfa: Option<&str>,
+    ) -> Result<Vec<u8>> {
         let route = route_key(&method, path);
         // A POST that failed after reaching Discord may still have been
         // applied (a message or forum post created), so only requests that
@@ -136,6 +148,9 @@ impl Client {
             if !matches!(method, Method::GET | Method::HEAD) {
                 builder = builder.header(header::ORIGIN, "https://discord.com");
             }
+            if let Some(mfa) = mfa {
+                builder = builder.header("x-discord-mfa-authorization", mfa);
+            }
             builder = match &body {
                 Body::None => builder,
                 Body::Json(json) => builder.json(json),
@@ -156,7 +171,13 @@ impl Client {
             self.inner.limiter.update(&route, response.headers());
             let status = response.status();
             if status == StatusCode::UNAUTHORIZED {
-                return Err(Error::Unauthorized);
+                // A request needing MFA is refused with 401 too, but that
+                // doesn't mean the token is bad.
+                let bytes = response.bytes().await?;
+                return Err(match crate::error::MfaChallenge::parse(&bytes) {
+                    Some(challenge) => Error::MfaRequired(challenge),
+                    None => Error::Unauthorized,
+                });
             }
             let retry_after_header = response
                 .headers()
@@ -530,19 +551,131 @@ impl Client {
     }
 
     /// Changes your password; returns the new token, which replaces the old.
-    pub async fn change_password(&self, current: &str, new: &str) -> Result<String> {
-        let body: serde_json::Value = self
-            .send_json(
-                Method::PATCH,
-                "/users/@me",
-                serde_json::json!({ "password": current, "new_password": new }),
-            )
+    pub async fn change_password(
+        &self,
+        current: &str,
+        new: &str,
+        mfa: Option<&str>,
+    ) -> Result<String> {
+        let body = serde_json::json!({ "password": current, "new_password": new });
+        let reply = self
+            .send_with_mfa(Method::PATCH, "/users/@me", body, mfa)
             .await?;
-        let token = body["token"].as_str().unwrap_or_default().to_owned();
+        Ok(self.adopt_token(&reply))
+    }
+
+    /// Sends a JSON request that may need MFA, returning the reply.
+    async fn send_with_mfa(
+        &self,
+        method: Method,
+        path: &str,
+        body: serde_json::Value,
+        mfa: Option<&str>,
+    ) -> Result<serde_json::Value> {
+        let bytes = self
+            .request_raw_with_mfa(method, path, Body::Json(body), mfa)
+            .await?;
+        if bytes.is_empty() {
+            return Ok(serde_json::Value::Null);
+        }
+        Ok(serde_json::from_slice(&bytes)?)
+    }
+
+    /// Switches to the new token in a reply (account changes replace it),
+    /// returning it, or "" if there isn't one.
+    fn adopt_token(&self, reply: &serde_json::Value) -> String {
+        let token = reply["token"].as_str().unwrap_or_default().to_owned();
         if !token.is_empty() {
             self.set_token(token.clone());
         }
-        Ok(token)
+        token
+    }
+
+    /// Answers an MFA challenge with a password or code; the token it
+    /// returns lets the refused request through for five minutes.
+    pub async fn finish_mfa(&self, ticket: &str, method: &str, data: &str) -> Result<String> {
+        let reply: serde_json::Value = self
+            .send_json(
+                Method::POST,
+                "/mfa/finish",
+                serde_json::json!({ "ticket": ticket, "mfa_type": method, "data": data }),
+            )
+            .await?;
+        Ok(reply["token"].as_str().unwrap_or_default().to_owned())
+    }
+
+    /// Emails a code to your current address, the first step of changing it.
+    pub async fn send_email_code(&self) -> Result<()> {
+        self.send_empty(Method::PUT, "/users/@me/email").await
+    }
+
+    /// Checks the emailed code; returns the token that allows the change.
+    pub async fn verify_email_code(&self, code: &str) -> Result<String> {
+        let reply: serde_json::Value = self
+            .send_json(
+                Method::POST,
+                "/users/@me/email/verify-code",
+                serde_json::json!({ "code": code }),
+            )
+            .await?;
+        Ok(reply["token"].as_str().unwrap_or_default().to_owned())
+    }
+
+    /// Changes your email; returns the new auth token, if any.
+    pub async fn change_email(
+        &self,
+        email: &str,
+        email_token: &str,
+        password: &str,
+        mfa: Option<&str>,
+    ) -> Result<String> {
+        let body = serde_json::json!({
+            "email": email,
+            "email_token": email_token,
+            "password": password,
+        });
+        let reply = self
+            .send_with_mfa(Method::PATCH, "/users/@me", body, mfa)
+            .await?;
+        Ok(self.adopt_token(&reply))
+    }
+
+    /// Turns on two-factor with an authenticator app's `secret`, checked
+    /// with a `code` from it. Returns the backup codes.
+    pub async fn enable_totp(
+        &self,
+        secret: &str,
+        code: &str,
+        mfa: Option<&str>,
+    ) -> Result<Vec<String>> {
+        let body = serde_json::json!({ "secret": secret, "code": code });
+        let reply = self
+            .send_with_mfa(Method::POST, "/users/@me/mfa/totp/enable", body, mfa)
+            .await?;
+        self.adopt_token(&reply);
+        Ok(reply["backup_codes"]
+            .as_array()
+            .map(|codes| {
+                codes
+                    .iter()
+                    .filter_map(|c| Some(c["code"].as_str()?.to_owned()))
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    /// Turns two-factor off.
+    pub async fn disable_totp(&self, mfa: Option<&str>) -> Result<()> {
+        let reply = self
+            .send_with_mfa(
+                Method::POST,
+                "/users/@me/mfa/totp/disable",
+                serde_json::json!({}),
+                mfa,
+            )
+            .await?;
+        self.adopt_token(&reply);
+        Ok(())
     }
 
     /// Your linked accounts: Steam, Spotify, GitHub and the like.
