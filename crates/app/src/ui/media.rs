@@ -43,6 +43,8 @@ enum Source {
     Uri(SharedUri),
     /// A Lottie sticker's URL and the pixel size to draw it at.
     Lottie((String, u16)),
+    /// An animated PNG's URL and the pixel size to draw it at.
+    Apng(crate::apng::Source),
 }
 
 /// A possibly animated image, styled like a `div`: give it a size, and
@@ -71,6 +73,17 @@ pub fn lottie(url: String, size: u16) -> Media {
         div: div(),
         source: Source::Lottie((url, size)),
         fit: ObjectFit::Contain,
+        placeholder: None,
+    }
+}
+
+/// An animated PNG from `url`, decoded at `size` pixels, resting `rest`
+/// milliseconds between plays.
+pub fn apng(url: String, size: (u32, u32), rest: u32) -> Media {
+    Media {
+        div: div(),
+        source: Source::Apng((url, size, rest)),
+        fit: ObjectFit::Fill,
         placeholder: None,
     }
 }
@@ -141,6 +154,7 @@ fn paint(
             cache.update(cx, |cache, cx| cache.load(&resource, window, cx))
         }
         Source::Lottie(sticker) => crate::lottie::use_sticker(sticker, window, cx),
+        Source::Apng(source) => crate::apng::use_apng(source, window, cx),
     };
     let image = match image {
         Some(Ok(image)) => image,

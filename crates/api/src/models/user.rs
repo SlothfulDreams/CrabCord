@@ -121,6 +121,90 @@ pub struct ProfileMetadata {
     pub banner: Option<String>,
     pub pronouns: Option<String>,
     pub theme_colors: Option<Vec<u32>>,
+    /// Profile effects, frames and the like the user has on.
+    pub collectibles: Vec<Collectible>,
+    /// The older way a profile effect was given.
+    pub profile_effect: Option<ProfileEffectRef>,
+}
+
+impl ProfileMetadata {
+    /// The SKU of the profile effect the user has on, if any.
+    pub fn profile_effect_sku(&self) -> Option<Snowflake> {
+        self.collectibles
+            .iter()
+            .find(|c| c.is_profile_effect())
+            .map(|c| c.sku_id)
+            .or_else(|| self.profile_effect.as_ref().map(|e| e.id))
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Collectible {
+    pub sku_id: Snowflake,
+    /// 1 or "profile_effect" for profile effects.
+    #[serde(rename = "type")]
+    pub kind: serde_json::Value,
+}
+
+impl Collectible {
+    fn is_profile_effect(&self) -> bool {
+        self.kind == 1 || self.kind == "profile_effect"
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProfileEffectRef {
+    #[serde(alias = "sku_id")]
+    pub id: Snowflake,
+}
+
+/// How a profile effect is drawn: animated pictures layered over the
+/// profile. Discord sends these fields in camelCase.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ProfileEffect {
+    pub accessibility_label: String,
+    pub static_frame_src: Option<String>,
+    pub effects: Vec<EffectLayer>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct EffectLayer {
+    /// An animated PNG.
+    pub src: String,
+    pub width: u32,
+    pub height: u32,
+    pub position: EffectPosition,
+    pub z_index: i32,
+    /// How long it rests between plays, in milliseconds.
+    pub loop_delay: u32,
+    /// Pictures to pick from instead of `src`, for variety.
+    pub randomized_sources: Vec<EffectSource>,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EffectPosition {
+    pub x: i32,
+    pub y: i32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EffectSource {
+    pub src: String,
+}
+
+/// The profile effect among a collectibles product's items.
+pub fn profile_effect_in(product: &serde_json::Value) -> Option<ProfileEffect> {
+    product["items"]
+        .as_array()?
+        .iter()
+        .find(|item| item["effects"].is_array())
+        .and_then(|item| serde_json::from_value(item.clone()).ok())
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -147,4 +231,48 @@ pub struct ProfileBadge {
     pub description: String,
     pub icon: String,
     pub link: Option<String>,
+}
+
+#[cfg(test)]
+mod effect_tests {
+    use super::{ProfileMetadata, profile_effect_in};
+    use crate::Snowflake;
+
+    #[test]
+    fn finds_the_profile_effect_a_user_has_on() {
+        let meta: ProfileMetadata = serde_json::from_value(serde_json::json!({
+            "collectibles": [
+                { "sku_id": "11", "type": 2 },
+                { "sku_id": "22", "type": 1, "expires_at": null }
+            ]
+        }))
+        .unwrap();
+        assert_eq!(meta.profile_effect_sku(), Some(Snowflake(22)));
+        let old: ProfileMetadata =
+            serde_json::from_value(serde_json::json!({ "profile_effect": { "sku_id": "33" } }))
+                .unwrap();
+        assert_eq!(old.profile_effect_sku(), Some(Snowflake(33)));
+    }
+
+    #[test]
+    fn reads_an_effect_from_its_product() {
+        let product = serde_json::json!({
+            "sku_id": "22",
+            "items": [{
+                "type": 1,
+                "accessibilityLabel": "Falling leaves",
+                "effects": [{
+                    "src": "https://cdn/leaves.png", "loop": true, "width": 450, "height": 880,
+                    "position": { "x": 0, "y": 0 }, "zIndex": 100,
+                    "randomizedSources": []
+                }]
+            }]
+        });
+        let effect = profile_effect_in(&product).unwrap();
+        assert_eq!(effect.accessibility_label, "Falling leaves");
+        assert_eq!(
+            (effect.effects[0].width, effect.effects[0].z_index),
+            (450, 100)
+        );
+    }
 }

@@ -17,11 +17,17 @@ use crabcord_store::Change;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 
+/// How wide the profile card is drawn.
+const CARD_WIDTH: f32 = 360.;
+
 pub struct ProfileCard {
     session: Entity<Session>,
     user: Snowflake,
     guild: Option<Snowflake>,
     profile: Option<UserProfile>,
+    /// The profile effect drawn over the card, once loaded.
+    effect: Option<crabcord_api::models::ProfileEffect>,
+    _effect: Option<Task<()>>,
     /// Your note on the user, once it has loaded.
     note: Option<Entity<InputState>>,
     _note_events: Option<Subscription>,
@@ -51,6 +57,7 @@ impl ProfileCard {
                                     session.remember_profile(user, guild, profile.clone())
                                 });
                                 this.profile = Some(profile);
+                                this.load_effect(cx);
                                 cx.notify();
                             })
                             .ok();
@@ -66,16 +73,79 @@ impl ProfileCard {
                 cx.notify();
             }
         });
-        Self {
+        let mut this = Self {
             session,
             user,
             guild,
             profile: cached,
+            effect: None,
+            _effect: None,
             note: None,
             _note_events: None,
             _session_events: session_events,
             _fetch: fetch,
-        }
+        };
+        this.load_effect(cx);
+        this
+    }
+
+    /// Fetches how the user's profile effect is drawn, if they have one.
+    fn load_effect(&mut self, cx: &mut Context<Self>) {
+        let Some(sku) = self
+            .profile
+            .as_ref()
+            .and_then(|p| p.user_profile.as_ref()?.profile_effect_sku())
+        else {
+            return;
+        };
+        let client = self.session.read(cx).client.clone();
+        self._effect = Some(cx.spawn(async move |this, cx| {
+            match on_tokio(async move { client.profile_effect(sku).await }).await {
+                Ok(effect) => {
+                    this.update(cx, |this, cx| {
+                        this.effect = effect;
+                        cx.notify();
+                    })
+                    .ok();
+                }
+                Err(err) => tracing::debug!("profile effect fetch failed: {err}"),
+            }
+        }));
+    }
+
+    /// The profile effect's layers, scaled to the card.
+    fn render_effect(&self) -> Option<AnyElement> {
+        let effect = self.effect.as_ref()?;
+        let widest = effect.effects.iter().map(|l| l.width).max()?;
+        let scale = CARD_WIDTH / widest.max(1) as f32;
+        let mut layers: Vec<_> = effect.effects.iter().collect();
+        layers.sort_by_key(|l| l.z_index);
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .overflow_hidden()
+                .children(layers.into_iter().map(|layer| {
+                    // A layer with several pictures picks one per user.
+                    let src = match layer.randomized_sources.len() {
+                        0 => layer.src.clone(),
+                        n => layer.randomized_sources[(self.user.0 % n as u64) as usize]
+                            .src
+                            .clone(),
+                    };
+                    let (width, height) = (layer.width as f32 * scale, layer.height as f32 * scale);
+                    let size = (width.round() as u32, height.round() as u32);
+                    super::media::apng(src, size, layer.loop_delay)
+                        .absolute()
+                        .left(px(layer.position.x as f32 * scale))
+                        .top(px(layer.position.y as f32 * scale))
+                        .w(px(width))
+                        .h(px(height))
+                }))
+                .into_any_element(),
+        )
     }
 
     /// The note field, made once the note has loaded. It saves when you
@@ -130,7 +200,7 @@ pub fn open_profile(
     let card = cx.new(|cx| ProfileCard::new(session, user, guild, cx));
     window.open_dialog(cx, move |dialog, _, cx| {
         dialog
-            .w(px(360.))
+            .w(px(CARD_WIDTH))
             .close_button(false)
             .p_0()
             .child(with_image_cache(card.clone(), cx))
@@ -229,7 +299,9 @@ impl Render for ProfileCard {
                 .child(title)
         };
 
+        let effect = self.render_effect();
         div()
+            .relative()
             .w_full()
             .rounded_lg()
             .overflow_hidden()
@@ -342,5 +414,6 @@ impl Render for ProfileCard {
                         )
                     }),
             )
+            .children(effect)
     }
 }

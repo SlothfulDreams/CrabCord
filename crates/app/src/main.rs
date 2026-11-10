@@ -1,5 +1,6 @@
 mod accounts;
 mod actions;
+mod apng;
 mod assets;
 mod build_number;
 mod global_ptt;

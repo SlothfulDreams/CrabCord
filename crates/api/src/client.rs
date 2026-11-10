@@ -232,6 +232,12 @@ impl Client {
         self.get("/users/@me").await
     }
 
+    /// How the profile effect sold as `sku` is drawn.
+    pub async fn profile_effect(&self, sku: Snowflake) -> Result<Option<ProfileEffect>> {
+        let product: serde_json::Value = self.get(&format!("/collectibles-products/{sku}")).await?;
+        Ok(crate::models::profile_effect_in(&product))
+    }
+
     pub async fn user_profile(
         &self,
         user: Snowflake,
