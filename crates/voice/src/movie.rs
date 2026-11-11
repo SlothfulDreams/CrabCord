@@ -42,15 +42,14 @@ enum Backend {
 
 impl Movie {
     pub fn open(bytes: Bytes) -> Result<Self, VoiceError> {
-        let fallback = bytes.clone();
-        match H264Movie::open(bytes) {
+        match H264Movie::open(bytes.clone()) {
             Ok(movie) => Ok(Self {
                 frame_time: movie.frame_time,
                 duration: movie.duration,
                 backend: Backend::H264(Box::new(movie)),
             }),
             Err(_) => {
-                let movie = crate::movie_ffmpeg::FfmpegMovie::open(&fallback.0)?;
+                let movie = crate::movie_ffmpeg::FfmpegMovie::open(&bytes.0)?;
                 Ok(Self {
                     frame_time: movie.frame_time,
                     duration: movie.duration,

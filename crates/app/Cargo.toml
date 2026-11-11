@@ -44,7 +44,7 @@ futures-util = "0.3.34"
 libc = "0.2.191"
 
 [features]
-# Encode camera and screen video on the GPU; needs FFmpeg's libraries.
+# Encode camera and screen video on the GPU.
 hardware-encoding = ["crabcord-voice/hardware-encoding"]
 
 [lints]

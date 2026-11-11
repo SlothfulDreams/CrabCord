@@ -31,7 +31,7 @@ tract-onnx = "0.23.10"
 
 [features]
 # Encode video on the GPU through FFmpeg (VAAPI, NVENC, Quick Sync,
-# VideoToolbox, AMF or Media Foundation). Needs FFmpeg's libraries.
+# VideoToolbox, AMF or Media Foundation).
 hardware-encoding = []
 
 [lints]
