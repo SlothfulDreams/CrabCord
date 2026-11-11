@@ -11,6 +11,8 @@ mod error;
 #[cfg(feature = "hardware-encoding")]
 mod hardware;
 pub mod movie;
+#[cfg(feature = "ffmpeg")]
+mod movie_ffmpeg;
 pub mod processing;
 pub mod recorder;
 pub mod rtp;

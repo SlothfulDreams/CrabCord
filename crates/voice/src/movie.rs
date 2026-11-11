@@ -1,6 +1,7 @@
-//! Video attachments played in chat: MP4 or MOV files with H.264 video,
-//! decoded a frame at a time with OpenH264. Their sound is decoded whole by
-//! [`crate::clip::decode_any`] and played alongside.
+//! Video attachments played in chat, decoded a frame at a time. MP4 and
+//! MOV files with H.264 video use OpenH264; with the `ffmpeg` feature,
+//! FFmpeg plays everything else (WebM, VP8, VP9, AV1, HEVC). Their sound is
+//! decoded whole by [`sound`] and played alongside.
 
 use std::io::Cursor;
 use std::sync::Arc;
@@ -16,9 +17,84 @@ use tokio::sync::mpsc;
 use crate::VoiceError;
 use crate::video::{BgraFrame, VideoFrame};
 
-/// An H.264 video track, read sample by sample.
+/// A downloaded video file, shared rather than copied.
+#[derive(Clone)]
+pub struct Bytes(pub Arc<Vec<u8>>);
+
+impl AsRef<[u8]> for Bytes {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+/// A video being played.
 pub struct Movie {
-    reader: Mp4Reader<Cursor<Vec<u8>>>,
+    backend: Backend,
+    /// How long each frame shows, on average.
+    pub frame_time: Duration,
+    pub duration: Duration,
+}
+
+enum Backend {
+    H264(Box<H264Movie>),
+    #[cfg(feature = "ffmpeg")]
+    Ffmpeg(crate::movie_ffmpeg::FfmpegMovie),
+}
+
+impl Movie {
+    pub fn open(bytes: Bytes) -> Result<Self, VoiceError> {
+        match H264Movie::open(bytes.clone()) {
+            Ok(movie) => Ok(Self {
+                frame_time: movie.frame_time,
+                duration: movie.duration,
+                backend: Backend::H264(Box::new(movie)),
+            }),
+            #[cfg(feature = "ffmpeg")]
+            Err(_) => {
+                let movie = crate::movie_ffmpeg::FfmpegMovie::open(&bytes.0)?;
+                Ok(Self {
+                    frame_time: movie.frame_time,
+                    duration: movie.duration,
+                    backend: Backend::Ffmpeg(movie),
+                })
+            }
+            #[cfg(not(feature = "ffmpeg"))]
+            Err(err) => {
+                drop(bytes);
+                Err(err)
+            }
+        }
+    }
+
+    /// The next frame in display order, or None at the end.
+    pub fn next_frame(&mut self) -> Option<VideoFrame> {
+        match &mut self.backend {
+            Backend::H264(movie) => movie.next_frame(),
+            #[cfg(feature = "ffmpeg")]
+            Backend::Ffmpeg(movie) => movie.next_frame(),
+        }
+    }
+}
+
+/// Whether videos other than H.264 in MP4 can be played.
+pub const PLAYS_ALL_FORMATS: bool = cfg!(feature = "ffmpeg");
+
+/// A video's sound as mono 48 kHz samples, if it has any that can be read.
+pub fn sound(bytes: &[u8]) -> Option<Vec<f32>> {
+    if let Ok(samples) = crate::clip::decode_any(bytes.to_vec()) {
+        return Some(samples);
+    }
+    #[cfg(feature = "ffmpeg")]
+    {
+        crate::movie_ffmpeg::sound(bytes)
+    }
+    #[cfg(not(feature = "ffmpeg"))]
+    None
+}
+
+/// An H.264 video track in MP4, read sample by sample.
+struct H264Movie {
+    reader: Mp4Reader<Cursor<Bytes>>,
     track: u32,
     samples: u32,
     next: u32,
@@ -34,12 +110,12 @@ pub struct Movie {
     ready: std::collections::VecDeque<VideoFrame>,
 }
 
-impl Movie {
-    pub fn open(bytes: Vec<u8>) -> Result<Self, VoiceError> {
+impl H264Movie {
+    fn open(bytes: Bytes) -> Result<Self, VoiceError> {
         let unreadable = |err: &dyn std::fmt::Display| {
             VoiceError::Capture(format!("can't play this video: {err}"))
         };
-        let size = bytes.len() as u64;
+        let size = bytes.0.len() as u64;
         let reader =
             Mp4Reader::read_header(Cursor::new(bytes), size).map_err(|e| unreadable(&e))?;
         let (&track, video) = reader
@@ -89,8 +165,7 @@ impl Movie {
         })
     }
 
-    /// The next frame in display order, or None at the end.
-    pub fn next_frame(&mut self) -> Option<VideoFrame> {
+    fn next_frame(&mut self) -> Option<VideoFrame> {
         while self.ready.is_empty() {
             if self.next > self.samples {
                 // Out of samples: whatever the decoder held back comes last.
@@ -147,16 +222,28 @@ pub struct MoviePlayer {
 }
 
 impl MoviePlayer {
-    /// Starts showing `movie`, sending each frame when it's due. The
-    /// receiver closes after the last one.
-    pub fn start(mut movie: Movie) -> (Self, mpsc::Receiver<BgraFrame>) {
+    /// Opens the video and starts showing it, sending each frame when it's
+    /// due. The receiver closes after the last one. The video is opened on
+    /// the player's own thread, since FFmpeg's state stays on one thread.
+    pub fn start(bytes: Bytes) -> Result<(Self, mpsc::Receiver<BgraFrame>), VoiceError> {
         let (frames, receiver) = mpsc::channel(2);
         let paused = Arc::new(AtomicBool::new(false));
         let stop = Arc::new(AtomicBool::new(false));
         let (thread_paused, thread_stop) = (paused.clone(), stop.clone());
-        let spawned = std::thread::Builder::new()
+        let (opened_tx, opened) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
             .name("crabcord-movie".into())
             .spawn(move || {
+                let mut movie = match Movie::open(bytes) {
+                    Ok(movie) => {
+                        let _ = opened_tx.send(Ok(()));
+                        movie
+                    }
+                    Err(err) => {
+                        let _ = opened_tx.send(Err(err));
+                        return;
+                    }
+                };
                 let frame_time = movie.frame_time;
                 let mut due = Instant::now();
                 while !thread_stop.load(Ordering::Relaxed) {
@@ -179,11 +266,10 @@ impl MoviePlayer {
                         break;
                     }
                 }
-            });
-        if let Err(err) = spawned {
-            tracing::warn!("couldn't start the video: {err}");
-        }
-        (Self { paused, stop }, receiver)
+            })
+            .map_err(VoiceError::Thread)?;
+        opened.recv().map_err(|_| VoiceError::ThreadGone)??;
+        Ok((Self { paused, stop }, receiver))
     }
 
     pub fn set_paused(&self, paused: bool) {

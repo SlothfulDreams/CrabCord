@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use crabcord_voice::clip::ClipPlayer;
-use crabcord_voice::movie::{Movie, MoviePlayer};
+use crabcord_voice::movie::{Bytes, MoviePlayer};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::prelude::*;
@@ -70,7 +70,7 @@ impl InlineVideo {
             let loaded = on_tokio(async move {
                 let bytes = crabcord_api::http::fetch_media(&url).await?;
                 // Some videos have no sound; they still play.
-                let sound = crabcord_voice::clip::decode_any(bytes.clone()).ok();
+                let sound = crabcord_voice::movie::sound(&bytes);
                 anyhow::Ok((Arc::new(bytes), sound))
             })
             .await;
@@ -95,19 +95,34 @@ impl InlineVideo {
         let Some(bytes) = self.bytes.clone() else {
             return;
         };
-        let movie = match Movie::open(bytes.as_ref().clone()) {
-            Ok(movie) => movie,
-            Err(err) => {
-                self.state = State::Failed(err.to_string());
-                cx.notify();
-                return;
-            }
-        };
-        let (player, mut frames) = MoviePlayer::start(movie);
-        self.player = Some(player);
-        self.state = State::Playing;
-        self.start_sound(0, cx);
+        self.state = State::Loading;
         self._frames = Some(cx.spawn(async move |this, cx| {
+            let started = cx
+                .background_executor()
+                .spawn(async move { MoviePlayer::start(Bytes(bytes)) })
+                .await;
+            let mut frames = match started {
+                Ok((player, frames)) => {
+                    let started = this.update(cx, |this, cx| {
+                        this.player = Some(player);
+                        this.state = State::Playing;
+                        this.start_sound(0, cx);
+                        cx.notify();
+                    });
+                    if started.is_err() {
+                        return;
+                    }
+                    frames
+                }
+                Err(err) => {
+                    this.update(cx, |this, cx| {
+                        this.state = State::Failed(err.to_string());
+                        cx.notify();
+                    })
+                    .ok();
+                    return;
+                }
+            };
             while let Some(frame) = frames.recv().await {
                 let shown = this.update(cx, |this, cx| {
                     if let Some(old) = this.frame.take() {

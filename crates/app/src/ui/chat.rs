@@ -1599,7 +1599,7 @@ impl ChatView {
                         .partition(Attachment::is_audio);
                     let (videos, other): (Vec<Attachment>, Vec<Attachment>) = other
                         .into_iter()
-                        .partition(|a| a.is_playable_video() && video_poster(a).is_some());
+                        .partition(|a| plays_inline(a) && video_poster(a).is_some());
                     s.children(render_attachments(&other))
                         .children(videos.iter().map(|a| self.video_player(a, cx)))
                         .children(audio.into_iter().map(|a| self.audio_player(a, cx)))
@@ -2707,6 +2707,16 @@ pub(super) fn image_tile(
             )
         })
         .into_any_element()
+}
+
+/// Whether a video plays in chat: H.264 MP4 and QuickTime always, and
+/// every format when built with FFmpeg.
+fn plays_inline(attachment: &Attachment) -> bool {
+    attachment.is_playable_video()
+        || crabcord_voice::movie::PLAYS_ALL_FORMATS
+            && attachment.is_video()
+            && !attachment.is_spoiler()
+            && attachment.size <= Attachment::MAX_INLINE_VIDEO
 }
 
 /// A video's poster frame (rendered by Discord's media proxy) with a play

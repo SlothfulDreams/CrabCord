@@ -46,6 +46,8 @@ libc = "0.2.191"
 [features]
 # Encode camera and screen video on the GPU; needs FFmpeg's libraries.
 hardware-encoding = ["crabcord-voice/hardware-encoding"]
+# Play WebM, VP8, VP9, AV1 and HEVC videos in chat; needs FFmpeg's libraries.
+ffmpeg = ["crabcord-voice/ffmpeg"]
 
 [lints]
 workspace = true
