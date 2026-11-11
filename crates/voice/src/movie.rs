@@ -43,21 +43,19 @@ enum Backend {
 
 impl Movie {
     pub fn open(bytes: Bytes) -> Result<Self, VoiceError> {
-        match H264Movie::open(bytes.clone()) {
-            Ok(movie) => Ok(Self {
+        if let Ok(movie) = H264Movie::open(bytes.clone()) {
+            return Ok(Self {
                 frame_time: movie.frame_time,
                 duration: movie.duration,
                 backend: Backend::H264(Box::new(movie)),
-            }),
-            Err(_) => {
-                let movie = FfmpegMovie::open(&bytes.0)?;
-                Ok(Self {
-                    frame_time: movie.frame_time,
-                    duration: movie.duration,
-                    backend: Backend::Ffmpeg(movie),
-                })
-            }
+            });
         }
+        let movie = FfmpegMovie::open(&bytes.0)?;
+        Ok(Self {
+            frame_time: movie.frame_time,
+            duration: movie.duration,
+            backend: Backend::Ffmpeg(movie),
+        })
     }
 
     /// The next frame in display order, or None at the end.
