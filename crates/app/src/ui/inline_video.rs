@@ -28,7 +28,7 @@ pub struct InlineVideo {
     poster: String,
     size: (u32, u32),
     state: State,
-    bytes: Option<Arc<Vec<u8>>>,
+    bytes: Option<Bytes>,
     frame: Option<Arc<RenderImage>>,
     player: Option<MoviePlayer>,
     sound: Option<Arc<[f32]>>,
@@ -68,7 +68,7 @@ impl InlineVideo {
         let url = self.url.clone();
         cx.spawn(async move |this, cx| {
             let loaded = on_tokio(async move {
-                let bytes = Arc::new(crabcord_api::http::fetch_media(&url).await?);
+                let bytes = Bytes(Arc::new(crabcord_api::http::fetch_media(&url).await?));
                 let decoding = {
                     let bytes = bytes.clone();
                     tokio::task::spawn_blocking(move || crabcord_voice::movie::sound(&bytes))
@@ -103,7 +103,7 @@ impl InlineVideo {
         self._frames = Some(cx.spawn(async move |this, cx| {
             let started = cx
                 .background_executor()
-                .spawn(async move { MoviePlayer::start(Bytes(bytes)) })
+                .spawn(async move { MoviePlayer::start(bytes) })
                 .await;
             let mut frames = match started {
                 Ok((player, frames)) => {

@@ -262,7 +262,7 @@ static MEDIA_CLIENT: LazyLock<wreq::Client> = LazyLock::new(media_client);
 /// Downloads a file from Discord's CDN, as the web app's media requests do.
 pub async fn fetch_media(url: &str) -> wreq::Result<Vec<u8>> {
     let response = MEDIA_CLIENT.get(url).send().await?.error_for_status()?;
-    Ok(response.bytes().await?.to_vec())
+    Ok(response.bytes().await?.into())
 }
 
 static WEBSOCKET_CLIENT: LazyLock<wreq::Client> =

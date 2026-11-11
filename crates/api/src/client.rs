@@ -1013,7 +1013,7 @@ impl Client {
                 serde_json::to_string(&*message).expect("message serializes"),
             );
             for (index, file) in message.files.iter().enumerate() {
-                let mut part = wreq::multipart::Part::bytes(file.data.clone())
+                let mut part = wreq::multipart::Part::stream(file.data.clone())
                     .file_name(file.filename.clone());
                 if let Some(mime) = file.content_type {
                     part = part.mime_str(mime).expect("content types are valid");
@@ -1718,7 +1718,7 @@ impl CreateMessage {
         });
         self.files.push(UploadFile {
             filename,
-            data,
+            data: data.into(),
             content_type: None,
         });
         self
@@ -1778,7 +1778,7 @@ impl CreateMessage {
             }],
             files: vec![UploadFile {
                 filename,
-                data: ogg,
+                data: ogg.into(),
                 content_type: Some("audio/ogg"),
             }],
             ..Default::default()
@@ -1876,7 +1876,8 @@ pub struct AttachmentMeta {
 #[derive(Debug, Clone)]
 pub struct UploadFile {
     pub filename: String,
-    pub data: Vec<u8>,
+    /// Shared, since the upload is built again for each attempt.
+    pub data: bytes::Bytes,
     /// Sent as the part's type; otherwise Discord goes by the extension.
     pub content_type: Option<&'static str>,
 }
@@ -1907,6 +1908,14 @@ mod tests {
         assert_eq!(json["content"], "hi");
         assert_eq!(json["attachments"][0]["filename"], "SPOILER_a.png");
         assert!(json.get("files").is_none());
+    }
+
+    #[test]
+    fn an_attached_file_is_shared_rather_than_copied() {
+        let data = vec![1, 2, 3];
+        let start = data.as_ptr();
+        let msg = CreateMessage::text("hi").attach("a.png".into(), data, false);
+        assert_eq!(msg.files[0].data.clone().as_ptr(), start);
     }
 
     #[test]

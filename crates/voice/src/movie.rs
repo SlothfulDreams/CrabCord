@@ -68,10 +68,10 @@ impl Movie {
 }
 
 /// A video's sound as mono 48 kHz samples, if it has any that can be read.
-pub fn sound(bytes: &[u8]) -> Option<Vec<f32>> {
-    crate::clip::decode_any(bytes.to_vec())
+pub fn sound(bytes: &Bytes) -> Option<Vec<f32>> {
+    crate::clip::decode_any(bytes.clone())
         .ok()
-        .or_else(|| crate::movie_ffmpeg::sound(bytes))
+        .or_else(|| crate::movie_ffmpeg::sound(&bytes.0))
 }
 
 /// An H.264 video track in MP4, read sample by sample.

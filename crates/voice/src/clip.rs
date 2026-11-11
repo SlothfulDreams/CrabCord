@@ -92,11 +92,12 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<f32>, VoiceError> {
 
 /// Decodes any audio file CrabCord can play (Ogg Opus, MP3, Ogg Vorbis,
 /// FLAC, WAV, or AAC in MP4) to mono samples at 48 kHz.
-pub fn decode_any(bytes: Vec<u8>) -> Result<Vec<f32>, VoiceError> {
+pub fn decode_any(bytes: impl AsRef<[u8]> + Send + Sync + 'static) -> Result<Vec<f32>, VoiceError> {
     // Opus in Ogg, which voice messages are, has a decoder of its own.
-    let opus = bytes.starts_with(b"OggS") && bytes.windows(8).take(64).any(|w| w == b"OpusHead");
+    let data = bytes.as_ref();
+    let opus = data.starts_with(b"OggS") && data.windows(8).take(64).any(|w| w == b"OpusHead");
     if opus {
-        decode(&bytes)
+        decode(data)
     } else {
         decode_sound(bytes)
     }
@@ -104,7 +105,9 @@ pub fn decode_any(bytes: Vec<u8>) -> Result<Vec<f32>, VoiceError> {
 
 /// Decodes a sound in any format but Ogg Opus (soundboard sounds are MP3
 /// or Ogg Vorbis) to mono samples at 48 kHz.
-pub fn decode_sound(bytes: Vec<u8>) -> Result<Vec<f32>, VoiceError> {
+pub fn decode_sound(
+    bytes: impl AsRef<[u8]> + Send + Sync + 'static,
+) -> Result<Vec<f32>, VoiceError> {
     use symphonia::core::codecs::audio::AudioDecoderOptions;
     use symphonia::core::formats::probe::Hint;
     use symphonia::core::formats::{FormatOptions, TrackType};
@@ -349,6 +352,13 @@ mod tests {
     #[test]
     fn audio_files_decode_to_48_khz_mono() {
         let samples = super::decode_any(wav(2)).unwrap();
+        assert!(samples.len().abs_diff(96_000) < 100);
+    }
+
+    #[test]
+    fn a_videos_sound_decodes_from_its_shared_bytes() {
+        let bytes = crate::movie::Bytes(std::sync::Arc::new(wav(2)));
+        let samples = crate::movie::sound(&bytes).unwrap();
         assert!(samples.len().abs_diff(96_000) < 100);
     }
 }
