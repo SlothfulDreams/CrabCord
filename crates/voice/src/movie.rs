@@ -43,7 +43,9 @@ enum Backend {
 
 impl Movie {
     pub fn open(bytes: Bytes) -> Result<Self, VoiceError> {
-        match H264Movie::open(bytes.clone()) {
+        #[cfg(feature = "ffmpeg")]
+        let fallback = bytes.clone();
+        match H264Movie::open(bytes) {
             Ok(movie) => Ok(Self {
                 frame_time: movie.frame_time,
                 duration: movie.duration,
@@ -51,7 +53,7 @@ impl Movie {
             }),
             #[cfg(feature = "ffmpeg")]
             Err(_) => {
-                let movie = crate::movie_ffmpeg::FfmpegMovie::open(&bytes.0)?;
+                let movie = crate::movie_ffmpeg::FfmpegMovie::open(&fallback.0)?;
                 Ok(Self {
                     frame_time: movie.frame_time,
                     duration: movie.duration,
@@ -59,10 +61,7 @@ impl Movie {
                 })
             }
             #[cfg(not(feature = "ffmpeg"))]
-            Err(err) => {
-                drop(bytes);
-                Err(err)
-            }
+            Err(err) => Err(err),
         }
     }
 

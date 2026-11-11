@@ -92,22 +92,22 @@ pub fn decode(bytes: &[u8], (width, height): (u32, u32), rest: u32) -> anyhow::R
     };
     let slot = Duration::from_millis(u64::from(1000 / MAX_FPS));
     let mut kept = Vec::new();
-    // Frames are merged until each lasts at least a slot.
-    let mut pending: Option<(image::RgbaImage, Duration)> = None;
+    // Frames are merged until each lasts at least a slot; the latest
+    // picture is shown for the whole time.
+    let mut shown = Duration::ZERO;
+    let mut unfinished = None;
     for frame in frames {
-        let delay = Duration::from(frame.delay());
+        shown += Duration::from(frame.delay());
         let picture = frame.into_buffer();
-        let (picture, shown) = match pending.take() {
-            Some((_, so_far)) => (picture, so_far + delay),
-            None => (picture, delay),
-        };
         if shown >= slot {
             kept.push(finish(&picture, (width, height), shown)?);
+            shown = Duration::ZERO;
+            unfinished = None;
         } else {
-            pending = Some((picture, shown));
+            unfinished = Some(picture);
         }
     }
-    if let Some((picture, shown)) = pending {
+    if let Some(picture) = unfinished {
         kept.push(finish(&picture, (width, height), shown.max(slot))?);
     }
     anyhow::ensure!(!kept.is_empty(), "no frames");

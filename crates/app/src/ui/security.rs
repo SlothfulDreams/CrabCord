@@ -27,13 +27,12 @@ type Request<T> = Arc<
 /// your password or a two-factor code, then runs it again with that
 /// confirmation. `done` gets the final result.
 pub fn with_mfa<T: Send + 'static>(
-    session: &Entity<Session>,
+    client: Client,
     request: Request<T>,
     done: impl FnOnce(crabcord_api::Result<T>, &mut Window, &mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let client = session.read(cx).client.clone();
     window
         .spawn(cx, async move |cx| {
             let first = {
@@ -61,8 +60,7 @@ fn confirm_identity<T: Send + 'static>(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let method = mfa_method(&challenge.methods);
-    let Some(method) = method else {
+    let Some(method) = mfa_method(&challenge.methods) else {
         done(Err(ApiError::MfaRequired(challenge)), window, cx);
         return;
     };
@@ -186,7 +184,7 @@ pub fn change_password(
     });
     let session = session.clone();
     with_mfa(
-        &session.clone(),
+        session.read(cx).client.clone(),
         request,
         move |result, _, cx| {
             let outcome = result
@@ -320,7 +318,7 @@ impl EmailChange {
         self.busy = true;
         let this = cx.weak_entity();
         with_mfa(
-            &session.clone(),
+            session.read(cx).client.clone(),
             request,
             move |result, window, cx| match result {
                 Ok(_) => {
@@ -535,7 +533,7 @@ pub fn open_enable_totp(session: Entity<Session>, window: &mut Window, cx: &mut 
                             });
                             let session = session.clone();
                             with_mfa(
-                                &session.clone(),
+                                session.read(cx).client.clone(),
                                 request,
                                 move |result, window, cx| match result {
                                     Ok(codes) => {
@@ -601,7 +599,7 @@ pub fn disable_totp(session: Entity<Session>, window: &mut Window, cx: &mut App)
     let request: Request<()> =
         Arc::new(|client, mfa| Box::pin(async move { client.disable_totp(mfa.as_deref()).await }));
     with_mfa(
-        &session.clone(),
+        session.read(cx).client.clone(),
         request,
         move |result, _, cx| {
             let outcome = result
