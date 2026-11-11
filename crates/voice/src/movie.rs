@@ -15,6 +15,7 @@ use openh264::formats::YUVSource as _;
 use tokio::sync::mpsc;
 
 use crate::VoiceError;
+use crate::movie_ffmpeg::FfmpegMovie;
 use crate::video::{BgraFrame, VideoFrame};
 
 /// A downloaded video file, shared rather than copied.
@@ -37,7 +38,7 @@ pub struct Movie {
 
 enum Backend {
     H264(Box<H264Movie>),
-    Ffmpeg(crate::movie_ffmpeg::FfmpegMovie),
+    Ffmpeg(FfmpegMovie),
 }
 
 impl Movie {
@@ -49,7 +50,7 @@ impl Movie {
                 backend: Backend::H264(Box::new(movie)),
             }),
             Err(_) => {
-                let movie = crate::movie_ffmpeg::FfmpegMovie::open(&bytes.0)?;
+                let movie = FfmpegMovie::open(&bytes.0)?;
                 Ok(Self {
                     frame_time: movie.frame_time,
                     duration: movie.duration,

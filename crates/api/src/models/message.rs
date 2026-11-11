@@ -244,7 +244,7 @@ impl Attachment {
     /// The largest video played inline; bigger ones open in the browser.
     pub const MAX_INLINE_VIDEO: u64 = 100 * 1024 * 1024;
 
-    /// A video CrabCord plays in chat: one not too big to load.
+    /// A video CrabCord plays in chat: not a spoiler, and not too big to load.
     pub fn is_playable_video(&self) -> bool {
         self.is_video() && self.size <= Self::MAX_INLINE_VIDEO && !self.is_spoiler()
     }
