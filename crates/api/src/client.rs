@@ -11,7 +11,7 @@ use crate::error::{ApiErrorBody, Error, Result};
 use crate::http;
 use crate::models::*;
 use crate::properties::{self, ClientProperties};
-use crate::ratelimit::{RateLimiter, route_key};
+use crate::ratelimit::{self, RateLimiter, route_key};
 
 pub const API_BASE: &str = "https://discord.com/api/v9";
 
@@ -1599,7 +1599,7 @@ impl RateLimit {
             .or(retry_after_header)
             .unwrap_or(UNKNOWN_RETRY_AFTER_SECS);
         Self {
-            retry_after: Duration::from_secs_f64(seconds.max(0.5)),
+            retry_after: ratelimit::wait(seconds.max(0.5)),
             global: body.is_none_or(|body| body.global),
         }
     }
@@ -1884,6 +1884,15 @@ pub struct UploadFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rate_limit_waits_stay_within_bounds() {
+        let wait = |header: f64| RateLimit::parse(b"", Some(header)).retry_after;
+        assert_eq!(wait(2.0), Duration::from_secs(2));
+        assert_eq!(wait(f64::NAN), Duration::from_millis(500));
+        assert_eq!(wait(-3.0), Duration::from_millis(500));
+        assert_eq!(wait(f64::INFINITY), ratelimit::MAX_WAIT);
+    }
 
     #[test]
     fn encodes_unicode_emoji() {
