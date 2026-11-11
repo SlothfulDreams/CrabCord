@@ -1701,7 +1701,10 @@ impl Session {
                     let url = crabcord_api::cdn::soundboard_sound(sound);
                     let decoded = on_tokio(async move {
                         let bytes = crabcord_api::http::fetch_media(&url).await?;
-                        anyhow::Ok(crabcord_voice::clip::decode_sound(bytes)?)
+                        let decoding = tokio::task::spawn_blocking(move || {
+                            crabcord_voice::clip::decode_sound(bytes)
+                        });
+                        anyhow::Ok(decoding.await??)
                     })
                     .await;
                     let Ok(samples) = decoded.inspect_err(

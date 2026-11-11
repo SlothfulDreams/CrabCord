@@ -1312,7 +1312,9 @@ impl ChatView {
         cx.spawn(async move |this, cx| {
             let decoded = on_tokio(async move {
                 let bytes = crabcord_api::http::fetch_media(&url).await?;
-                anyhow::Ok(crabcord_voice::clip::decode_any(bytes)?)
+                let decoding =
+                    tokio::task::spawn_blocking(move || crabcord_voice::clip::decode_any(bytes));
+                anyhow::Ok(decoding.await??)
             })
             .await;
             this.update(cx, |this, cx| {

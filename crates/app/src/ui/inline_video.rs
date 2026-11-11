@@ -68,10 +68,14 @@ impl InlineVideo {
         let url = self.url.clone();
         cx.spawn(async move |this, cx| {
             let loaded = on_tokio(async move {
-                let bytes = crabcord_api::http::fetch_media(&url).await?;
+                let bytes = Arc::new(crabcord_api::http::fetch_media(&url).await?);
+                let decoding = {
+                    let bytes = bytes.clone();
+                    tokio::task::spawn_blocking(move || crabcord_voice::movie::sound(&bytes))
+                };
                 // Some videos have no sound; they still play.
-                let sound = crabcord_voice::movie::sound(&bytes);
-                anyhow::Ok((Arc::new(bytes), sound))
+                let sound = decoding.await?;
+                anyhow::Ok((bytes, sound))
             })
             .await;
             this.update(cx, |this, cx| match loaded {
