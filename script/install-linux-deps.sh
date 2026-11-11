@@ -9,4 +9,5 @@ sudo apt-get install -y \
   libxcb1-dev libxcb-randr0-dev libxcb-shm0-dev libxrandr-dev \
   libwebkit2gtk-4.1-dev libssl-dev libzstd-dev libdbus-1-dev \
   libasound2-dev libpipewire-0.3-dev libgbm-dev libegl-dev \
-  libv4l-dev libvulkan1
+  libv4l-dev libvulkan1 \
+  libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev

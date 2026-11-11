@@ -1,7 +1,7 @@
 //! Video attachments played in chat, decoded a frame at a time. MP4 and
-//! MOV files with H.264 video use OpenH264; with the `ffmpeg` feature,
-//! FFmpeg plays everything else (WebM, VP8, VP9, AV1, HEVC). Their sound is
-//! decoded whole by [`sound`] and played alongside.
+//! MOV files with H.264 video use OpenH264; FFmpeg plays everything else
+//! (WebM, VP8, VP9, AV1, HEVC). Their sound is decoded whole by [`sound`]
+//! and played alongside.
 
 use std::io::Cursor;
 use std::sync::Arc;
@@ -37,13 +37,11 @@ pub struct Movie {
 
 enum Backend {
     H264(Box<H264Movie>),
-    #[cfg(feature = "ffmpeg")]
     Ffmpeg(crate::movie_ffmpeg::FfmpegMovie),
 }
 
 impl Movie {
     pub fn open(bytes: Bytes) -> Result<Self, VoiceError> {
-        #[cfg(feature = "ffmpeg")]
         let fallback = bytes.clone();
         match H264Movie::open(bytes) {
             Ok(movie) => Ok(Self {
@@ -51,7 +49,6 @@ impl Movie {
                 duration: movie.duration,
                 backend: Backend::H264(Box::new(movie)),
             }),
-            #[cfg(feature = "ffmpeg")]
             Err(_) => {
                 let movie = crate::movie_ffmpeg::FfmpegMovie::open(&fallback.0)?;
                 Ok(Self {
@@ -60,8 +57,6 @@ impl Movie {
                     backend: Backend::Ffmpeg(movie),
                 })
             }
-            #[cfg(not(feature = "ffmpeg"))]
-            Err(err) => Err(err),
         }
     }
 
@@ -69,26 +64,16 @@ impl Movie {
     pub fn next_frame(&mut self) -> Option<VideoFrame> {
         match &mut self.backend {
             Backend::H264(movie) => movie.next_frame(),
-            #[cfg(feature = "ffmpeg")]
             Backend::Ffmpeg(movie) => movie.next_frame(),
         }
     }
 }
 
-/// Whether videos other than H.264 in MP4 can be played.
-pub const PLAYS_ALL_FORMATS: bool = cfg!(feature = "ffmpeg");
-
 /// A video's sound as mono 48 kHz samples, if it has any that can be read.
 pub fn sound(bytes: &[u8]) -> Option<Vec<f32>> {
-    if let Ok(samples) = crate::clip::decode_any(bytes.to_vec()) {
-        return Some(samples);
-    }
-    #[cfg(feature = "ffmpeg")]
-    {
-        crate::movie_ffmpeg::sound(bytes)
-    }
-    #[cfg(not(feature = "ffmpeg"))]
-    None
+    crate::clip::decode_any(bytes.to_vec())
+        .ok()
+        .or_else(|| crate::movie_ffmpeg::sound(bytes))
 }
 
 /// An H.264 video track in MP4, read sample by sample.

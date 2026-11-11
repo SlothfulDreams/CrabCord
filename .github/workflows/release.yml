@@ -36,6 +36,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - run: brew install ffmpeg pkg-config
       - run: cargo install cargo-bundle --locked
       - run: cargo bundle --release -p crabcord
       - name: Archive
@@ -49,10 +50,23 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - name: Install FFmpeg
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://github.com/GyanD/codexffmpeg/releases/download/8.0/ffmpeg-8.0-full_build-shared.7z -OutFile ffmpeg.7z
+          7z x ffmpeg.7z -offmpeg-dist
+          $dir = (Get-ChildItem ffmpeg-dist -Directory | Select-Object -First 1).FullName
+          "FFMPEG_DIR=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "$dir\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
       - run: cargo build --release --locked -p crabcord
       - name: Archive
         shell: pwsh
-        run: Compress-Archive -Path target/release/crabcord.exe, LICENSE -DestinationPath crabcord-windows-x86_64.zip
+        run: |
+          # FFmpeg's DLLs ship next to the executable.
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item target/release/crabcord.exe, LICENSE dist/
+          Copy-Item "$env:FFMPEG_DIR\bin\*.dll" dist/
+          Compress-Archive -Path dist/* -DestinationPath crabcord-windows-x86_64.zip
       - uses: softprops/action-gh-release@v2
         with:
           files: crabcord-windows-x86_64.zip

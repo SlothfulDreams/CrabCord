@@ -12,7 +12,7 @@ chacha20poly1305 = "0.11.0"
 cpal = { version = "0.18.2", features = ["pulseaudio"] }
 crabcord-api.workspace = true
 davey = "0.2.0-beta.1"
-ffmpeg-next = { version = "9.0.0", default-features = false, features = ["codec", "format", "software-scaling", "software-resampling"], optional = true }
+ffmpeg-next = { version = "9.0.0", default-features = false, features = ["codec", "format", "software-scaling", "software-resampling"] }
 futures-util = "0.3.34"
 nokhwa = { version = "0.10.11", features = ["input-native"] }
 openh264 = "0.9.9"
@@ -32,9 +32,7 @@ tract-onnx = "0.23.10"
 [features]
 # Encode video on the GPU through FFmpeg (VAAPI, NVENC, Quick Sync,
 # VideoToolbox, AMF or Media Foundation). Needs FFmpeg's libraries.
-hardware-encoding = ["ffmpeg"]
-# Play WebM, VP8, VP9, AV1 and HEVC videos in chat through FFmpeg.
-ffmpeg = ["dep:ffmpeg-next"]
+hardware-encoding = []
 
 [lints]
 workspace = true
