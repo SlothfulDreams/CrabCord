@@ -72,6 +72,11 @@ impl FfmpegMovie {
         let decoder = codec::context::Context::from_parameters(stream.parameters())
             .and_then(|c| c.decoder().video())
             .map_err(failed)?;
+        // FFmpeg's own AV1 decoder only works on a GPU. In software it
+        // needs libdav1d, which a bundled FFmpeg is built without.
+        if decoder.codec().is_some_and(|codec| codec.name() == "av1") {
+            return Err(failed("this build can't decode AV1"));
+        }
         let duration = Duration::from_micros(input.duration().max(0) as u64);
         Ok(Self {
             input,

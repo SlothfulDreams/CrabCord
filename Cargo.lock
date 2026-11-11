@@ -1950,6 +1950,7 @@ dependencies = [
  "crabcord-api",
  "davey",
  "ffmpeg-next",
+ "ffmpeg-sys-next",
  "futures-util",
  "mp4",
  "nokhwa",

@@ -46,6 +46,9 @@ libc = "0.2.191"
 [features]
 # Encode camera and screen video on the GPU.
 hardware-encoding = ["crabcord-voice/hardware-encoding"]
+# Build FFmpeg into the binary rather than linking the system's; see
+# `crabcord-voice`. Release builds use this.
+bundled-ffmpeg = ["crabcord-voice/bundled-ffmpeg"]
 
 [lints]
 workspace = true
