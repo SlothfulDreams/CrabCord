@@ -834,6 +834,54 @@ impl Client {
     }
 
     /// Previews an invite: its server or group, and member counts.
+    /// Featured discoverable servers, or those in `category`.
+    pub async fn discoverable_guilds(
+        &self,
+        category: Option<u32>,
+        offset: u32,
+        limit: u32,
+    ) -> Result<DiscoveryPage> {
+        let filter = category.map_or_else(String::new, |c| format!("&categories={c}"));
+        self.get(&format!(
+            "/discoverable-guilds?offset={offset}&limit={limit}{filter}"
+        ))
+        .await
+    }
+
+    pub async fn search_discoverable_guilds(
+        &self,
+        query: &str,
+        category: Option<u32>,
+        offset: u32,
+        limit: u32,
+    ) -> Result<DiscoveryPage> {
+        let filter = category.map_or_else(String::new, |c| format!("&category_id={c}"));
+        self.get(&format!(
+            "/discoverable-guilds/search?query={}&offset={offset}&limit={limit}{filter}",
+            encode_path(query)
+        ))
+        .await
+    }
+
+    /// Discovery's categories, named in `locale` (such as "en-US").
+    pub async fn discovery_categories(&self, locale: &str) -> Result<Vec<DiscoveryCategory>> {
+        self.get(&format!(
+            "/discovery/categories?locale={}&primary_only=false",
+            encode_path(locale)
+        ))
+        .await
+    }
+
+    /// Joins a server from Discovery.
+    pub async fn join_guild(&self, guild: Snowflake) -> Result<()> {
+        self.send_json_discard(
+            Method::PUT,
+            &format!("/guilds/{guild}/members/@me?lurker=false"),
+            serde_json::json!({}),
+        )
+        .await
+    }
+
     pub async fn invite(&self, code: &str) -> Result<Invite> {
         self.get(&format!(
             "/invites/{code}?with_counts=true&with_expiration=true"

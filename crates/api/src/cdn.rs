@@ -54,6 +54,18 @@ pub fn guild_banner(guild: Snowflake, hash: &str, size: u32, animate: bool) -> S
     )
 }
 
+/// The CDN only serves power-of-two sizes, so `width` is rounded up to one.
+pub fn discovery_splash(guild: Snowflake, hash: &str, width: u32) -> String {
+    let width = width.clamp(16, 4096).next_power_of_two();
+    format!("{CDN_BASE}/discovery-splashes/{guild}/{hash}.jpg?size={width}")
+}
+
+/// An invite splash; same size rule as [`discovery_splash`].
+pub fn guild_splash(guild: Snowflake, hash: &str, width: u32) -> String {
+    let width = width.clamp(16, 4096).next_power_of_two();
+    format!("{CDN_BASE}/splashes/{guild}/{hash}.jpg?size={width}")
+}
+
 pub fn channel_icon(channel: Snowflake, hash: &str, size: u32) -> String {
     format!("{CDN_BASE}/channel-icons/{channel}/{hash}.webp?size={size}")
 }

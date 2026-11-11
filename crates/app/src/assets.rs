@@ -11,6 +11,7 @@ gpui_kit::assets::icon_assets!(
         ExternalLink,
         Bell,
         CirclePlus,
+        Compass,
         Copy,
         Ellipsis,
         File,

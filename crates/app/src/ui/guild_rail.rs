@@ -538,6 +538,27 @@ impl RailView {
                     },
                 )
             })
+            .child({
+                let session = self.session.clone();
+                rail_button(
+                    "discover",
+                    "Discover".into(),
+                    RailState {
+                        selected: false,
+                        radius: px(ICON_SIZE / 2.),
+                        unread: false,
+                        mentions: 0,
+                    },
+                    div()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(palette.online)
+                        .child(Icon::new(IconName::Compass).size_6()),
+                    move |window, cx| super::discovery::open_discovery(session.clone(), window, cx),
+                )
+            })
     }
 
     /// Mirrors the workspace's selection and open folders.

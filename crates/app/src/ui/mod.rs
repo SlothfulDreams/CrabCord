@@ -7,6 +7,7 @@ mod channel_dialogs;
 mod channel_permissions;
 mod chat;
 mod components;
+mod discovery;
 mod embeds;
 mod emoji_picker;
 mod forum;
