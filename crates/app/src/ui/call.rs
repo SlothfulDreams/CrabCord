@@ -230,19 +230,41 @@ pub fn render_call_stage(
                     .flatten()
                     .map(|activity| {
                         let link = super::sidebar::activity_link(activity);
-                        div().w_full().flex().justify_center().child(
-                            Button::new(SharedString::from(format!(
-                                "join-activity-{}",
-                                activity.instance_id
-                            )))
-                            .small()
-                            .secondary()
-                            .label(format!(
-                                "{} — Join in Browser",
-                                super::sidebar::activity_label(store, activity)
-                            ))
-                            .on_click(move |_, _, cx| cx.open_url(&link)),
-                        )
+                        let (joining, session) = (activity.clone(), session.clone());
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .child(super::sidebar::activity_label(store, activity)),
+                            )
+                            .child(
+                                Button::new(SharedString::from(format!(
+                                    "join-activity-{}",
+                                    activity.instance_id
+                                )))
+                                .small()
+                                .primary()
+                                .label("Join")
+                                .on_click(move |_, _, cx| {
+                                    let joining = joining.clone();
+                                    session.update(cx, |s, cx| s.join_activity(joining, cx));
+                                }),
+                            )
+                            .child(
+                                Button::new(SharedString::from(format!(
+                                    "browser-activity-{}",
+                                    activity.instance_id
+                                )))
+                                .small()
+                                .ghost()
+                                .label("Open in Browser")
+                                .on_click(move |_, _, cx| cx.open_url(&link)),
+                            )
                     }),
             )
             .when_some(call.video_error.clone(), |s, err| {

@@ -872,6 +872,98 @@ impl Client {
         .await
     }
 
+    /// Starts an activity in a voice channel, or joins the one running.
+    pub async fn launch_activity(
+        &self,
+        channel: Snowflake,
+        application: Snowflake,
+        session_id: &str,
+        guild: Option<Snowflake>,
+    ) -> Result<()> {
+        self.send_json_discard(
+            Method::POST,
+            &format!("/activities/{channel}/{application}"),
+            serde_json::json!({ "session_id": session_id, "guild_id": guild }),
+        )
+        .await
+    }
+
+    /// Leaves an activity you joined.
+    pub async fn leave_activity(
+        &self,
+        application: Snowflake,
+        location: &str,
+        instance: &str,
+        session_id: &str,
+    ) -> Result<()> {
+        self.send_json_discard(
+            Method::POST,
+            &format!(
+                "/applications/{application}/activities/{}/instances/{}/leave",
+                encode_path(location),
+                encode_path(instance)
+            ),
+            serde_json::json!({ "session_id": session_id }),
+        )
+        .await
+    }
+
+    /// Grants an application the `scopes` you agreed to; returns the URL
+    /// Discord redirects to, which carries the authorization code.
+    pub async fn oauth2_authorize(
+        &self,
+        application: Snowflake,
+        args: &serde_json::Value,
+        scopes: &[String],
+        location: serde_json::Value,
+    ) -> Result<String> {
+        let mut query = format!(
+            "client_id={application}&response_type={}&scope={}",
+            encode_path(args["response_type"].as_str().unwrap_or("code")),
+            encode_path(&scopes.join(" "))
+        );
+        for key in ["state", "code_challenge", "code_challenge_method", "nonce"] {
+            if let Some(value) = args[key].as_str() {
+                query.push_str(&format!("&{key}={}", encode_path(value)));
+            }
+        }
+        let reply: serde_json::Value = self
+            .send_json(
+                Method::POST,
+                &format!("/oauth2/authorize?{query}"),
+                serde_json::json!({
+                    "authorize": true,
+                    "permissions": "0",
+                    "location_context": location,
+                }),
+            )
+            .await?;
+        Ok(reply["location"].as_str().unwrap_or_default().to_owned())
+    }
+
+    /// What an OAuth2 access token is for: its application, user, scopes
+    /// and expiry.
+    pub async fn oauth2_me(&self, access_token: &str) -> Result<serde_json::Value> {
+        let response = self
+            .inner
+            .http
+            .get(format!("{API_BASE}/oauth2/@me"))
+            .header(header::AUTHORIZATION, format!("Bearer {access_token}"))
+            .send()
+            .await?;
+        // A refused token is the activity's, not ours, so it's an ordinary
+        // error rather than `Unauthorized` (which logs you out).
+        let status = response.status();
+        let bytes = response.bytes().await?;
+        if !status.is_success() {
+            return Err(Error::Api {
+                status: status.as_u16(),
+                body: serde_json::from_slice(&bytes).unwrap_or_default(),
+            });
+        }
+        Ok(serde_json::from_slice(&bytes)?)
+    }
+
     /// Joins a server from Discovery.
     pub async fn join_guild(&self, guild: Snowflake) -> Result<()> {
         self.send_json_discard(

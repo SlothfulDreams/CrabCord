@@ -12,6 +12,8 @@
 
 #![warn(missing_docs)]
 
+pub mod activity;
+
 use std::io::{BufRead as _, BufReader};
 use std::process::{Command, Stdio};
 

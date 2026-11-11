@@ -115,6 +115,10 @@ pub struct SoundboardSound {
 pub struct EmbeddedActivity {
     pub application_id: Snowflake,
     pub instance_id: String,
+    /// `i-<instance>-<location kind>-<guild>-<channel>`; what the activity
+    /// page is told as its instance ID.
+    pub composite_instance_id: String,
+    pub launch_id: String,
     pub location: ActivityLocation,
     pub participants: Vec<ActivityParticipant>,
 }
@@ -122,6 +126,10 @@ pub struct EmbeddedActivity {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ActivityLocation {
+    /// `<kind>-<guild>-<channel>`.
+    pub id: String,
+    /// "gc" for a server channel, "pc" for a DM or group.
+    pub kind: String,
     pub channel_id: Snowflake,
     pub guild_id: Option<Snowflake>,
 }

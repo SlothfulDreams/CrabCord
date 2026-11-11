@@ -39,6 +39,12 @@ fn main() {
     if std::env::args().any(|arg| arg == crabcord_login::HELPER_FLAG) {
         crabcord_login::run_helper();
     }
+    let args: Vec<String> = std::env::args().collect();
+    if let [_, flag, url, title, ..] = args.as_slice()
+        && flag == crabcord_login::activity::ACTIVITY_FLAG
+    {
+        crabcord_login::activity::run_activity_helper(url, title);
+    }
 
     tracing_subscriber::fmt()
         .with_env_filter(

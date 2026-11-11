@@ -8,6 +8,8 @@
 
 #![warn(missing_docs)]
 
+pub mod embedded;
+
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Deserialize;

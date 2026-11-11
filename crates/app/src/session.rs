@@ -27,6 +27,8 @@ use crabcord_voice::{VideoSource, VoiceConnection, VoiceEvent, VoiceInfo};
 
 use crate::settings::AppSettings;
 use crate::voice::{VoiceCall, VoiceSettings};
+
+mod activity;
 use gpui_kit::*;
 
 /// Messages per history request.
@@ -104,6 +106,16 @@ pub enum SessionEvent {
         channel: Snowflake,
         text: String,
     },
+    /// An activity asks to access your account; the window asks you, then
+    /// answers with [`Session::answer_activity_authorize`].
+    AuthorizeActivity {
+        app: String,
+        scopes: Vec<String>,
+        nonce: String,
+        args: serde_json::Value,
+    },
+    /// An activity wants a link opened (after asking, if it's unfamiliar).
+    OpenActivityLink(SharedString),
     /// Switch to a saved account, or to the login screen to add one (None).
     SwitchAccount(Option<Snowflake>),
     /// A REST request failed in a way the user should know about.
@@ -208,6 +220,8 @@ pub struct Session {
     pub voice: Option<VoiceCall>,
     pub voice_settings: VoiceSettings,
     _voice_events: Option<Task<()>>,
+    /// The activity you're in, running in its own window.
+    activity: Option<activity::RunningActivity>,
     _voice_retry: Option<Task<()>>,
     /// Channel → newest read message, waiting to be sent to Discord.
     pending_acks: HashMap<Snowflake, Snowflake>,
@@ -353,6 +367,7 @@ impl Session {
             voice: None,
             voice_settings: VoiceSettings::new(),
             _voice_events: None,
+            activity: None,
             _voice_retry: None,
             game_activity: None,
             activity_updates: 0,
@@ -491,6 +506,9 @@ impl Session {
             Event::Ready(_) | Event::GuildCreate(_) | Event::EmbeddedActivityUpdate(_)
         );
         let change = self.store.apply(event);
+        if activities {
+            self.activity_participants_changed();
+        }
         if is_ready {
             // The new store starts without app names; fetch them again.
             self.requested_app_names.clear();
@@ -2397,6 +2415,7 @@ impl Session {
     }
 
     pub fn leave_voice(&mut self, cx: &mut Context<Self>) {
+        self.leave_activity(cx);
         self.stop_streaming(cx);
         self.stop_watching(cx);
         let Some(mut call) = self.voice.take() else {
@@ -2546,6 +2565,16 @@ impl Session {
             while let Some(event) = events.recv().await {
                 let alive = this.update(cx, |this, cx| {
                     let me = this.store.my_id();
+                    if this.voice.is_none() {
+                        return false;
+                    }
+                    match event {
+                        VoiceEvent::Speaking { user_id, speaking } => {
+                            this.activity_speaking(Snowflake(user_id), speaking)
+                        }
+                        VoiceEvent::SelfSpeaking(speaking) => this.activity_speaking(me, speaking),
+                        _ => {}
+                    }
                     let Some(call) = this.voice.as_mut() else {
                         return false;
                     };

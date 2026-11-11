@@ -355,6 +355,23 @@ impl Workspace {
             SessionEvent::OpenModal(modal) => {
                 super::modal::open_app_modal(self.session.clone(), modal.clone(), window, cx);
             }
+            SessionEvent::AuthorizeActivity {
+                app,
+                scopes,
+                nonce,
+                args,
+            } => open_activity_authorize(
+                self.session.clone(),
+                app.clone(),
+                scopes,
+                nonce.clone(),
+                args.clone(),
+                window,
+                cx,
+            ),
+            SessionEvent::OpenActivityLink(url) => {
+                super::links::open_masked(url.to_string(), window, cx)
+            }
             SessionEvent::Speak { channel, text } => {
                 let settings = AppSettings::get(cx);
                 let open = self
@@ -1393,4 +1410,65 @@ impl Render for Workspace {
                 },
             )
     }
+}
+
+/// What an OAuth2 scope lets an app do, in words.
+fn scope_description(scope: &str) -> String {
+    match scope {
+        "identify" => "Know your username, avatar and banner".into(),
+        "email" => "Know your email address".into(),
+        "guilds" => "Know what servers you're in".into(),
+        "guilds.members.read" => "Read your member details in servers".into(),
+        "connections" => "Know your linked accounts".into(),
+        "rpc.voice.read" => "Know who's talking in your calls".into(),
+        "rpc.activities.write" | "activities.write" => "Show what you're doing in it".into(),
+        "applications.commands" => "Use its commands".into(),
+        "relationships.read" => "Know who your friends are".into(),
+        other => other.to_owned(),
+    }
+}
+
+/// Asks whether an activity may access your account, like Discord's
+/// authorization screen; the answer goes back to the activity either way.
+fn open_activity_authorize(
+    session: Entity<Session>,
+    app: String,
+    scopes: &[String],
+    nonce: String,
+    args: serde_json::Value,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let lines: Vec<String> = scopes
+        .iter()
+        .map(|s| format!("• {}", scope_description(s)))
+        .collect();
+    let answered = std::rc::Rc::new(std::cell::Cell::new(false));
+    window.open_alert_dialog(cx, move |dialog, _, _| {
+        let (approve, decline) = (session.clone(), session.clone());
+        let (nonce_ok, args_ok) = (nonce.clone(), args.clone());
+        let (nonce_no, args_no) = (nonce.clone(), args.clone());
+        let (answered_ok, answered_no) = (answered.clone(), answered.clone());
+        dialog
+            .title(format!("{app} wants to access your Discord account"))
+            .description(format!("It will be able to:\n{}", lines.join("\n")))
+            .ok_text("Authorize")
+            .show_cancel(true)
+            .on_ok(move |_, _, cx| {
+                answered_ok.set(true);
+                let (nonce, args) = (nonce_ok.clone(), args_ok.clone());
+                approve.update(cx, |s, cx| {
+                    s.answer_activity_authorize(nonce, args, true, cx)
+                });
+                true
+            })
+            .on_close(move |_, _, cx| {
+                if !answered_no.replace(true) {
+                    let (nonce, args) = (nonce_no.clone(), args_no.clone());
+                    decline.update(cx, |s, cx| {
+                        s.answer_activity_authorize(nonce, args, false, cx)
+                    });
+                }
+            })
+    });
 }
