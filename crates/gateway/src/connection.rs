@@ -385,6 +385,13 @@ impl SendBudget {
     }
 }
 
+/// The heartbeat interval HELLO asks for, in milliseconds, kept within
+/// bounds: a timer panics on an interval of zero, and on one too long to add
+/// to the clock.
+fn heartbeat_interval(millis: u64) -> Duration {
+    Duration::from_millis(millis.clamp(1_000, 600_000))
+}
+
 /// Waits for HELLO, which must arrive before anything else, and returns the
 /// heartbeat interval it carries.
 async fn await_hello(socket: &mut Socket, zstd: &mut ZstdStream) -> Result<Duration, Exit> {
@@ -398,7 +405,7 @@ async fn await_hello(socket: &mut Socket, zstd: &mut ZstdStream) -> Result<Durat
                 let hello: Option<Hello> =
                     payload.d.and_then(|d| serde_json::from_str(d.get()).ok());
                 return match hello {
-                    Some(hello) => Ok(Duration::from_millis(hello.heartbeat_interval)),
+                    Some(hello) => Ok(heartbeat_interval(hello.heartbeat_interval)),
                     None => Err(Exit::Reconnect),
                 };
             }
@@ -485,5 +492,12 @@ mod tests {
         }
         assert!(!budget.has_room());
         assert!(budget.next_slot() > Instant::now() + SEND_WINDOW - Duration::from_secs(1));
+    }
+
+    #[test]
+    fn heartbeat_interval_stays_within_bounds() {
+        assert_eq!(heartbeat_interval(41_250), Duration::from_millis(41_250));
+        assert_eq!(heartbeat_interval(0), Duration::from_secs(1));
+        assert_eq!(heartbeat_interval(u64::MAX), Duration::from_secs(600));
     }
 }

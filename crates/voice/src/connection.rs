@@ -260,8 +260,7 @@ async fn handshake(info: &VoiceInfo, dave: &mut Dave) -> Result<Handshake, Voice
         .map_err(VoiceError::Connect)?;
 
     let hello = expect(&mut socket, op::HELLO, dave).await?;
-    let heartbeat_interval =
-        Duration::from_millis(hello["heartbeat_interval"].as_f64().unwrap_or(13_750.0) as u64);
+    let heartbeat_interval = heartbeat_interval(&hello);
 
     send_json(
         &mut socket,
@@ -803,9 +802,28 @@ impl OutgoingVideo {
     }
 }
 
+/// The heartbeat interval HELLO asks for, kept within bounds: a timer
+/// panics on an interval of zero, and on one too long to add to the clock.
+fn heartbeat_interval(hello: &Value) -> Duration {
+    let millis = hello["heartbeat_interval"].as_f64().unwrap_or(13_750.0);
+    Duration::from_millis((millis as u64).clamp(1_000, 600_000))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::speaking_flags;
+    use serde_json::json;
+
+    use super::{Duration, heartbeat_interval, speaking_flags};
+
+    #[test]
+    fn heartbeat_interval_stays_within_bounds() {
+        let interval = |value| heartbeat_interval(&json!({ "heartbeat_interval": value }));
+        assert_eq!(interval(json!(13_750.5)), Duration::from_millis(13_750));
+        assert_eq!(interval(json!(0)), Duration::from_secs(1));
+        assert_eq!(interval(json!(-5)), Duration::from_secs(1));
+        assert_eq!(interval(json!(1e300)), Duration::from_secs(600));
+        assert_eq!(interval(json!(null)), Duration::from_millis(13_750));
+    }
 
     #[test]
     fn stream_audio_is_soundshare() {

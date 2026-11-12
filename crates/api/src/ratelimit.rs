@@ -8,14 +8,20 @@ use std::time::Duration;
 use tokio::time::Instant;
 use wreq::header::HeaderMap;
 
-/// The longest wait we'll take Discord's word for.
-pub(crate) const MAX_WAIT: Duration = Duration::from_secs(24 * 60 * 60);
+/// The longest wait we'll take Discord's word for. Requests sleep through
+/// it, so one bad response mustn't hold them up for long.
+pub(crate) const MAX_WAIT: Duration = Duration::from_secs(60 * 60);
 
-/// Seconds Discord asked us to wait, as a duration. A header can hold
-/// anything, and `Duration::from_secs_f64` panics on what isn't a length of
-/// time: a negative or non-numeric value is no wait, and a huge one is capped.
-pub(crate) fn wait(seconds: f64) -> Duration {
-    Duration::try_from_secs_f64(seconds.max(0.0)).map_or(MAX_WAIT, |wait| wait.min(MAX_WAIT))
+/// Seconds Discord asked us to wait, as a duration of at most [`MAX_WAIT`].
+/// A header can hold anything: this is None for what isn't a length of time
+/// (negative, infinite or not a number), which `Duration::from_secs_f64`
+/// panics on.
+pub(crate) fn wait(seconds: f64) -> Option<Duration> {
+    if !seconds.is_finite() || seconds < 0.0 {
+        return None;
+    }
+    // Only a wait too long for a `Duration` fails here.
+    Some(Duration::try_from_secs_f64(seconds).map_or(MAX_WAIT, |wait| wait.min(MAX_WAIT)))
 }
 
 #[derive(Default)]
@@ -78,7 +84,9 @@ impl RateLimiter {
             return;
         };
         let remaining = header("x-ratelimit-remaining").and_then(|v| v.parse().ok());
-        let reset_after = header("x-ratelimit-reset-after").and_then(|v| v.parse::<f64>().ok());
+        let reset_after = header("x-ratelimit-reset-after")
+            .and_then(|v| v.parse::<f64>().ok())
+            .and_then(wait);
 
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.routes.insert(route.to_owned(), hash.to_owned());
@@ -87,7 +95,7 @@ impl RateLimiter {
                 bucket_key(hash, route),
                 Bucket {
                     remaining,
-                    reset: Instant::now() + wait(reset_after),
+                    reset: Instant::now() + reset_after,
                 },
             );
         }
@@ -184,10 +192,10 @@ mod tests {
     }
 
     #[test]
-    fn a_nonsense_reset_header_is_no_wait() {
+    fn a_nonsense_reset_header_is_ignored() {
         let limiter = RateLimiter::default();
         let route = "GET:1:/channels/:major/messages";
-        for reset_after in ["nan", "-1"] {
+        for reset_after in ["nan", "-1", "inf"] {
             let mut headers = HeaderMap::new();
             headers.insert("x-ratelimit-bucket", "abc".parse().unwrap());
             headers.insert("x-ratelimit-remaining", "0".parse().unwrap());
@@ -201,14 +209,18 @@ mod tests {
     fn an_endless_reset_header_is_capped() {
         let limiter = RateLimiter::default();
         let route = "GET:1:/channels/:major/messages";
-        for reset_after in ["inf", "1e300"] {
+        for reset_after in ["86400", "1e300"] {
             let mut headers = HeaderMap::new();
             headers.insert("x-ratelimit-bucket", "abc".parse().unwrap());
             headers.insert("x-ratelimit-remaining", "0".parse().unwrap());
             headers.insert("x-ratelimit-reset-after", reset_after.parse().unwrap());
             limiter.update(route, &headers);
             let wait = limiter.delay(route).expect("the bucket is exhausted");
-            assert!(wait <= MAX_WAIT, "reset-after: {reset_after}");
+            let nearly = MAX_WAIT - Duration::from_secs(1);
+            assert!(
+                (nearly..=MAX_WAIT).contains(&wait),
+                "reset-after: {reset_after}"
+            );
         }
     }
 }

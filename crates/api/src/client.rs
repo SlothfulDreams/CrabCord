@@ -18,7 +18,10 @@ pub const API_BASE: &str = "https://discord.com/api/v9";
 const MAX_ATTEMPTS: u32 = 3;
 
 /// How long to wait after a 429 that doesn't say.
-const UNKNOWN_RETRY_AFTER_SECS: f64 = 10.0;
+const UNKNOWN_RETRY_AFTER: Duration = Duration::from_secs(10);
+
+/// The shortest wait after a 429, however soon it says to retry.
+const MIN_RETRY_AFTER: Duration = Duration::from_millis(500);
 
 /// A cheaply cloneable handle to the REST API for one account.
 #[derive(Clone)]
@@ -1578,7 +1581,7 @@ fn encode_path(segment: &str) -> String {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct RateLimitBody {
-    retry_after: f64,
+    retry_after: Option<f64>,
     global: bool,
 }
 
@@ -1593,13 +1596,14 @@ impl RateLimit {
     /// `Retry-After` header and are treated as global.
     fn parse(bytes: &[u8], retry_after_header: Option<f64>) -> Self {
         let body: Option<RateLimitBody> = serde_json::from_slice(bytes).ok();
-        let seconds = body
+        let retry_after = body
             .as_ref()
-            .map(|body| body.retry_after)
-            .or(retry_after_header)
-            .unwrap_or(UNKNOWN_RETRY_AFTER_SECS);
+            .and_then(|body| body.retry_after)
+            .and_then(ratelimit::wait)
+            .or_else(|| retry_after_header.and_then(ratelimit::wait))
+            .unwrap_or(UNKNOWN_RETRY_AFTER);
         Self {
-            retry_after: ratelimit::wait(seconds.max(0.5)),
+            retry_after: retry_after.max(MIN_RETRY_AFTER),
             global: body.is_none_or(|body| body.global),
         }
     }
@@ -1890,9 +1894,19 @@ mod tests {
     fn rate_limit_waits_stay_within_bounds() {
         let wait = |header: f64| RateLimit::parse(b"", Some(header)).retry_after;
         assert_eq!(wait(2.0), Duration::from_secs(2));
-        assert_eq!(wait(f64::NAN), Duration::from_millis(500));
-        assert_eq!(wait(-3.0), Duration::from_millis(500));
-        assert_eq!(wait(f64::INFINITY), ratelimit::MAX_WAIT);
+        assert_eq!(wait(0.0), MIN_RETRY_AFTER);
+        assert_eq!(wait(1e300), ratelimit::MAX_WAIT);
+        // What isn't a length of time counts as not being told.
+        for nonsense in [f64::NAN, -3.0, f64::INFINITY] {
+            assert_eq!(wait(nonsense), UNKNOWN_RETRY_AFTER, "{nonsense}");
+        }
+    }
+
+    #[test]
+    fn a_rate_limit_body_without_a_wait_falls_back_to_the_header() {
+        let limit = RateLimit::parse(br#"{"global":false}"#, Some(3.0));
+        assert_eq!(limit.retry_after, Duration::from_secs(3));
+        assert!(!limit.global);
     }
 
     #[test]
