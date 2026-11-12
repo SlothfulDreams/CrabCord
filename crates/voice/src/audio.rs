@@ -330,10 +330,13 @@ struct Mixer {
 }
 
 /// A thread holding cpal streams open; cpal streams must stay on the
-/// thread that created them. Dropping it closes them.
+/// thread that created them. Dropping it has the thread close them,
+/// without waiting for it to: closing a device can take a while, and
+/// what drops this is often a thread that mustn't stall.
 pub(crate) struct StreamThread {
-    stop: Arc<AtomicBool>,
-    thread: Option<std::thread::JoinHandle<()>>,
+    /// Dropped to tell the thread to close the streams.
+    stop: std::sync::mpsc::Sender<()>,
+    thread: std::thread::JoinHandle<()>,
 }
 
 impl StreamThread {
@@ -343,40 +346,31 @@ impl StreamThread {
         name: &str,
         open: impl FnOnce() -> Result<S, VoiceError> + Send + 'static,
     ) -> Result<Self, VoiceError> {
-        let stop = Arc::new(AtomicBool::new(false));
+        let (stop, stopped) = std::sync::mpsc::channel::<()>();
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
-        let thread = {
-            let stop = stop.clone();
-            std::thread::Builder::new()
-                .name(name.into())
-                .spawn(move || match open() {
-                    Ok(streams) => {
-                        let _ = ready_tx.send(Ok(()));
-                        while !stop.load(Ordering::Relaxed) {
-                            std::thread::sleep(std::time::Duration::from_millis(50));
-                        }
-                        drop(streams);
-                    }
-                    Err(err) => {
-                        let _ = ready_tx.send(Err(err));
-                    }
-                })
-                .map_err(VoiceError::Thread)?
-        };
+        let thread = std::thread::Builder::new()
+            .name(name.into())
+            .spawn(move || match open() {
+                Ok(streams) => {
+                    let _ = ready_tx.send(Ok(()));
+                    // Nothing is ever sent: this returns when `stop` drops.
+                    let _ = stopped.recv();
+                    drop(streams);
+                }
+                Err(err) => {
+                    let _ = ready_tx.send(Err(err));
+                }
+            })
+            .map_err(VoiceError::Thread)?;
         ready_rx.recv().map_err(|_| VoiceError::ThreadGone)??;
-        Ok(Self {
-            stop,
-            thread: Some(thread),
-        })
+        Ok(Self { stop, thread })
     }
-}
 
-impl Drop for StreamThread {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
+    /// Closes the streams and waits until they're closed, for when what
+    /// they were feeding is about to be read.
+    pub(crate) fn close(self) {
+        drop(self.stop);
+        let _ = self.thread.join();
     }
 }
 

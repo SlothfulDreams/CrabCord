@@ -51,7 +51,7 @@ impl Recorder {
     /// Stops recording and finishes the clip.
     pub fn finish(self) -> Result<VoiceClip, VoiceError> {
         let Self { clip, stream } = self;
-        drop(stream);
+        stream.close();
         let clip = clip.lock().unwrap_or_else(PoisonError::into_inner).take();
         clip.ok_or(VoiceError::ThreadGone)?.finish()
     }

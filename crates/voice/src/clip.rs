@@ -445,6 +445,14 @@ impl ClipPlayer {
     }
 }
 
+impl Drop for ClipPlayer {
+    /// The speakers close in their own time; until they have, they're
+    /// given silence.
+    fn drop(&mut self) {
+        self.set_volume(0.0);
+    }
+}
+
 /// Opens an output stream playing `sound` from `from`.
 fn open(
     sound: Sound,
