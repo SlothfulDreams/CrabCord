@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{FromSample, SampleFormat, SizedSample};
+use cpal::{BufferSize, FromSample, SampleFormat, SizedSample, SupportedBufferSize};
 use tokio::sync::mpsc;
 
 use crate::VoiceError;
@@ -582,7 +582,7 @@ where
     let mut samples: Vec<f32> = Vec::new();
     device
         .build_input_stream::<T, _, _>(
-            config.config(),
+            short_buffers(config),
             move |data: &[T], _| {
                 samples.clear();
                 samples.extend(data.iter().map(|s| s.to_sample::<f32>()));
@@ -592,6 +592,21 @@ where
             None,
         )
         .map_err(VoiceError::from)
+}
+
+/// How much sound a device is asked to take at a time.
+const BUFFER: std::time::Duration = std::time::Duration::from_millis(20);
+
+/// A device's stream settings with short buffers. Left to its own choice
+/// PulseAudio buffers about two seconds of playback, so what's heard runs
+/// that far behind what the stream was given.
+pub(crate) fn short_buffers(config: &cpal::SupportedStreamConfig) -> cpal::StreamConfig {
+    let mut stream = config.config();
+    if let SupportedBufferSize::Range { min, max } = *config.buffer_size() {
+        let frames = (f64::from(config.sample_rate()) * BUFFER.as_secs_f64()) as u32;
+        stream.buffer_size = BufferSize::Fixed(frames.clamp(min, max));
+    }
+    stream
 }
 
 /// Mixes in `f32` and plays in the device's own sample format.
@@ -607,7 +622,7 @@ where
     let mut samples: Vec<f32> = Vec::new();
     device
         .build_output_stream::<T, _, _>(
-            config.config(),
+            short_buffers(config),
             move |data: &mut [T], _| {
                 samples.resize(data.len(), 0.0);
                 playback.fill(&mut samples, channels);
@@ -854,6 +869,40 @@ impl Playback {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn device_config(rate: u32, buffer_size: SupportedBufferSize) -> cpal::SupportedStreamConfig {
+        cpal::SupportedStreamConfig::new(2, rate, buffer_size, SampleFormat::F32)
+    }
+
+    #[test]
+    fn short_buffers_ask_for_20_ms_at_a_time() {
+        let range = SupportedBufferSize::Range {
+            min: 1,
+            max: 1 << 20,
+        };
+        assert_eq!(
+            short_buffers(&device_config(48_000, range)).buffer_size,
+            BufferSize::Fixed(960)
+        );
+    }
+
+    #[test]
+    fn short_buffers_stay_within_what_the_device_takes() {
+        let range = SupportedBufferSize::Range {
+            min: 2_048,
+            max: 8_192,
+        };
+        assert_eq!(
+            short_buffers(&device_config(48_000, range)).buffer_size,
+            BufferSize::Fixed(2_048)
+        );
+    }
+
+    #[test]
+    fn short_buffers_leave_a_device_that_wont_say_to_choose() {
+        let config = device_config(48_000, SupportedBufferSize::Unknown);
+        assert_eq!(short_buffers(&config).buffer_size, BufferSize::Default);
+    }
 
     #[test]
     fn resampler_changes_length() {

@@ -46,6 +46,7 @@ gpui_kit::assets::icon_assets!(
         Users,
         Video,
         Volume2,
+        VolumeX,
         X
     ]
 );
@@ -103,6 +104,7 @@ const FILLED: &[(&str, &[u8])] = &[
     filled!("users"),
     filled!("video"),
     filled!("volume-2"),
+    filled!("volume-x"),
 ];
 
 /// The CrabCord glyph (the app icon without its tile), tinted like an icon.

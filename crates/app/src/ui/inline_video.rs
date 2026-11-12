@@ -22,6 +22,10 @@ use crate::theme::palette;
 /// Hover group for the video and the bar that shows over it.
 const GROUP: &str = "inline-video";
 
+/// Videos narrower than this have no room for a volume slider beside the
+/// seek bar; they keep the mute button.
+const VOLUME_SLIDER_MIN_WIDTH: u32 = 320;
+
 /// Samples in a second of decoded sound.
 const SOUND_RATE: f64 = 48_000.0;
 
@@ -107,9 +111,9 @@ impl InlineVideo {
             _bars: bars,
         };
         this.load(window, cx);
-        cx.on_release(|this, cx| {
+        cx.on_release_in(window, |this, window, cx| {
             if let Some(frame) = this.frame.take() {
-                cx.drop_image(frame, None);
+                cx.drop_image(frame, Some(window));
             }
         })
         .detach();
@@ -202,8 +206,11 @@ impl InlineVideo {
 
     /// Puts a frame on screen.
     fn show(&mut self, frame: BgraFrame, window: &mut Window, cx: &mut Context<Self>) {
+        // The window has to be named: while it's being updated, as it is
+        // here, it isn't among the windows `drop_image` searches, and the
+        // frame's texture would stay on the GPU for good.
         if let Some(old) = self.frame.take() {
-            cx.drop_image(old, None);
+            cx.drop_image(old, Some(window));
         }
         self.frame = crate::voice::to_render_image(frame);
         if let Some(player) = &self.player
@@ -426,12 +433,14 @@ impl InlineVideo {
                     button("video-mute", volume_icon)
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_mute(cx))),
                 )
-                .child(
-                    div()
-                        .flex_none()
-                        .w(px(56.))
-                        .child(Slider::new(&self.volume_bar)),
-                )
+                .when(self.size.0 >= VOLUME_SLIDER_MIN_WIDTH, |s| {
+                    s.child(
+                        div()
+                            .flex_none()
+                            .w(px(56.))
+                            .child(Slider::new(&self.volume_bar)),
+                    )
+                })
             })
     }
 }

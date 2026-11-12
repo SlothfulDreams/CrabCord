@@ -280,7 +280,7 @@ where
 {
     device
         .build_output_stream::<T, _, _>(
-            config.config(),
+            crate::audio::short_buffers(config),
             move |data: &mut [T], _| {
                 let volume = f32::from_bits(clip.volume.load(Ordering::Relaxed));
                 for frame in data.chunks_mut(clip.channels) {
