@@ -1228,18 +1228,21 @@ impl ChatView {
         let attachment = attachment.clone();
         poster
             .id(ElementId::Name(format!("video-{}", attachment.id).into()))
-            .on_click(cx.listener(move |this, _, _, cx| this.play_video(&attachment, cx)))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.play_video(&attachment, window, cx);
+            }))
             .into_any_element()
     }
 
-    fn play_video(&mut self, attachment: &Attachment, cx: &mut Context<Self>) {
+    fn play_video(&mut self, attachment: &Attachment, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(w), Some(h)) = (attachment.width, attachment.height) else {
             return;
         };
         let size = fit(w, h, 400, 300);
         let poster = proxied_image(&attachment.proxy_url, size, (w, h));
         let url = attachment.url.clone();
-        let video = cx.new(|cx| super::inline_video::InlineVideo::new(url, poster, size, cx));
+        let video =
+            cx.new(|cx| super::inline_video::InlineVideo::new(url, poster, size, window, cx));
         self.videos.insert(attachment.id, video);
         self.invalidate_rows(cx);
     }

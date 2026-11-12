@@ -1,5 +1,5 @@
-//! Videos and sound OpenH264 and Symphonia can't read (WebM, VP8, VP9,
-//! AV1, HEVC, Opus in Matroska), decoded through FFmpeg.
+//! Videos, and the sound Symphonia can't read (Opus in Matroska, say),
+//! decoded through FFmpeg.
 
 use std::io::Cursor;
 use std::time::Duration;
@@ -17,6 +17,14 @@ use crate::video::VideoFrame;
 /// Frames wider than this are shrunk; chat shows videos at most 400 wide.
 const MAX_WIDTH: u32 = 800;
 
+/// Readies FFmpeg, and has it log only errors: it warns about things
+/// ordinary files do.
+fn init() -> Result<(), ffmpeg_next::Error> {
+    ffmpeg_next::init()?;
+    ffmpeg_next::log::set_level(ffmpeg_next::log::Level::Error);
+    Ok(())
+}
+
 /// Opens a video where it sits in memory.
 fn open_input(bytes: &Bytes) -> Result<Input, ffmpeg_next::Error> {
     let stream = StreamIo::from_read_seek(Cursor::new(bytes.clone()))?;
@@ -30,22 +38,34 @@ fn failed(err: impl std::fmt::Display) -> VoiceError {
 pub struct FfmpegMovie {
     input: Input,
     stream: usize,
+    /// The video stream's first timestamp, and how many seconds one of its
+    /// timestamp units lasts.
+    start: i64,
+    time_base: f64,
     decoder: decoder::Video,
     scaler: Option<(scaling::Context, (u32, u32))>,
     finished: bool,
+    /// After a jump, frames that end before this are decoded but not shown.
+    skip_until: Option<Duration>,
+    /// When the frame last returned is shown, from the start of the video.
+    position: Duration,
+    /// How long each frame shows, on average.
     pub frame_time: Duration,
     pub duration: Duration,
 }
 
 impl FfmpegMovie {
     pub fn open(bytes: &Bytes) -> Result<Self, VoiceError> {
-        ffmpeg_next::init().map_err(failed)?;
+        init().map_err(failed)?;
         let input = open_input(bytes).map_err(failed)?;
         let stream = input
             .streams()
             .best(Type::Video)
             .ok_or_else(|| failed("it has no video"))?;
         let index = stream.index();
+        // A stream that doesn't say where it starts has `i64::MIN` here.
+        let start = stream.start_time().max(0);
+        let time_base = f64::from(stream.time_base());
         let rate = stream.avg_frame_rate();
         let frame_time = if rate.numerator() > 0 && rate.denominator() > 0 {
             Duration::from_secs_f64(f64::from(rate.denominator()) / f64::from(rate.numerator()))
@@ -64,12 +84,38 @@ impl FfmpegMovie {
         Ok(Self {
             input,
             stream: index,
+            start,
+            time_base,
             decoder,
             scaler: None,
             finished: false,
+            skip_until: None,
+            position: Duration::ZERO,
             frame_time,
             duration,
         })
+    }
+
+    /// When the frame last returned is shown, from the start of the video.
+    pub fn position(&self) -> Duration {
+        self.position
+    }
+
+    /// Jumps to the frame shown at `to`. A video that can't be searched
+    /// carries on from where it is.
+    pub fn seek(&mut self, to: Duration) {
+        // FFmpeg's own times count from the stream's first timestamp.
+        let offset = (self.start as f64 * self.time_base * 1e6) as i64;
+        let target = i64::try_from(to.as_micros())
+            .unwrap_or(i64::MAX)
+            .saturating_add(offset);
+        // This lands on the key frame before; the frames from there up to
+        // `to` are decoded and dropped by `next_frame`.
+        if self.input.seek(target, ..target).is_ok() {
+            self.decoder.flush();
+            self.finished = false;
+            self.skip_until = Some(to);
+        }
     }
 
     /// The next frame, or None at the end.
@@ -77,6 +123,15 @@ impl FfmpegMovie {
         loop {
             let mut decoded = frame::Video::empty();
             if self.decoder.receive_frame(&mut decoded).is_ok() {
+                let time = self.time_of(&decoded);
+                if self
+                    .skip_until
+                    .is_some_and(|until| time + self.frame_time <= until)
+                {
+                    continue;
+                }
+                self.skip_until = None;
+                self.position = time;
                 return self.convert(&decoded);
             }
             if self.finished {
@@ -93,6 +148,16 @@ impl FfmpegMovie {
                 }
             }
         }
+    }
+
+    /// When a decoded frame is shown: by its timestamp, or one frame after
+    /// the last if it has none.
+    fn time_of(&self, decoded: &frame::Video) -> Duration {
+        let Some(timestamp) = decoded.timestamp() else {
+            return self.position + self.frame_time;
+        };
+        let seconds = timestamp.saturating_sub(self.start) as f64 * self.time_base;
+        Duration::try_from_secs_f64(seconds).unwrap_or(Duration::ZERO)
     }
 
     fn next_packet(&mut self) -> Option<ffmpeg_next::Packet> {
@@ -150,7 +215,7 @@ impl FfmpegMovie {
 
 /// A file's sound as mono 48 kHz samples.
 pub fn sound(bytes: &Bytes) -> Option<Vec<f32>> {
-    ffmpeg_next::init().ok()?;
+    init().ok()?;
     let mut input = open_input(bytes).ok()?;
     let stream = input.streams().best(Type::Audio)?;
     let index = stream.index();
@@ -190,21 +255,35 @@ pub fn sound(bytes: &Bytes) -> Option<Vec<f32>> {
     (!samples.is_empty()).then_some(samples)
 }
 
+/// Sample videos for tests: each is one second of a 64×48 test pattern at
+/// five frames a second, with a tone.
 #[cfg(test)]
-mod tests {
+pub(crate) mod samples {
     use std::sync::Arc;
 
+    use crate::movie::Bytes;
+
+    pub(crate) const VP9_OPUS: &[u8] = include_bytes!("../testdata/vp9-opus.webm");
+    pub(crate) const VP8_VORBIS: &[u8] = include_bytes!("../testdata/vp8-vorbis.webm");
+    /// Its index comes after the pictures, so reading it has to seek.
+    pub(crate) const HEVC_AAC: &[u8] = include_bytes!("../testdata/hevc-aac.mp4");
+    /// Its frames are stored out of the order they're shown in.
+    pub(crate) const H264_AAC: &[u8] = include_bytes!("../testdata/h264-aac.mp4");
+
+    pub(crate) fn bytes(file: &[u8]) -> Bytes {
+        Bytes(Arc::new(file.to_vec()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::samples::{H264_AAC, HEVC_AAC, VP8_VORBIS, VP9_OPUS, bytes};
     use super::*;
 
-    // Each is one second of a 64×48 test pattern at five frames a second,
-    // with a tone.
-    const VP9_OPUS: &[u8] = include_bytes!("../testdata/vp9-opus.webm");
-    const VP8_VORBIS: &[u8] = include_bytes!("../testdata/vp8-vorbis.webm");
-    /// Its index comes after the pictures, so reading it has to seek.
-    const HEVC_AAC: &[u8] = include_bytes!("../testdata/hevc-aac.mp4");
-
-    fn bytes(file: &[u8]) -> Bytes {
-        Bytes(Arc::new(file.to_vec()))
+    /// When each frame from the current position on is shown, in
+    /// milliseconds.
+    fn frame_times(movie: &mut FfmpegMovie) -> Vec<u128> {
+        std::iter::from_fn(|| movie.next_frame().map(|_| movie.position().as_millis())).collect()
     }
 
     /// The size of every frame in a video.
@@ -228,6 +307,36 @@ mod tests {
     #[test]
     fn an_hevc_mp4_decodes_every_frame() {
         assert_eq!(frame_sizes(HEVC_AAC), [(64, 48, 64 * 48 * 4); 5]);
+    }
+
+    #[test]
+    fn an_h264_mp4_decodes_every_frame() {
+        assert_eq!(frame_sizes(H264_AAC), [(64, 48, 64 * 48 * 4); 5]);
+    }
+
+    #[test]
+    fn frames_come_in_the_order_theyre_shown() {
+        for (name, file) in [("vp9", VP9_OPUS), ("h264", H264_AAC), ("hevc", HEVC_AAC)] {
+            let mut movie = FfmpegMovie::open(&bytes(file)).unwrap();
+            assert_eq!(frame_times(&mut movie), [0, 200, 400, 600, 800], "{name}");
+        }
+    }
+
+    #[test]
+    fn a_jump_lands_on_the_frame_shown_then() {
+        for (name, file) in [("vp9", VP9_OPUS), ("h264", H264_AAC), ("hevc", HEVC_AAC)] {
+            let mut movie = FfmpegMovie::open(&bytes(file)).unwrap();
+            movie.seek(Duration::from_millis(650));
+            assert_eq!(frame_times(&mut movie), [600, 800], "{name}");
+        }
+    }
+
+    #[test]
+    fn a_jump_back_plays_from_there_again() {
+        let mut movie = FfmpegMovie::open(&bytes(VP9_OPUS)).unwrap();
+        while movie.next_frame().is_some() {}
+        movie.seek(Duration::from_millis(400));
+        assert_eq!(frame_times(&mut movie), [400, 600, 800]);
     }
 
     #[test]

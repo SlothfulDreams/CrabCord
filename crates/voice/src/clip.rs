@@ -1,7 +1,7 @@
 //! Voice messages: Ogg Opus clips decoded and played on the speakers.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
@@ -170,6 +170,8 @@ pub fn decode_sound(
 pub struct ClipPlayer {
     /// How far it has played, in 48 kHz samples.
     played: Arc<AtomicUsize>,
+    /// The volume, as an `f32`'s bits.
+    volume: Arc<AtomicU32>,
     total: usize,
     _stream: StreamThread,
 }
@@ -184,15 +186,17 @@ impl ClipPlayer {
         volume: f32,
     ) -> Result<Self, VoiceError> {
         let played = Arc::new(AtomicUsize::new(from));
+        let volume = Arc::new(AtomicU32::new(volume.to_bits()));
         let total = samples.len();
         let stream = {
-            let played = played.clone();
+            let (played, volume) = (played.clone(), volume.clone());
             StreamThread::spawn("crabcord-clip", move || {
                 open(&samples, from, output.as_deref(), volume, played)
             })?
         };
         Ok(Self {
             played,
+            volume,
             total,
             _stream: stream,
         })
@@ -206,6 +210,11 @@ impl ClipPlayer {
     pub fn finished(&self) -> bool {
         self.position() >= self.total
     }
+
+    /// Changes the volume of what's playing.
+    pub fn set_volume(&self, volume: f32) {
+        self.volume.store(volume.to_bits(), Ordering::Relaxed);
+    }
 }
 
 /// Opens an output stream playing `samples` from `from`, resampled to the
@@ -214,7 +223,7 @@ fn open(
     samples: &[f32],
     from: usize,
     output: Option<&str>,
-    volume: f32,
+    volume: Arc<AtomicU32>,
     played: Arc<AtomicUsize>,
 ) -> Result<cpal::Stream, VoiceError> {
     let device = find_device(false, output).ok_or(VoiceError::NoSpeaker)?;
@@ -256,7 +265,8 @@ struct Clip {
     /// 48 kHz samples per device sample.
     ratio: f64,
     channels: usize,
-    volume: f32,
+    /// As an `f32`'s bits, so it can change while playing.
+    volume: Arc<AtomicU32>,
     played: Arc<AtomicUsize>,
 }
 
@@ -272,8 +282,9 @@ where
         .build_output_stream::<T, _, _>(
             config.config(),
             move |data: &mut [T], _| {
+                let volume = f32::from_bits(clip.volume.load(Ordering::Relaxed));
                 for frame in data.chunks_mut(clip.channels) {
-                    let sample = clip.samples.get(clip.next).copied().unwrap_or(0.0) * clip.volume;
+                    let sample = clip.samples.get(clip.next).copied().unwrap_or(0.0) * volume;
                     frame.fill(T::from_sample(sample));
                     clip.next += 1;
                 }
@@ -360,7 +371,7 @@ mod tests {
 
     #[test]
     fn a_videos_sound_decodes_from_its_shared_bytes() {
-        let bytes = crate::movie::Bytes(std::sync::Arc::new(wav(2)));
+        let bytes = crate::movie_ffmpeg::samples::bytes(&wav(2));
         let samples = crate::movie::sound(&bytes).unwrap();
         assert!(samples.len().abs_diff(96_000) < 100);
     }

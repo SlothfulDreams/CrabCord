@@ -236,7 +236,7 @@ fn bars(levels: &[u8]) -> Vec<u8> {
 }
 
 /// `0:07` or `12:30`.
-fn clock(secs: f64) -> String {
+pub(super) fn clock(secs: f64) -> String {
     let secs = secs.max(0.0).round() as u64;
     format!("{}:{:02}", secs / 60, secs % 60)
 }
