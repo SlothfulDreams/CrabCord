@@ -1,9 +1,10 @@
 //! A video attachment playing in chat. It starts downloading on the first
 //! click and plays in place as it arrives, with its sound, and a bar along
-//! the bottom to pause it, move through it and change its volume.
+//! the bottom to pause it, move through it, change its volume and show it
+//! full screen.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crabcord_voice::clip::{ClipPlayer, SoundTrack};
 use crabcord_voice::download::Download;
@@ -24,9 +25,10 @@ use crate::theme::palette;
 /// Hover group for the video and the bar that shows over it.
 const GROUP: &str = "inline-video";
 
-/// Videos narrower than this have no room for a volume slider beside the
-/// seek bar; they keep the mute button.
-const VOLUME_SLIDER_MIN_WIDTH: u32 = 320;
+/// Videos narrower than this have no room for a volume slider or the
+/// video's length beside the seek bar; they keep the mute button and the
+/// time it's at.
+const ROOMY_WIDTH: u32 = 320;
 
 /// Samples in a second of decoded sound.
 const SOUND_RATE: f64 = 48_000.0;
@@ -34,6 +36,30 @@ const SOUND_RATE: f64 = 48_000.0;
 /// How far the sound may run from the picture before it's started again
 /// in step; a stall in the download can leave them apart.
 const DRIFT: Duration = Duration::from_millis(300);
+
+/// How long the bar stays over a full-screen video after the pointer or
+/// a key last moved.
+const BAR_LINGERS: Duration = Duration::from_secs(3);
+
+/// How far the arrow keys move through a full-screen video.
+const SKIP: Duration = Duration::from_secs(5);
+
+/// Emitted when the video goes full screen or comes back to the chat, so
+/// the chat shows it in the right place.
+pub struct Resized;
+
+impl EventEmitter<Resized> for InlineVideo {}
+
+/// What a full-screen video remembers, to put things back afterwards.
+struct Expanded {
+    /// The window was full screen already, and stays so.
+    window_was_fullscreen: bool,
+    /// The window has gone full screen for the video. If it stops being
+    /// so some other way, the video goes back to the chat.
+    window_went_fullscreen: bool,
+    /// What had the keyboard.
+    focused: Option<FocusHandle>,
+}
 
 enum State {
     Loading,
@@ -73,8 +99,19 @@ pub struct InlineVideo {
     volume_bar: Entity<SliderState>,
     /// The seek bar is being dragged, so playback mustn't move it.
     scrubbing: bool,
+    /// The pixels frames are being decoded to fit in.
+    fitted: (u32, u32),
+    /// Set while the video fills the window.
+    expanded: Option<Expanded>,
+    /// Takes the keyboard while the video is full screen.
+    focus: FocusHandle,
+    /// When the pointer or a key last moved over the full-screen video.
+    stirred: Instant,
+    /// Runs while the bar shows over a full-screen video, and hides it
+    /// once nothing has stirred for a while.
+    bar_lingering: Option<Task<()>>,
     _frames: Option<Task<()>>,
-    _bars: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl InlineVideo {
@@ -96,9 +133,10 @@ impl InlineVideo {
                 .step(1.)
                 .default_value(100.)
         });
-        let bars = [
+        let subscriptions = [
             cx.subscribe_in(&seek_bar, window, Self::on_seek_bar),
             cx.subscribe_in(&volume_bar, window, Self::on_volume_bar),
+            cx.observe_window_bounds(window, Self::on_window_resized),
         ];
         let mut this = Self {
             url,
@@ -119,8 +157,13 @@ impl InlineVideo {
             seek_bar,
             volume_bar,
             scrubbing: false,
+            fitted: (0, 0),
+            expanded: None,
+            focus: cx.focus_handle(),
+            stirred: Instant::now(),
+            bar_lingering: None,
             _frames: None,
-            _bars: bars,
+            _subscriptions: subscriptions,
         };
         this.load(window, cx);
         cx.on_release_in(window, |this, window, cx| {
@@ -130,6 +173,12 @@ impl InlineVideo {
             // Whatever is still downloading or decoding it stops.
             if let Some(download) = &this.download {
                 download.fail("the video was closed");
+            }
+            if let Some(expanded) = &this.expanded
+                && !expanded.window_was_fullscreen
+                && window.is_fullscreen()
+            {
+                window.toggle_fullscreen();
             }
         })
         .detach();
@@ -156,11 +205,13 @@ impl InlineVideo {
         };
         self.state = State::Loading;
         self.position = from;
+        let fit = self.fit(window);
+        self.fitted = fit;
         self._frames = Some(cx.spawn_in(window, async move |this, cx| {
             // This waits for enough of the file to arrive to open it.
             let started = cx
                 .background_executor()
-                .spawn(async move { MoviePlayer::start(download, from) })
+                .spawn(async move { MoviePlayer::start(download, from, fit) })
                 .await;
             let mut frames = match started {
                 Ok((player, frames)) => {
@@ -305,6 +356,150 @@ impl InlineVideo {
         cx.notify();
     }
 
+    /// Moves [`SKIP`] through the video, backwards if `back`.
+    fn skip(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let to = if back {
+            self.position.saturating_sub(SKIP)
+        } else {
+            (self.position + SKIP).min(self.duration)
+        };
+        self.seek(to, window, cx);
+        self.move_seek_bar(window, cx);
+    }
+
+    /// The size the chat shows the video at.
+    pub fn size(&self) -> (u32, u32) {
+        self.size
+    }
+
+    /// Whether the video fills the window rather than sitting in the chat.
+    pub fn is_expanded(&self) -> bool {
+        self.expanded.is_some()
+    }
+
+    /// The pixels the video is shown in, which its frames are decoded to
+    /// fit.
+    fn fit(&self, window: &Window) -> (u32, u32) {
+        let scale = window.scale_factor();
+        let pixels = |length: f32| (length * scale).ceil() as u32;
+        if self.is_expanded() {
+            let viewport = window.viewport_size();
+            (
+                pixels(viewport.width.into()),
+                pixels(viewport.height.into()),
+            )
+        } else {
+            (pixels(self.size.0 as f32), pixels(self.size.1 as f32))
+        }
+    }
+
+    /// Has frames decoded at the size they're now shown at, if that has
+    /// changed.
+    fn refit(&mut self, window: &Window) {
+        let fit = self.fit(window);
+        let Some(player) = self.player.as_ref().filter(|_| fit != self.fitted) else {
+            return;
+        };
+        self.fitted = fit;
+        player.set_fit(fit);
+        // A paused video shows its frame again, at the new size.
+        if matches!(self.state, State::Paused) {
+            player.seek(self.position);
+        }
+    }
+
+    /// Fills the screen with the video, or puts it back in the chat.
+    fn toggle_expanded(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.expanded.take() {
+            Some(expanded) => {
+                if !expanded.window_was_fullscreen && window.is_fullscreen() {
+                    window.toggle_fullscreen();
+                }
+                if let Some(focused) = expanded.focused {
+                    window.focus(&focused, cx);
+                }
+                self.bar_lingering = None;
+            }
+            None => {
+                let window_was_fullscreen = window.is_fullscreen();
+                if !window_was_fullscreen {
+                    window.toggle_fullscreen();
+                }
+                self.expanded = Some(Expanded {
+                    window_was_fullscreen,
+                    window_went_fullscreen: false,
+                    focused: window.focused(cx),
+                });
+                window.focus(&self.focus, cx);
+                self.stir(cx);
+            }
+        }
+        self.refit(window);
+        cx.emit(Resized);
+        cx.notify();
+    }
+
+    /// The window changed size: as it does on its way to full screen, and
+    /// when something else takes it out of full screen again.
+    fn on_window_resized(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(expanded) = &mut self.expanded {
+            if window.is_fullscreen() {
+                expanded.window_went_fullscreen = true;
+            } else if expanded.window_went_fullscreen && !expanded.window_was_fullscreen {
+                self.toggle_expanded(window, cx);
+                return;
+            }
+        }
+        self.refit(window);
+    }
+
+    /// The pointer or a key moved over the full-screen video: its bar
+    /// shows, until nothing has for [`BAR_LINGERS`].
+    fn stir(&mut self, cx: &mut Context<Self>) {
+        self.stirred = Instant::now();
+        if self.bar_lingering.is_some() {
+            return;
+        }
+        self.bar_lingering = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let Ok(left) = this.read_with(cx, |this, _| {
+                    (this.stirred + BAR_LINGERS).checked_duration_since(Instant::now())
+                }) else {
+                    return;
+                };
+                match left {
+                    Some(left) => cx.background_executor().timer(left).await,
+                    None => break,
+                }
+            }
+            this.update(cx, |this, cx| {
+                this.bar_lingering = None;
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    /// The keys a full-screen video answers to.
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_expanded() || event.keystroke.modifiers.modified() {
+            return;
+        }
+        match event.keystroke.key.as_str() {
+            "escape" | "f" => self.toggle_expanded(window, cx),
+            "space" | "k" => self.toggle(window, cx),
+            "left" => self.skip(true, window, cx),
+            "right" => self.skip(false, window, cx),
+            "m" => self.toggle_mute(cx),
+            _ => return,
+        }
+        if self.is_expanded() {
+            self.stir(cx);
+        }
+        cx.stop_propagation();
+    }
+
     /// How loud the sound plays: the video's volume on top of the app's.
     fn loudness(&self, cx: &App) -> f32 {
         if self.muted {
@@ -385,15 +580,20 @@ impl InlineVideo {
                 self.start_sound(cx);
             }
             State::Ended => self.play_from(Duration::ZERO, window, cx),
-            State::Loading | State::Failed(_) => cx.open_url(&self.url),
+            // It starts by itself in a moment.
+            State::Loading => {}
+            State::Failed(_) => cx.open_url(&self.url),
         }
         cx.notify();
     }
 
-    /// The bar along the bottom: play or pause, the time, the seek bar and
-    /// the volume.
+    /// The bar along the bottom: play or pause, the time, the seek bar,
+    /// the volume and full screen.
     fn controls(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let playing = matches!(self.state, State::Playing);
+        let expanded = self.is_expanded();
+        // A narrow video keeps what room it has for the seek bar.
+        let roomy = expanded || self.size.0 >= ROOMY_WIDTH;
         let button = |id: &'static str, icon: IconName| {
             div()
                 .id(id)
@@ -427,9 +627,14 @@ impl InlineVideo {
             .bg(gpui_kit::black().opacity(0.6))
             .text_color(gpui_kit::white())
             .text_xs()
-            // While playing, the bar only shows with the pointer over the video.
-            .when(playing, |s| {
+            // While playing, the bar only shows with the pointer over the
+            // video; full screen it always is, so there it shows for a
+            // while after the pointer moves.
+            .when(playing && !expanded, |s| {
                 s.opacity(0.).group_hover(GROUP, |s| s.opacity(1.))
+            })
+            .when(playing && expanded && self.bar_lingering.is_none(), |s| {
+                s.opacity(0.)
             })
             // A press on the bar is the bar's, not the picture's.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -437,18 +642,22 @@ impl InlineVideo {
                 button("video-play", play_icon)
                     .on_click(cx.listener(|this, _, window, cx| this.toggle(window, cx))),
             )
-            .child(div().flex_none().child(format!(
-                "{} / {}",
-                clock(self.position.as_secs_f64()),
-                clock(self.duration.as_secs_f64())
-            )))
+            .child(div().flex_none().child(if roomy {
+                format!(
+                    "{} / {}",
+                    clock(self.position.as_secs_f64()),
+                    clock(self.duration.as_secs_f64())
+                )
+            } else {
+                clock(self.position.as_secs_f64())
+            }))
             .child(div().flex_1().child(Slider::new(&self.seek_bar)))
             .when(self.has_sound(), |s| {
                 s.child(
                     button("video-mute", volume_icon)
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_mute(cx))),
                 )
-                .when(self.size.0 >= VOLUME_SLIDER_MIN_WIDTH, |s| {
+                .when(roomy, |s| {
                     s.child(
                         div()
                             .flex_none()
@@ -457,6 +666,17 @@ impl InlineVideo {
                     )
                 })
             })
+            .child(
+                button(
+                    "video-expand",
+                    if expanded {
+                        IconName::Minimize
+                    } else {
+                        IconName::Maximize
+                    },
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_expanded(window, cx))),
+            )
     }
 }
 
@@ -511,6 +731,14 @@ async fn fetch_from(
     Ok(false)
 }
 
+/// The size a picture of `size` is shown at to fill a `space` as far as
+/// its shape allows.
+fn enlarged(size: (u32, u32), space: (f32, f32)) -> (f32, f32) {
+    let (width, height) = (size.0.max(1) as f32, size.1.max(1) as f32);
+    let scale = (space.0 / width).min(space.1 / height);
+    (width * scale, height * scale)
+}
+
 /// How far through `duration` a `position` is, from 0 to 1.
 fn fraction(position: Duration, duration: Duration) -> f32 {
     if duration.is_zero() {
@@ -520,13 +748,23 @@ fn fraction(position: Duration, duration: Duration) -> f32 {
 }
 
 impl Render for InlineVideo {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = palette();
         let (width, height) = self.size;
-        let picture = match &self.frame {
-            Some(frame) => img(frame.clone()).size_full().into_any_element(),
-            None => img(self.poster.clone()).size_full().into_any_element(),
+        let expanded = self.is_expanded();
+        // Full screen, the picture is as large as fits the window.
+        let shown = if expanded {
+            let viewport = window.viewport_size();
+            enlarged(self.size, (viewport.width.into(), viewport.height.into()))
+        } else {
+            (width as f32, height as f32)
         };
+        let picture = match &self.frame {
+            Some(frame) => img(frame.clone()),
+            None => img(self.poster.clone()),
+        }
+        .w(px(shown.0))
+        .h(px(shown.1));
         let overlay = match &self.state {
             State::Playing => None,
             State::Loading => Some(div().text_sm().child("Loading…").into_any_element()),
@@ -546,12 +784,26 @@ impl Render for InlineVideo {
             .id("inline-video")
             .group(GROUP)
             .relative()
-            .w(px(width as f32))
-            .h(px(height as f32))
-            .rounded_md()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key))
+            .map(|s| {
+                if expanded {
+                    s.size_full()
+                        .on_mouse_move(cx.listener(|this, _, _, cx| this.stir(cx)))
+                } else {
+                    s.w(px(width as f32))
+                        .h(px(height as f32))
+                        .rounded_md()
+                        .border_1()
+                        .border_color(palette.divider)
+                }
+            })
             .overflow_hidden()
             .bg(gpui_kit::black())
             .cursor_pointer()
+            .flex()
+            .items_center()
+            .justify_center()
             .child(picture)
             .when_some(overlay, |s, overlay| {
                 s.child(
@@ -577,15 +829,35 @@ impl Render for InlineVideo {
                 )
             })
             .children(controls)
-            .border_1()
-            .border_color(palette.divider)
-            .on_click(cx.listener(|this, _, window, cx| this.toggle(window, cx)))
+            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                // Keys are `on_key`'s, Space among them.
+                if event.is_keyboard() {
+                    return;
+                }
+                let failed = matches!(this.state, State::Failed(_));
+                match event.click_count() {
+                    // A second click undoes the first's pause or play, and
+                    // goes full screen or back.
+                    2 if !failed => {
+                        this.toggle(window, cx);
+                        this.toggle_expanded(window, cx);
+                    }
+                    2 => {}
+                    _ => this.toggle(window, cx),
+                }
+            }))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Duration, fraction};
+    use super::{Duration, enlarged, fraction};
+
+    #[test]
+    fn a_full_screen_picture_fills_the_side_that_fits() {
+        assert_eq!(enlarged((480, 270), (1920., 1200.)), (1920., 1080.));
+        assert_eq!(enlarged((150, 300), (1920., 1200.)), (600., 1200.));
+    }
 
     #[test]
     fn fraction_is_how_far_through_the_video() {

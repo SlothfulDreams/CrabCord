@@ -48,28 +48,33 @@ pub struct MoviePlayer {
     seek: Arc<AtomicU64>,
     /// When the frame last sent is shown, in microseconds from the start.
     position: Arc<AtomicU64>,
+    /// The size frames are shrunk to fit in: the width, then the height.
+    fit: Arc<AtomicU64>,
     pub duration: Duration,
 }
 
 impl MoviePlayer {
     /// Opens the video and starts showing it from `from`, sending each
-    /// frame when it's due. The receiver closes after the last one. The
-    /// video is opened on the player's own thread, since FFmpeg's state
-    /// stays on one thread.
+    /// frame when it's due, shrunk to fit in `fit` pixels. The receiver
+    /// closes after the last one. The video is opened on the player's own
+    /// thread, since FFmpeg's state stays on one thread.
     pub fn start(
         download: Download,
         from: Duration,
+        fit: (u32, u32),
     ) -> Result<(Self, mpsc::Receiver<BgraFrame>), VoiceError> {
         let (frames, receiver) = mpsc::channel(2);
         let paused = Arc::new(AtomicBool::new(false));
         let stop = Arc::new(AtomicBool::new(false));
         let seek = Arc::new(AtomicU64::new(NO_SEEK));
         let position = Arc::new(AtomicU64::new(micros(from)));
+        let fit = Arc::new(AtomicU64::new(pack(fit)));
         let shared = Shared {
             paused: paused.clone(),
             stop: stop.clone(),
             seek: seek.clone(),
             position: position.clone(),
+            fit: fit.clone(),
         };
         let (opened_tx, opened) = std::sync::mpsc::channel();
         std::thread::Builder::new()
@@ -97,9 +102,15 @@ impl MoviePlayer {
             stop,
             seek,
             position,
+            fit,
             duration,
         };
         Ok((player, receiver))
+    }
+
+    /// Has the frames from here on shrunk to fit in `fit` pixels instead.
+    pub fn set_fit(&self, fit: (u32, u32)) {
+        self.fit.store(pack(fit), Ordering::Relaxed);
     }
 
     pub fn set_paused(&self, paused: bool) {
@@ -129,12 +140,22 @@ fn micros(time: Duration) -> u64 {
     u64::try_from(time.as_micros()).unwrap_or(u64::MAX)
 }
 
+/// A width and height in one number, to share between threads.
+fn pack((width, height): (u32, u32)) -> u64 {
+    u64::from(width) << 32 | u64::from(height)
+}
+
+fn unpack(size: u64) -> (u32, u32) {
+    ((size >> 32) as u32, size as u32)
+}
+
 /// What the player's thread shares with its [`MoviePlayer`].
 struct Shared {
     paused: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     seek: Arc<AtomicU64>,
     position: Arc<AtomicU64>,
+    fit: Arc<AtomicU64>,
 }
 
 impl Shared {
@@ -158,6 +179,7 @@ impl Shared {
                 clock = None;
                 continue;
             }
+            movie.fit = unpack(self.fit.load(Ordering::Relaxed));
             let Some(frame) = movie.next_frame() else {
                 break;
             };
@@ -193,10 +215,14 @@ mod tests {
     use super::*;
     use crate::movie_ffmpeg::samples;
 
+    /// Large enough that the samples play at their own size.
+    const WHOLE: (u32, u32) = (1920, 1080);
+
     /// Every frame a player sends before it finishes.
     fn frames_from(from: Duration) -> (MoviePlayer, usize) {
         let (player, mut frames) =
-            MoviePlayer::start(samples::bytes(samples::VP9_OPUS), from).expect("the sample opens");
+            MoviePlayer::start(samples::bytes(samples::VP9_OPUS), from, WHOLE)
+                .expect("the sample opens");
         let count = std::iter::from_fn(|| frames.blocking_recv()).count();
         (player, count)
     }
@@ -233,7 +259,7 @@ mod tests {
                 move || trickle(&download, file)
             });
             let (_player, mut frames) =
-                MoviePlayer::start(download, Duration::ZERO).expect("the sample opens");
+                MoviePlayer::start(download, Duration::ZERO, WHOLE).expect("the sample opens");
             let shown = std::iter::from_fn(|| frames.blocking_recv()).count();
             assert_eq!(shown, 5, "{name}");
             feeding.join().unwrap();
@@ -259,7 +285,7 @@ mod tests {
     #[test]
     fn a_player_knows_how_long_the_video_is() {
         let (player, _frames) =
-            MoviePlayer::start(samples::bytes(samples::VP9_OPUS), Duration::ZERO)
+            MoviePlayer::start(samples::bytes(samples::VP9_OPUS), Duration::ZERO, WHOLE)
                 .expect("the sample opens");
         assert!(player.duration.abs_diff(Duration::from_secs(1)) < Duration::from_millis(100));
     }
@@ -267,7 +293,7 @@ mod tests {
     #[test]
     fn a_paused_player_shows_the_frame_it_jumps_to() {
         let (player, mut frames) =
-            MoviePlayer::start(samples::bytes(samples::VP9_OPUS), Duration::ZERO)
+            MoviePlayer::start(samples::bytes(samples::VP9_OPUS), Duration::ZERO, WHOLE)
                 .expect("the sample opens");
         frames.blocking_recv().expect("the first frame");
         player.set_paused(true);
@@ -278,5 +304,23 @@ mod tests {
         player.seek(Duration::from_millis(600));
         frames.blocking_recv().expect("the frame jumped to");
         assert_eq!(player.position(), Duration::from_millis(600));
+    }
+
+    #[test]
+    fn frames_fit_the_size_theyre_shown_at() {
+        let (player, mut frames) =
+            MoviePlayer::start(samples::bytes(samples::VP9_OPUS), Duration::ZERO, (32, 32))
+                .expect("the sample opens");
+        let small = frames.blocking_recv().expect("the first frame");
+        assert_eq!((small.width, small.height), (32, 24));
+
+        // Shown larger from here on, as when going full screen.
+        player.set_paused(true);
+        std::thread::sleep(Duration::from_millis(300));
+        while frames.try_recv().is_ok() {}
+        player.set_fit(WHOLE);
+        player.seek(Duration::from_millis(600));
+        let large = frames.blocking_recv().expect("the frame jumped to");
+        assert_eq!((large.width, large.height), (64, 48));
     }
 }

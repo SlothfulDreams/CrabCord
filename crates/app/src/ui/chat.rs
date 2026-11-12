@@ -375,6 +375,11 @@ impl ChatView {
     /// Mirrors whether the workspace shows this chat.
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         let appeared = shown && !self.shown;
+        // Videos stop when the chat is left, rather than playing on unseen.
+        if !shown && self.shown && !self.videos.is_empty() {
+            self.videos.clear();
+            self.invalidate_rows(cx);
+        }
         self.shown = shown;
         if appeared && self.list.is_following_tail() {
             self.mark_read(cx);
@@ -1220,7 +1225,18 @@ impl ChatView {
     /// A video attachment: playing in place once clicked.
     fn video_player(&self, attachment: &Attachment, cx: &Context<Self>) -> AnyElement {
         if let Some(video) = self.videos.get(&attachment.id) {
-            return video.clone().into_any_element();
+            let playing = video.read(cx);
+            if !playing.is_expanded() {
+                return video.clone().into_any_element();
+            }
+            // It's shown over the whole window; this keeps its place.
+            let (width, height) = playing.size();
+            return div()
+                .w(px(width as f32))
+                .h(px(height as f32))
+                .rounded_md()
+                .bg(gpui_kit::black())
+                .into_any_element();
         }
         let Some(poster) = video_poster(attachment) else {
             return div().into_any_element();
@@ -1244,8 +1260,35 @@ impl ChatView {
         let length = attachment.size;
         let video = cx
             .new(|cx| super::inline_video::InlineVideo::new(url, poster, size, length, window, cx));
+        // Going full screen moves it out of its row, and back.
+        cx.subscribe(&video, |this, _, _: &super::inline_video::Resized, cx| {
+            this.invalidate_rows(cx);
+            cx.notify();
+        })
+        .detach();
         self.videos.insert(attachment.id, video);
         self.invalidate_rows(cx);
+    }
+
+    /// The video that's playing full screen, laid over the whole window.
+    fn expanded_video(&self, window: &Window, cx: &App) -> Option<Deferred> {
+        let video = self
+            .videos
+            .values()
+            .find(|video| video.read(cx).is_expanded())?;
+        let viewport = window.viewport_size();
+        Some(
+            deferred(
+                anchored().position(Point::default()).child(
+                    div()
+                        .w(viewport.width)
+                        .h(viewport.height)
+                        .occlude()
+                        .child(video.clone()),
+                ),
+            )
+            .with_priority(3),
+        )
     }
 
     /// A player for an audio file attached to a message.
@@ -3587,7 +3630,7 @@ impl Render for TypingIndicator {
 }
 
 impl Render for ChatView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = palette();
         div()
             .size_full()
@@ -3595,6 +3638,7 @@ impl Render for ChatView {
             .flex_col()
             .bg(palette.chat)
             .relative()
+            .children(self.expanded_video(window, cx))
             .when_some(self.media_picker.as_ref(), |s, (picker, _)| {
                 s.child(
                     deferred(

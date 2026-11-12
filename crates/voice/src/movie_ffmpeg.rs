@@ -14,9 +14,6 @@ use crate::clip::SoundTrack;
 use crate::download::Download;
 use crate::video::VideoFrame;
 
-/// Frames wider than this are shrunk; chat shows videos at most 400 wide.
-const MAX_WIDTH: u32 = 800;
-
 /// Readies FFmpeg, and has it log only errors: it warns about things
 /// ordinary files do.
 fn init() -> Result<(), ffmpeg_next::Error> {
@@ -43,7 +40,11 @@ pub struct FfmpegMovie {
     start: i64,
     time_base: f64,
     decoder: decoder::Video,
-    scaler: Option<(scaling::Context, (u32, u32))>,
+    /// The scaler, with the sizes it turns frames from and into.
+    scaler: Option<(scaling::Context, [(u32, u32); 2])>,
+    /// Frames larger than this are shrunk to fit in it: there's no use in
+    /// more pixels than they're shown at.
+    pub fit: (u32, u32),
     finished: bool,
     /// After a jump, frames that end before this are decoded but not shown.
     skip_until: Option<Duration>,
@@ -88,6 +89,7 @@ impl FfmpegMovie {
             time_base,
             decoder,
             scaler: None,
+            fit: (u32::MAX, u32::MAX),
             finished: false,
             skip_until: None,
             position: Duration::ZERO,
@@ -169,19 +171,18 @@ impl FfmpegMovie {
         }
     }
 
-    /// Converts a decoded frame to RGBA, shrunk to [`MAX_WIDTH`].
+    /// Converts a decoded frame to RGBA, shrunk to fit in [`Self::fit`].
     fn convert(&mut self, decoded: &frame::Video) -> Option<VideoFrame> {
         let (width, height) = (decoded.width(), decoded.height());
         if width == 0 || height == 0 {
             return None;
         }
-        let out_width = width.min(MAX_WIDTH) & !1;
-        let out_height =
-            ((u64::from(height) * u64::from(out_width) / u64::from(width)) as u32).max(2) & !1;
+        let (out_width, out_height) = fitted((width, height), self.fit);
+        let sizes = [(width, height), (out_width, out_height)];
         let stale = self
             .scaler
             .as_ref()
-            .is_none_or(|(_, size)| *size != (width, height));
+            .is_none_or(|(_, scales)| *scales != sizes);
         if stale {
             let scaler = scaling::Context::get(
                 decoded.format(),
@@ -193,7 +194,7 @@ impl FfmpegMovie {
                 scaling::Flags::BILINEAR,
             )
             .ok()?;
-            self.scaler = Some((scaler, (width, height)));
+            self.scaler = Some((scaler, sizes));
         }
         let (scaler, _) = self.scaler.as_mut()?;
         let mut rgba = frame::Video::empty();
@@ -211,6 +212,22 @@ impl FfmpegMovie {
             rgba: pixels,
         })
     }
+}
+
+/// The size a frame of `size` is shrunk to so it fits in `fit`, keeping
+/// its shape. Both sides come out even, as the scaler needs, and a frame
+/// that fits already keeps its size.
+fn fitted(size: (u32, u32), fit: (u32, u32)) -> (u32, u32) {
+    let (width, height) = (u64::from(size.0), u64::from(size.1));
+    let (fit_width, fit_height) = (u64::from(fit.0), u64::from(fit.1));
+    // Whichever side is the tighter fit decides.
+    let (numerator, denominator) = if fit_width * height <= fit_height * width {
+        (fit_width.min(width), width)
+    } else {
+        (fit_height.min(height), height)
+    };
+    let side = |side: u64| ((side * numerator / denominator) as u32).max(2) & !1;
+    (side(width), side(height))
 }
 
 /// Decodes a file's sound into `track` as mono 48 kHz samples, as far as
@@ -317,6 +334,27 @@ mod tests {
     #[test]
     fn an_h264_mp4_decodes_every_frame() {
         assert_eq!(frame_sizes(H264_AAC), [(64, 48, 64 * 48 * 4); 5]);
+    }
+
+    #[test]
+    fn frames_are_shrunk_to_fit_where_theyre_shown() {
+        let mut movie = FfmpegMovie::open(&bytes(VP9_OPUS)).unwrap();
+        movie.fit = (32, 32);
+        let frame = movie.next_frame().unwrap();
+        assert_eq!((frame.width, frame.height), (32, 24));
+        // The size can change while it plays, as it does going full screen.
+        movie.fit = (1920, 1080);
+        let frame = movie.next_frame().unwrap();
+        assert_eq!((frame.width, frame.height), (64, 48));
+    }
+
+    #[test]
+    fn a_frame_fits_by_its_tighter_side() {
+        assert_eq!(fitted((1920, 1080), (400, 300)), (400, 224));
+        assert_eq!(fitted((1080, 1920), (400, 300)), (168, 300));
+        assert_eq!(fitted((640, 480), (1920, 1080)), (640, 480));
+        assert_eq!(fitted((1920, 1080), (0, 0)), (2, 2));
+        assert_eq!(fitted((641, 481), (u32::MAX, u32::MAX)), (640, 480));
     }
 
     #[test]
