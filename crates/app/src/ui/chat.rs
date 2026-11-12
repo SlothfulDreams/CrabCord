@@ -1266,6 +1266,9 @@ impl ChatView {
             cx.notify();
         })
         .detach();
+        // Videos that have played out go back to their posters, rather
+        // than each keeping its whole file in memory.
+        self.videos.retain(|_, video| !video.read(cx).has_ended());
         self.videos.insert(attachment.id, video);
         self.invalidate_rows(cx);
     }

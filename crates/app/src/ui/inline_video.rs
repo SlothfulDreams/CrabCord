@@ -93,6 +93,9 @@ pub struct InlineVideo {
     /// Counts the times the sound was started or stopped, so speakers that
     /// open late for an earlier start are dropped.
     audio_starts: u64,
+    /// The sound is to start with the next frame: the picture is on its
+    /// way to where it was sent, or waiting for its download.
+    sound_waits: bool,
     /// How long the video is, once it has opened.
     duration: Duration,
     /// Where playback is; kept while paused and after the end.
@@ -160,6 +163,7 @@ impl InlineVideo {
             sound: None,
             audio: None,
             audio_starts: 0,
+            sound_waits: false,
             duration: Duration::ZERO,
             position: Duration::ZERO,
             volume: 1.0,
@@ -240,7 +244,7 @@ impl InlineVideo {
                         this.duration = player.duration;
                         this.player = Some(player);
                         this.state = State::Playing;
-                        this.start_sound(cx);
+                        this.sound_waits = true;
                         cx.notify();
                     });
                     if started.is_err() {
@@ -278,25 +282,40 @@ impl InlineVideo {
             cx.drop_image(old, Some(window));
         }
         self.frame = crate::voice::to_render_image(frame);
-        if let Some(player) = &self.player
-            && !self.scrubbing
-        {
+        self.buffering = false;
+        let Some(player) = &self.player else {
+            cx.notify();
+            return;
+        };
+        let settled = player.settled();
+        if !self.scrubbing {
             self.position = player.position();
             self.move_seek_bar(window, cx);
-            self.keep_sound_in_step(cx);
+        }
+        // A paused video shows the frame it was moved to, silently.
+        if matches!(self.state, State::Playing) {
+            if !self.sound_waits {
+                self.keep_sound_in_step(cx);
+            } else if settled {
+                self.sound_waits = false;
+                self.start_sound(cx);
+            }
         }
         cx.notify();
     }
 
-    /// Notices the picture stalling, and getting going again.
+    /// Notices the picture stalling for want of its download. The sound
+    /// stops with it, and both carry on with the next frame.
     fn check_buffering(&mut self, cx: &mut Context<Self>) {
-        let buffering = matches!(self.state, State::Playing)
+        let stalled = matches!(self.state, State::Playing)
             && self
                 .player
                 .as_ref()
                 .is_some_and(|player| player.waiting() > BUFFERING);
-        if buffering != self.buffering {
-            self.buffering = buffering;
+        if stalled && !self.buffering {
+            self.buffering = true;
+            self.stop_sound();
+            self.sound_waits = true;
             cx.notify();
         }
     }
@@ -382,10 +401,9 @@ impl InlineVideo {
                 if let Some(track) = &self.sound {
                     track.seek(sample_at(to));
                 }
+                // It starts again with the frame there.
                 self.stop_sound();
-                if matches!(self.state, State::Playing) {
-                    self.start_sound(cx);
-                }
+                self.sound_waits = true;
             }
             State::Ended => self.play_from(to, window, cx),
             State::Loading | State::Failed(_) => {}
@@ -407,6 +425,11 @@ impl InlineVideo {
     /// The size the chat shows the video at.
     pub fn size(&self) -> (u32, u32) {
         self.size
+    }
+
+    /// Whether it has played to its end and been left there.
+    pub fn has_ended(&self) -> bool {
+        matches!(self.state, State::Ended)
     }
 
     /// Whether the video fills the window rather than sitting in the chat.
@@ -614,7 +637,11 @@ impl InlineVideo {
                     player.set_paused(false);
                 }
                 self.state = State::Playing;
-                self.start_sound(cx);
+                // Still on its way to where it was moved while paused, the
+                // sound waits for it as it does when playing.
+                if !self.sound_waits {
+                    self.start_sound(cx);
+                }
             }
             State::Ended => self.play_from(Duration::ZERO, window, cx),
             // It starts by itself in a moment.

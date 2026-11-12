@@ -52,6 +52,8 @@ pub struct MoviePlayer {
     position: Arc<AtomicU64>,
     /// The size frames are shrunk to fit in: the width, then the height.
     fit: Arc<AtomicU64>,
+    /// Cleared by a jump until the frame it lands on has been sent.
+    settled: Arc<AtomicBool>,
     /// When the frame being fetched was asked for, in microseconds since
     /// `began`, or [`NOT_FETCHING`].
     fetching: Arc<AtomicU64>,
@@ -75,6 +77,7 @@ impl MoviePlayer {
         let seek = Arc::new(AtomicU64::new(NO_SEEK));
         let position = Arc::new(AtomicU64::new(micros(from)));
         let fit = Arc::new(AtomicU64::new(pack(fit)));
+        let settled = Arc::new(AtomicBool::new(true));
         let fetching = Arc::new(AtomicU64::new(NOT_FETCHING));
         let began = Instant::now();
         let shared = Shared {
@@ -83,6 +86,7 @@ impl MoviePlayer {
             seek: seek.clone(),
             position: position.clone(),
             fit: fit.clone(),
+            settled: settled.clone(),
             fetching: fetching.clone(),
             began,
         };
@@ -113,11 +117,18 @@ impl MoviePlayer {
             seek,
             position,
             fit,
+            settled,
             fetching,
             began,
             duration,
         };
         Ok((player, receiver))
+    }
+
+    /// Whether the picture is where it was last told to jump to. False
+    /// from a jump until the frame there has been sent.
+    pub fn settled(&self) -> bool {
+        self.settled.load(Ordering::Relaxed)
     }
 
     /// How long the player has been waiting for its next frame: no time
@@ -145,6 +156,7 @@ impl MoviePlayer {
     /// Jumps to `to`. A paused player shows the frame there and stays
     /// paused.
     pub fn seek(&self, to: Duration) {
+        self.settled.store(false, Ordering::Relaxed);
         self.seek
             .store(micros(to).min(NO_SEEK - 1), Ordering::Relaxed);
         // That's where it is from now on, though the frame there may be
@@ -184,6 +196,7 @@ struct Shared {
     seek: Arc<AtomicU64>,
     position: Arc<AtomicU64>,
     fit: Arc<AtomicU64>,
+    settled: Arc<AtomicBool>,
     fetching: Arc<AtomicU64>,
     began: Instant,
 }
@@ -234,6 +247,7 @@ impl Shared {
             self.position.store(micros(time), Ordering::Relaxed);
             let frame = BgraFrame::from(frame);
             let sent = if std::mem::take(&mut jumped) {
+                self.settled.store(true, Ordering::Relaxed);
                 frames.blocking_send(frame).is_ok()
             } else {
                 // If the view is behind, this frame is skipped.
@@ -324,9 +338,12 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         while frames.try_recv().is_ok() {}
 
+        assert!(player.settled());
         player.seek(Duration::from_millis(600));
+        assert!(!player.settled(), "the frame there is still to come");
         frames.blocking_recv().expect("the frame jumped to");
         assert_eq!(player.position(), Duration::from_millis(600));
+        assert!(player.settled());
     }
 
     #[test]

@@ -165,9 +165,13 @@ impl Download {
     }
 
     /// How far the stretch fetched from `from` has got: where in the file
-    /// its next byte goes. None if there's no such stretch any more.
+    /// its next byte goes. None if nothing more is wanted of it: the
+    /// stretch is no more, or the download was given up.
     pub fn fetched_to(&self, from: u64) -> Option<u64> {
         let state = self.state();
+        if state.failed.is_some() {
+            return None;
+        }
         let index = state
             .stretches
             .binary_search_by_key(&from, |stretch| stretch.start)
@@ -424,8 +428,13 @@ pub(crate) mod tests {
         assert_eq!(download.urgency(0), Urgency::Wanted);
         let reading = reading(&download, len - 2);
         asked.recv().unwrap();
-        // The reader is stuck for the end, so the front holds back.
-        assert_eq!(download.urgency(0), Urgency::Held);
+        // The reader is stuck for the end, so the front holds back, once
+        // the reader has got as far as waiting.
+        let waiting = std::time::Instant::now();
+        while download.urgency(0) != Urgency::Held {
+            assert!(waiting.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(1));
+        }
         assert_eq!(download.urgency(len - 2), Urgency::Awaited);
         assert_eq!(download.fetched_to(len - 2), Some(len - 2));
         download.push(len - 2, &[7]);
@@ -482,8 +491,10 @@ pub(crate) mod tests {
     #[test]
     fn nothing_more_is_wanted_after_giving_up() {
         let (download, _asked) = asked(4);
+        assert_eq!(download.fetched_to(0), Some(0));
         download.fail("gone");
         assert!(!download.push(0, &[1, 2]));
+        assert_eq!(download.fetched_to(0), None);
     }
 
     #[test]
