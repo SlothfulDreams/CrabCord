@@ -318,15 +318,30 @@ pub fn level_db(samples: &[f32]) -> f32 {
     (10.0 * mean.max(1e-10).log10()).max(-100.0)
 }
 
-/// Decoded audio waiting to be played, per speaker.
-struct Speaker {
-    decoder: opus::Decoder,
-    buffer: VecDeque<f32>,
-}
-
+/// Decoded audio waiting to be played, per speaker. The output callback
+/// takes from it, so it's locked only to hand sound over.
 #[derive(Default)]
 struct Mixer {
-    speakers: HashMap<u32, Speaker>,
+    speakers: HashMap<u32, VecDeque<f32>>,
+}
+
+/// The most samples one Opus frame decodes to: 120 ms of stereo.
+const MAX_DECODED: usize = FRAME_SAMPLES * CHANNELS * 6;
+
+/// What decodes each speaker's sound, apart from the [`Mixer`] so the
+/// output callback never waits on it.
+struct Decoding {
+    decoders: HashMap<u32, opus::Decoder>,
+    pcm: Vec<f32>,
+}
+
+impl Default for Decoding {
+    fn default() -> Self {
+        Self {
+            decoders: HashMap::new(),
+            pcm: vec![0.0; MAX_DECODED],
+        }
+    }
 }
 
 /// A thread holding cpal streams open; cpal streams must stay on the
@@ -380,6 +395,7 @@ pub struct AudioEngine {
     /// connection doesn't read its closing as the audio having stopped.
     _idle_frames: Option<mpsc::UnboundedSender<Captured>>,
     mixer: Arc<Mutex<Mixer>>,
+    decoding: Mutex<Decoding>,
     /// None only in tests, which feed the mixer directly.
     _streams: Option<StreamThread>,
 }
@@ -404,36 +420,40 @@ impl AudioEngine {
             control,
             _idle_frames: idle_frames,
             mixer,
+            decoding: Mutex::default(),
             _streams: Some(streams),
         })
     }
 
     /// Decodes an Opus frame from `ssrc` and queues it for playback.
     pub fn play(&self, ssrc: u32, frame: &[u8]) {
-        let mut mixer = self.mixer.lock().unwrap_or_else(PoisonError::into_inner);
-        let speaker = match mixer.speakers.entry(ssrc) {
+        let mut decoding = self.decoding.lock().unwrap_or_else(PoisonError::into_inner);
+        let Decoding { decoders, pcm } = &mut *decoding;
+        let decoder = match decoders.entry(ssrc) {
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => {
                 let Ok(decoder) = opus::Decoder::new(SAMPLE_RATE, opus::Channels::Stereo) else {
                     return;
                 };
-                entry.insert(Speaker {
-                    decoder,
-                    buffer: VecDeque::new(),
-                })
+                entry.insert(decoder)
             }
         };
-        let mut pcm = [0f32; FRAME_SAMPLES * CHANNELS * 6];
-        let Ok(samples) = speaker.decoder.decode_float(frame, &mut pcm, false) else {
+        let Ok(samples) = decoder.decode_float(frame, pcm, false) else {
             return;
         };
-        speaker.buffer.extend(&pcm[..samples * CHANNELS]);
-        while speaker.buffer.len() > MAX_BUFFERED {
-            speaker.buffer.pop_front();
-        }
+        let mut mixer = self.mixer.lock().unwrap_or_else(PoisonError::into_inner);
+        let buffer = mixer.speakers.entry(ssrc).or_default();
+        buffer.extend(&pcm[..samples * CHANNELS]);
+        let excess = buffer.len().saturating_sub(MAX_BUFFERED);
+        buffer.drain(..excess);
     }
 
     pub fn remove_speaker(&self, ssrc: u32) {
+        self.decoding
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .decoders
+            .remove(&ssrc);
         self.mixer
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -765,6 +785,13 @@ struct Playback {
     resamplers: [Resampler; 2],
     rate_ratio: f64,
     queue: VecDeque<f32>,
+    /// Kept between calls so playing allocates nothing: the 48 kHz mix,
+    /// the mono echo reference, and each side before and after it's
+    /// converted to the device's rate.
+    mixed: Vec<f32>,
+    heard: Vec<f32>,
+    sides: [Vec<f32>; 2],
+    converted: [Vec<f32>; 2],
 }
 
 impl Playback {
@@ -784,28 +811,31 @@ impl Playback {
             ],
             rate_ratio: f64::from(output_rate) / f64::from(SAMPLE_RATE),
             queue: VecDeque::new(),
+            mixed: Vec::new(),
+            heard: Vec::new(),
+            sides: [Vec::new(), Vec::new()],
+            converted: [Vec::new(), Vec::new()],
         }
     }
 
-    /// Mixes `frames` stereo samples at 48 kHz from every speaker.
-    fn mix(&mut self, frames: usize) -> Vec<f32> {
-        let mut mix = vec![0f32; frames * CHANNELS];
+    /// Mixes `frames` stereo samples at 48 kHz from every speaker into
+    /// `self.mixed`.
+    fn mix(&mut self, frames: usize) {
+        self.mixed.clear();
+        self.mixed.resize(frames * CHANNELS, 0.0);
         let mut mixer = self.mixer.lock().unwrap_or_else(PoisonError::into_inner);
         let volumes = self
             .control
             .user_volumes
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        for (ssrc, speaker) in &mut mixer.speakers {
+        for (ssrc, buffer) in &mut mixer.speakers {
             let volume = volumes.get(ssrc).copied().unwrap_or(1.0);
-            for sample in &mut mix {
-                match speaker.buffer.pop_front() {
-                    Some(value) => *sample += value * volume,
-                    None => break,
-                }
+            let count = buffer.len().min(self.mixed.len());
+            for (sample, value) in self.mixed.iter_mut().zip(buffer.drain(..count)) {
+                *sample += value * volume;
             }
         }
-        mix
     }
 
     fn fill(&mut self, data: &mut [f32], channels: usize) {
@@ -814,34 +844,45 @@ impl Playback {
         if self.control.deafened.load(Ordering::Relaxed) {
             data.fill(0.0);
             // Keep draining so audio doesn't pile up while deafened.
-            let _ = self.mix(frames_needed);
+            self.mix(frames_needed);
             return;
         }
         let gain = load(&self.control.output_volume);
         while self.queue.len() / CHANNELS < frames_needed {
             let source_frames = ((frames_needed as f64 / self.rate_ratio).ceil() as usize).max(1);
-            let mixed = self.mix(source_frames);
-            // What's about to play is the echo to cancel from the microphone.
-            let heard: Vec<f32> = mixed
-                .as_chunks::<CHANNELS>()
-                .0
-                .iter()
-                .map(|pair| pair.iter().sum::<f32>() / CHANNELS as f32 * gain)
-                .collect();
+            self.mix(source_frames);
             if self.reference {
-                self.control.processor().render(&heard);
+                // What's about to play is the echo to cancel from the
+                // microphone.
+                self.heard.clear();
+                self.heard.extend(
+                    self.mixed
+                        .as_chunks::<CHANNELS>()
+                        .0
+                        .iter()
+                        .map(|pair| pair.iter().sum::<f32>() / CHANNELS as f32 * gain),
+                );
+                self.control.processor().render(&self.heard);
                 if let Some(echo) = self.control.system_echo().as_mut() {
-                    echo.render(&heard);
+                    echo.render(&self.heard);
                 }
             }
-            let left: Vec<f32> = mixed.iter().step_by(2).copied().collect();
-            let right: Vec<f32> = mixed.iter().skip(1).step_by(2).copied().collect();
-            let (mut l, mut r) = (Vec::new(), Vec::new());
-            self.resamplers[0].process(&left, &mut l);
-            self.resamplers[1].process(&right, &mut r);
-            for (a, b) in l.into_iter().zip(r) {
-                self.queue.push_back(a);
-                self.queue.push_back(b);
+            for (side, ((samples, converted), resampler)) in self
+                .sides
+                .iter_mut()
+                .zip(&mut self.converted)
+                .zip(&mut self.resamplers)
+                .enumerate()
+            {
+                samples.clear();
+                samples.extend(self.mixed.iter().skip(side).step_by(CHANNELS));
+                converted.clear();
+                resampler.process(samples, converted);
+            }
+            let [left, right] = &self.converted;
+            for (a, b) in left.iter().zip(right) {
+                self.queue.push_back(*a);
+                self.queue.push_back(*b);
             }
         }
         for frame in data.chunks_mut(channels) {
@@ -956,6 +997,7 @@ mod tests {
             control: control.clone(),
             _idle_frames: None,
             mixer: mixer.clone(),
+            decoding: Mutex::default(),
             _streams: None,
         };
         let mut encoder =
@@ -966,10 +1008,7 @@ mod tests {
             .encode_float(&[0.2; FRAME_SAMPLES * 2], &mut out)
             .unwrap();
         engine.play(7, &out[..len]);
-        assert_eq!(
-            mixer.lock().unwrap().speakers[&7].buffer.len(),
-            FRAME_SAMPLES * 2
-        );
+        assert_eq!(mixer.lock().unwrap().speakers[&7].len(), FRAME_SAMPLES * 2);
 
         let mut playback = Playback::new(SAMPLE_RATE, control, mixer, true);
         let mut data = vec![0f32; 480 * 2];
