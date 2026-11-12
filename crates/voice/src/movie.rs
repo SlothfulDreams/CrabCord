@@ -50,7 +50,7 @@ impl Movie {
                 backend: Backend::H264(Box::new(movie)),
             });
         }
-        let movie = FfmpegMovie::open(&bytes.0)?;
+        let movie = FfmpegMovie::open(&bytes)?;
         Ok(Self {
             frame_time: movie.frame_time,
             duration: movie.duration,
@@ -71,7 +71,7 @@ impl Movie {
 pub fn sound(bytes: &Bytes) -> Option<Vec<f32>> {
     crate::clip::decode_any(bytes.clone())
         .ok()
-        .or_else(|| crate::movie_ffmpeg::sound(&bytes.0))
+        .or_else(|| crate::movie_ffmpeg::sound(bytes))
 }
 
 /// An H.264 video track in MP4, read sample by sample.

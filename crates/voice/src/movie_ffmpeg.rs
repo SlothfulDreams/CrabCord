@@ -1,41 +1,26 @@
 //! Videos and sound OpenH264 and Symphonia can't read (WebM, VP8, VP9,
 //! AV1, HEVC, Opus in Matroska), decoded through FFmpeg.
 
-use std::io::Write as _;
-use std::path::PathBuf;
+use std::io::Cursor;
 use std::time::Duration;
 
-use ffmpeg_next::format::{Pixel, Sample, input, sample};
+use ffmpeg_next::format::context::{Input, StreamIo};
+use ffmpeg_next::format::{self, Pixel, Sample, sample};
 use ffmpeg_next::media::Type;
 use ffmpeg_next::software::scaling;
 use ffmpeg_next::{ChannelLayout, codec, decoder, frame};
 
 use crate::VoiceError;
+use crate::movie::Bytes;
 use crate::video::VideoFrame;
 
 /// Frames wider than this are shrunk; chat shows videos at most 400 wide.
 const MAX_WIDTH: u32 = 800;
 
-/// FFmpeg reads from a file, so the download is written to a temporary
-/// one, removed when done.
-struct TempFile(PathBuf);
-
-impl TempFile {
-    fn new(bytes: &[u8]) -> std::io::Result<Self> {
-        let path = std::env::temp_dir().join(format!(
-            "crabcord-video-{}-{:016x}",
-            std::process::id(),
-            rand::random::<u64>()
-        ));
-        std::fs::File::create(&path)?.write_all(bytes)?;
-        Ok(Self(path))
-    }
-}
-
-impl Drop for TempFile {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
+/// Opens a video where it sits in memory.
+fn open_input(bytes: &Bytes) -> Result<Input, ffmpeg_next::Error> {
+    let stream = StreamIo::from_read_seek(Cursor::new(bytes.clone()))?;
+    format::input_from_stream(stream, None, None)
 }
 
 fn failed(err: impl std::fmt::Display) -> VoiceError {
@@ -43,21 +28,19 @@ fn failed(err: impl std::fmt::Display) -> VoiceError {
 }
 
 pub struct FfmpegMovie {
-    input: ffmpeg_next::format::context::Input,
+    input: Input,
     stream: usize,
     decoder: decoder::Video,
     scaler: Option<(scaling::Context, (u32, u32))>,
     finished: bool,
     pub frame_time: Duration,
     pub duration: Duration,
-    _file: TempFile,
 }
 
 impl FfmpegMovie {
-    pub fn open(bytes: &[u8]) -> Result<Self, VoiceError> {
+    pub fn open(bytes: &Bytes) -> Result<Self, VoiceError> {
         ffmpeg_next::init().map_err(failed)?;
-        let file = TempFile::new(bytes).map_err(failed)?;
-        let input = input(&file.0).map_err(failed)?;
+        let input = open_input(bytes).map_err(failed)?;
         let stream = input
             .streams()
             .best(Type::Video)
@@ -86,7 +69,6 @@ impl FfmpegMovie {
             finished: false,
             frame_time,
             duration,
-            _file: file,
         })
     }
 
@@ -167,10 +149,9 @@ impl FfmpegMovie {
 }
 
 /// A file's sound as mono 48 kHz samples.
-pub fn sound(bytes: &[u8]) -> Option<Vec<f32>> {
+pub fn sound(bytes: &Bytes) -> Option<Vec<f32>> {
     ffmpeg_next::init().ok()?;
-    let file = TempFile::new(bytes).ok()?;
-    let mut input = input(&file.0).ok()?;
+    let mut input = open_input(bytes).ok()?;
     let stream = input.streams().best(Type::Audio)?;
     let index = stream.index();
     let mut decoder = codec::context::Context::from_parameters(stream.parameters())
@@ -207,4 +188,69 @@ pub fn sound(bytes: &[u8]) -> Option<Vec<f32>> {
     let _ = decoder.send_eof();
     take(&mut decoder, &mut samples);
     (!samples.is_empty()).then_some(samples)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+
+    // Each is one second of a 64×48 test pattern at five frames a second,
+    // with a tone.
+    const VP9_OPUS: &[u8] = include_bytes!("../testdata/vp9-opus.webm");
+    const VP8_VORBIS: &[u8] = include_bytes!("../testdata/vp8-vorbis.webm");
+    /// Its index comes after the pictures, so reading it has to seek.
+    const HEVC_AAC: &[u8] = include_bytes!("../testdata/hevc-aac.mp4");
+
+    fn bytes(file: &[u8]) -> Bytes {
+        Bytes(Arc::new(file.to_vec()))
+    }
+
+    /// The size of every frame in a video.
+    fn frame_sizes(file: &[u8]) -> Vec<(u32, u32, usize)> {
+        let mut movie = FfmpegMovie::open(&bytes(file)).unwrap();
+        std::iter::from_fn(|| movie.next_frame())
+            .map(|frame| (frame.width, frame.height, frame.rgba.len()))
+            .collect()
+    }
+
+    #[test]
+    fn a_vp9_webm_decodes_every_frame() {
+        assert_eq!(frame_sizes(VP9_OPUS), [(64, 48, 64 * 48 * 4); 5]);
+    }
+
+    #[test]
+    fn a_vp8_webm_decodes_every_frame() {
+        assert_eq!(frame_sizes(VP8_VORBIS), [(64, 48, 64 * 48 * 4); 5]);
+    }
+
+    #[test]
+    fn an_hevc_mp4_decodes_every_frame() {
+        assert_eq!(frame_sizes(HEVC_AAC), [(64, 48, 64 * 48 * 4); 5]);
+    }
+
+    #[test]
+    fn a_video_reports_its_length() {
+        let movie = FfmpegMovie::open(&bytes(VP9_OPUS)).unwrap();
+        assert_eq!(movie.frame_time, Duration::from_millis(200));
+        assert!(movie.duration.abs_diff(Duration::from_secs(1)) < Duration::from_millis(100));
+    }
+
+    #[test]
+    fn sound_decodes_to_48_khz_mono() {
+        for (name, file) in [
+            ("opus", VP9_OPUS),
+            ("vorbis", VP8_VORBIS),
+            ("aac", HEVC_AAC),
+        ] {
+            let samples = sound(&bytes(file)).unwrap().len();
+            assert!(samples.abs_diff(48_000) < 4_800, "{name}: {samples}");
+        }
+    }
+
+    #[test]
+    fn what_isnt_a_video_fails_to_open() {
+        assert!(FfmpegMovie::open(&bytes(b"not a video")).is_err());
+    }
 }
