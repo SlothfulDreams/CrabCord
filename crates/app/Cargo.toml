@@ -44,10 +44,12 @@ futures-util = "0.3.34"
 libc = "0.2.191"
 
 [features]
-# Encode camera and screen video on the GPU.
+default = ["bundled-ffmpeg"]
+# Encode camera and screen video on the GPU; needs the system's FFmpeg, so
+# build with `--no-default-features` as well.
 hardware-encoding = ["crabcord-voice/hardware-encoding"]
 # Build FFmpeg into the binary rather than linking the system's; see
-# `crabcord-voice`. Release builds use this.
+# `crabcord-voice`.
 bundled-ffmpeg = ["crabcord-voice/bundled-ffmpeg"]
 
 [lints]

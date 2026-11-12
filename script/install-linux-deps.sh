@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# System libraries needed to build CrabCord on Debian/Ubuntu.
+# System libraries and tools needed to build CrabCord on Debian/Ubuntu.
+# nasm is for FFmpeg, which is compiled as part of the build.
 set -euo pipefail
 
 sudo apt-get update
@@ -9,5 +10,4 @@ sudo apt-get install -y \
   libxcb1-dev libxcb-randr0-dev libxcb-shm0-dev libxrandr-dev \
   libwebkit2gtk-4.1-dev libssl-dev libzstd-dev libdbus-1-dev \
   libasound2-dev libpipewire-0.3-dev libgbm-dev libegl-dev \
-  libv4l-dev libvulkan1 \
-  libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev
+  libv4l-dev libvulkan1 nasm make perl git

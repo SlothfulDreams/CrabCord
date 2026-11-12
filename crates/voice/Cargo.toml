@@ -13,7 +13,6 @@ cpal = { version = "0.18.2", features = ["pulseaudio"] }
 crabcord-api.workspace = true
 davey = "0.2.0-beta.1"
 ffmpeg-next = { version = "9.0.0", default-features = false, features = ["codec", "format", "software-scaling", "software-resampling"] }
-ffmpeg-sys-next = { version = "9.0.1", default-features = false, optional = true }
 futures-util = "0.3.34"
 nokhwa = { version = "0.10.11", features = ["input-native"] }
 openh264 = "0.9.9"
@@ -36,8 +35,14 @@ tract-onnx = "0.23.10"
 hardware-encoding = []
 # Compile FFmpeg from source and link it into the binary, instead of using
 # the system's libraries. Needs nasm, make, perl and git. It has no AV1
-# decoder (FFmpeg's needs libdav1d) and no GPU encoders.
-bundled-ffmpeg = ["ffmpeg-next/build", "dep:ffmpeg-sys-next", "ffmpeg-sys-next/build-portable"]
+# decoder (FFmpeg's needs libdav1d) and no GPU encoders. Windows always
+# uses the FFmpeg that `FFMPEG_DIR` points at.
+bundled-ffmpeg = ["dep:ffmpeg-sys-next"]
+
+# `build-portable` compiles FFmpeg for any CPU of the target, not just the
+# one building it.
+[target.'cfg(not(windows))'.dependencies]
+ffmpeg-sys-next = { version = "9.0.1", default-features = false, features = ["build-portable"], optional = true }
 
 [lints]
 workspace = true
