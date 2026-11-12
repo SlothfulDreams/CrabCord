@@ -49,7 +49,14 @@ fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "info,crabcord=debug".into()),
+                .unwrap_or_else(|_| "info,crabcord=debug".into())
+                // It reports every sound that stops playing as an error;
+                // real ones reach the stream's own error callback.
+                .add_directive(
+                    "pulseaudio::client::reactor=off"
+                        .parse()
+                        .expect("the directive is valid"),
+                ),
         )
         .init();
 
