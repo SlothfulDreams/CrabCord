@@ -27,8 +27,7 @@ prepare() {
 build() {
   cd CrabCord
   export RUSTUP_TOOLCHAIN=stable
-  # Link the system's FFmpeg rather than compiling another one in.
-  cargo build --frozen --release -p crabcord --no-default-features
+  cargo build --frozen --release -p crabcord
 }
 
 package() {
