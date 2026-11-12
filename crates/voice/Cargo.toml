@@ -36,7 +36,7 @@ hardware-encoding = []
 # Compile FFmpeg from source and link it into the binary, instead of using
 # the system's libraries. Needs nasm, make, perl and git. It has no AV1
 # decoder (FFmpeg's needs libdav1d) and no GPU encoders.
-bundled-ffmpeg = ["ffmpeg-next/build", "dep:ffmpeg-sys-next", "ffmpeg-sys-next/build-portable"]
+bundled-ffmpeg = ["ffmpeg-next/build", "dep:ffmpeg-sys-next", "ffmpeg-sys-next/build-portable", "ffmpeg-sys-next/build-lib-dav1d"]
 
 [lints]
 workspace = true

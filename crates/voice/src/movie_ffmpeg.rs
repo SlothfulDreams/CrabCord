@@ -79,8 +79,8 @@ impl FfmpegMovie {
         let decoder = codec::context::Context::from_parameters(stream.parameters())
             .and_then(|c| c.decoder().video())
             .map_err(failed)?;
-        // FFmpeg's own AV1 decoder only works on a GPU. In software it
-        // needs libdav1d, which a bundled FFmpeg is built without.
+        // FFmpeg's own AV1 decoder only works on a GPU; in software AV1
+        // needs an FFmpeg built with libdav1d, which is picked over it.
         if decoder.codec().is_some_and(|codec| codec.name() == "av1") {
             return Err(failed("this build can't decode AV1"));
         }
@@ -429,6 +429,7 @@ pub(crate) mod samples {
     pub(crate) const VP8_VORBIS: &[u8] = include_bytes!("../testdata/vp8-vorbis.webm");
     /// Its index comes after the pictures, so reading it has to seek.
     pub(crate) const HEVC_AAC: &[u8] = include_bytes!("../testdata/hevc-aac.mp4");
+    pub(crate) const AV1_OPUS: &[u8] = include_bytes!("../testdata/av1-opus.webm");
     /// Its frames are stored out of the order they're shown in, and its
     /// index comes before them.
     pub(crate) const H264_AAC: &[u8] = include_bytes!("../testdata/h264-aac.mp4");
@@ -444,7 +445,7 @@ pub(crate) mod samples {
 
 #[cfg(test)]
 mod tests {
-    use super::samples::{H264_AAC, HEVC_AAC, VP8_VORBIS, VP9_OPUS, bytes};
+    use super::samples::{AV1_OPUS, H264_AAC, HEVC_AAC, VP8_VORBIS, VP9_OPUS, bytes};
     use super::*;
     use crate::clip::SoundTrack;
 
@@ -475,6 +476,11 @@ mod tests {
     #[test]
     fn an_hevc_mp4_decodes_every_frame() {
         assert_eq!(frame_sizes(HEVC_AAC), [(64, 48, 64 * 48 * 4); 5]);
+    }
+
+    #[test]
+    fn an_av1_webm_decodes_every_frame() {
+        assert_eq!(frame_sizes(AV1_OPUS), [(64, 48, 64 * 48 * 4); 5]);
     }
 
     #[test]

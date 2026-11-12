@@ -82,9 +82,13 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           ./script/install-linux-deps.sh
-          sudo apt-get install -y nasm
+          sudo apt-get install -y nasm meson ninja-build
       - name: Install dependencies (macOS)
         if: runner.os == 'macOS'
-        run: brew install nasm pkg-config
+        run: brew install nasm pkg-config meson ninja
+      - name: Build dav1d
+        run: |
+          ./script/build-dav1d.sh "$RUNNER_TEMP/dav1d"
+          echo "PKG_CONFIG_PATH=$RUNNER_TEMP/dav1d/lib/pkgconfig" >> "$GITHUB_ENV"
       - name: Test
         run: cargo test -p crabcord-voice --features bundled-ffmpeg --locked

@@ -15,14 +15,26 @@ env:
 
 jobs:
   linux:
-    runs-on: ubuntu-latest
+    # Pinned: what the program needs from the system (glibc, WebKitGTK)
+    # is whatever this release of Ubuntu has, and mustn't move silently.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
       - uses: actions-rust-lang/setup-rust-toolchain@v1
       - run: ./script/install-linux-deps.sh
-      - run: sudo apt-get install -y nasm
+      - run: sudo apt-get install -y nasm meson ninja-build
+      - name: Build dav1d
+        run: |
+          ./script/build-dav1d.sh "$RUNNER_TEMP/dav1d"
+          echo "PKG_CONFIG_PATH=$RUNNER_TEMP/dav1d/lib/pkgconfig" >> "$GITHUB_ENV"
       - run: cargo install cargo-deb --locked
       - run: cargo build --release --locked -p crabcord --features bundled-ffmpeg
+      - name: Check FFmpeg and dav1d are built in
+        run: |
+          # The program's own dependencies; WebKit may load its own dav1d.
+          if objdump -p target/release/crabcord | grep NEEDED | grep -E 'libav|libsw|dav1d'; then
+            exit 1
+          fi
       - run: cargo deb -p crabcord --no-build
       - name: Archive
         run: |
@@ -42,9 +54,20 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: actions-rust-lang/setup-rust-toolchain@v1
-      - run: brew install nasm pkg-config
+      - run: brew install nasm pkg-config meson ninja
+      - name: Build dav1d
+        run: |
+          ./script/build-dav1d.sh "$RUNNER_TEMP/dav1d"
+          echo "PKG_CONFIG_PATH=$RUNNER_TEMP/dav1d/lib/pkgconfig" >> "$GITHUB_ENV"
       - run: cargo install cargo-bundle --locked
       - run: cargo bundle --release -p crabcord --features bundled-ffmpeg
+      - name: Check it needs nothing from Homebrew
+        run: |
+          # Users won't have Homebrew's libraries; everything not part of
+          # macOS has to be built in.
+          if otool -L target/release/bundle/osx/CrabCord.app/Contents/MacOS/crabcord | grep -E '/opt/homebrew|/usr/local'; then
+            exit 1
+          fi
       - name: Archive
         run: |
           mkdir dist
