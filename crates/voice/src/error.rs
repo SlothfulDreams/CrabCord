@@ -44,7 +44,8 @@ pub enum VoiceError {
     Discovery(#[source] std::io::Error),
     #[error("voice server sent an invalid key")]
     InvalidKey,
-    /// A camera or screen could not be opened or started.
+    /// A camera, screen, video or sound could not be opened; the message
+    /// says which, and why.
     #[error("{0}")]
     Capture(String),
     #[error("video codec: {0}")]

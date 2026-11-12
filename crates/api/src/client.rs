@@ -216,7 +216,7 @@ impl Client {
                     body,
                 });
             }
-            return Ok(bytes.to_vec());
+            return Ok(bytes.into());
         }
     }
 

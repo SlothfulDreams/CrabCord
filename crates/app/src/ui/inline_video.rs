@@ -71,17 +71,24 @@ impl InlineVideo {
                 let bytes = Bytes(Arc::new(crabcord_api::http::fetch_media(&url).await?));
                 let decoding = {
                     let bytes = bytes.clone();
-                    tokio::task::spawn_blocking(move || crabcord_voice::movie::sound(&bytes))
+                    tokio::task::spawn_blocking(move || {
+                        crabcord_voice::movie::sound(&bytes).map(Arc::<[f32]>::from)
+                    })
                 };
-                // Some videos have no sound; they still play.
-                let sound = decoding.await?;
+                // Some videos have no sound; they still play, and so does one
+                // whose sound can't be decoded.
+                let sound = decoding
+                    .await
+                    .inspect_err(|err| tracing::warn!("a video's sound couldn't be decoded: {err}"))
+                    .ok()
+                    .flatten();
                 anyhow::Ok((bytes, sound))
             })
             .await;
             this.update(cx, |this, cx| match loaded {
                 Ok((bytes, sound)) => {
                     this.bytes = Some(bytes);
-                    this.sound = sound.map(Into::into);
+                    this.sound = sound;
                     this.play(cx);
                 }
                 Err(err) => {

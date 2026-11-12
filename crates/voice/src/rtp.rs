@@ -12,6 +12,8 @@ use chacha20poly1305::XChaCha20Poly1305;
 pub const RTP_HEADER_LEN: usize = 12;
 pub const OPUS_PAYLOAD_TYPE: u8 = 120;
 const NONCE_SUFFIX_LEN: usize = 4;
+/// Both ciphers authenticate with a tag this long.
+const TAG_LEN: usize = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -105,28 +107,28 @@ impl Transport {
         let counter = self.nonce;
         self.nonce = self.nonce.wrapping_add(1);
 
-        let mut body = payload.to_vec();
-        let tag = match &self.cipher {
+        // The payload is encrypted where it sits in the packet.
+        let mut packet =
+            Vec::with_capacity(RTP_HEADER_LEN + payload.len() + TAG_LEN + NONCE_SUFFIX_LEN);
+        packet.extend_from_slice(&header);
+        packet.extend_from_slice(payload);
+        let (header, body) = packet.split_at_mut(RTP_HEADER_LEN);
+        let tag: [u8; TAG_LEN] = match &self.cipher {
             Cipher::Aes(cipher) => {
                 let nonce = nonce_bytes::<12>(counter);
                 cipher
-                    .encrypt_inout_detached((&nonce).into(), &header, body.as_mut_slice().into())
+                    .encrypt_inout_detached((&nonce).into(), header, body.into())
                     .expect("AES-GCM encryption cannot fail for RTP-sized input")
-                    .to_vec()
+                    .into()
             }
             Cipher::ChaCha(cipher) => {
                 let nonce = nonce_bytes::<24>(counter);
                 cipher
-                    .encrypt_inout_detached((&nonce).into(), &header, body.as_mut_slice().into())
+                    .encrypt_inout_detached((&nonce).into(), header, body.into())
                     .expect("XChaCha20 encryption cannot fail for RTP-sized input")
-                    .to_vec()
+                    .into()
             }
         };
-
-        let mut packet =
-            Vec::with_capacity(RTP_HEADER_LEN + body.len() + tag.len() + NONCE_SUFFIX_LEN);
-        packet.extend_from_slice(&header);
-        packet.extend_from_slice(&body);
         packet.extend_from_slice(&tag);
         packet.extend_from_slice(&counter.to_be_bytes());
         packet
@@ -134,7 +136,7 @@ impl Transport {
 
     /// Decrypts an incoming RTP packet, stripping any header extension.
     pub fn open(&self, packet: &[u8]) -> Result<Packet, TransportError> {
-        if packet.len() < RTP_HEADER_LEN + 16 + NONCE_SUFFIX_LEN {
+        if packet.len() < RTP_HEADER_LEN + TAG_LEN + NONCE_SUFFIX_LEN {
             return Err(TransportError::TooShort);
         }
         if packet[0] >> 6 != 2 {
@@ -160,14 +162,14 @@ impl Transport {
         let counter = u32::from_be_bytes(*counter);
         let counter_start = sealed.len();
         let tag_start = counter_start
-            .checked_sub(16)
+            .checked_sub(TAG_LEN)
             .ok_or(TransportError::TooShort)?;
         if tag_start < header_len {
             return Err(TransportError::TooShort);
         }
         let aad = &packet[..header_len];
         let mut body = packet[header_len..tag_start].to_vec();
-        let tag: [u8; 16] = packet[tag_start..counter_start]
+        let tag: [u8; TAG_LEN] = packet[tag_start..counter_start]
             .try_into()
             .map_err(|_| TransportError::TooShort)?;
 
