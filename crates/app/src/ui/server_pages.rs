@@ -234,7 +234,7 @@ pub fn automod(rules: &Value, on_action: &OnAction) -> AnyElement {
                         Switch::new(SharedString::from(format!("rule-{rule_id}")))
                             .checked(enabled)
                             .on_click(move |on, _, cx| {
-                                toggle(PageAction::SetRuleEnabled(rule_id, *on), cx)
+                                toggle(PageAction::SetRuleEnabled(rule_id, *on), cx);
                             }),
                     )
                     .child(
@@ -305,7 +305,7 @@ pub fn webhooks(
                             .ghost()
                             .label("Copy URL")
                             .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(url.clone()))
+                                cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
                             })
                     }))
                     .child(

@@ -185,7 +185,7 @@ fn mention_suggestions(
             let haystacks = [display.to_lowercase(), user.username.to_lowercase()];
             let rank = haystacks
                 .iter()
-                .filter_map(|h| h.find(query).map(|i| if i == 0 { 0 } else { 1 }))
+                .filter_map(|h| h.find(query).map(|i| usize::from(i != 0)))
                 .min()?;
             Some((
                 rank,

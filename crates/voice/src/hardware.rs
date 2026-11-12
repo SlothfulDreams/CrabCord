@@ -198,14 +198,14 @@ impl GpuFrames {
         unsafe {
             let mut device = std::ptr::null_mut();
             check(ffi::av_hwdevice_ctx_create(
-                &mut device,
+                &raw mut device,
                 ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_VAAPI,
                 std::ptr::null(),
                 std::ptr::null_mut(),
                 0,
             ))?;
             let mut pool = ffi::av_hwframe_ctx_alloc(device);
-            ffi::av_buffer_unref(&mut device);
+            ffi::av_buffer_unref(&raw mut device);
             if pool.is_null() {
                 return Err(ffmpeg_next::Error::Unknown);
             }
@@ -216,7 +216,7 @@ impl GpuFrames {
             (*context).height = height;
             (*context).initial_pool_size = 4;
             if let Err(err) = check(ffi::av_hwframe_ctx_init(pool)) {
-                ffi::av_buffer_unref(&mut pool);
+                ffi::av_buffer_unref(&raw mut pool);
                 return Err(err);
             }
             Ok(Self(pool))
@@ -243,7 +243,7 @@ impl GpuFrames {
 impl Drop for GpuFrames {
     fn drop(&mut self) {
         // SAFETY: we hold one reference, released exactly once here.
-        unsafe { ffi::av_buffer_unref(&mut self.0) };
+        unsafe { ffi::av_buffer_unref(&raw mut self.0) };
     }
 }
 

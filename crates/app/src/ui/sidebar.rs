@@ -531,7 +531,7 @@ pub fn render_dm_sidebar(
             .hover(|s| s.text_color(palette.text_muted))
             .child("Find or start a conversation")
             .on_click(|_, window, cx| {
-                window.dispatch_action(Box::new(crate::actions::ToggleQuickSwitcher), cx)
+                window.dispatch_action(Box::new(crate::actions::ToggleQuickSwitcher), cx);
             }),
     );
 

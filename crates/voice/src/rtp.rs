@@ -22,20 +22,20 @@ pub enum Mode {
 impl Mode {
     pub const fn name(self) -> &'static str {
         match self {
-            Mode::Aes256Gcm => "aead_aes256_gcm_rtpsize",
-            Mode::XChaCha20Poly1305 => "aead_xchacha20_poly1305_rtpsize",
+            Self::Aes256Gcm => "aead_aes256_gcm_rtpsize",
+            Self::XChaCha20Poly1305 => "aead_xchacha20_poly1305_rtpsize",
         }
     }
 
     /// Picks the preferred mode the server offers.
     pub fn choose(offered: &[String]) -> Option<Self> {
-        [Mode::Aes256Gcm, Mode::XChaCha20Poly1305]
+        [Self::Aes256Gcm, Self::XChaCha20Poly1305]
             .into_iter()
             .find(|mode| offered.iter().any(|m| m == mode.name()))
     }
 
     pub fn from_name(name: &str) -> Option<Self> {
-        [Mode::Aes256Gcm, Mode::XChaCha20Poly1305]
+        [Self::Aes256Gcm, Self::XChaCha20Poly1305]
             .into_iter()
             .find(|mode| mode.name() == name)
     }

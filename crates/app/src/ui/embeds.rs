@@ -29,7 +29,7 @@ pub fn render_embed(embed: &Embed, index: usize, cx: &MarkdownContext, app: &App
     let link = move |url: String| {
         let on_link = on_link.clone();
         move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-            on_link(LinkTarget::Url(url.clone()), window, cx)
+            on_link(LinkTarget::Url(url.clone()), window, cx);
         }
     };
     let id = |part: &str| ElementId::Name(format!("{}-embed-{index}-{part}", cx.id).into());
@@ -93,7 +93,7 @@ pub fn render_embed(embed: &Embed, index: usize, cx: &MarkdownContext, app: &App
                             .iter()
                             .all(|f: &&crabcord_api::models::EmbedField| f.inline) =>
                 {
-                    row.push(field)
+                    row.push(field);
                 }
                 _ => rows.push(vec![field]),
             }

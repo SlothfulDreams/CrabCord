@@ -68,7 +68,7 @@ pub fn channel_menu(session: Entity<Session>) -> MenuFor {
                 .separator()
                 .item(
                     PopupMenuItem::new("Invite People").on_click(move |_, _, cx| {
-                        session.update(cx, |s, cx| s.invite_people(channel_id, cx))
+                        session.update(cx, |s, cx| s.invite_people(channel_id, cx));
                     }),
                 );
         }
@@ -84,7 +84,7 @@ pub fn channel_menu(session: Entity<Session>) -> MenuFor {
                             channel_id,
                             window,
                             cx,
-                        )
+                        );
                     }),
                 )
                 .item(
@@ -111,11 +111,11 @@ pub fn channel_menu(session: Entity<Session>) -> MenuFor {
         }
         if channel.kind == ChannelType::Dm {
             let session = session.clone();
-            menu =
-                menu.separator()
-                    .item(PopupMenuItem::new("Close DM").on_click(move |_, _, cx| {
-                        session.update(cx, |s, cx| s.close_dm(channel_id, cx))
-                    }));
+            menu = menu
+                .separator()
+                .item(PopupMenuItem::new("Close DM").on_click(move |_, _, cx| {
+                    session.update(cx, |s, cx| s.close_dm(channel_id, cx));
+                }));
         }
         menu
     })
@@ -207,7 +207,7 @@ pub fn guild_menu(session: Entity<Session>) -> MenuFor {
                 .separator()
                 .item(
                     PopupMenuItem::new("Invite People").on_click(move |_, _, cx| {
-                        session.update(cx, |s, cx| s.invite_people(channel, cx))
+                        session.update(cx, |s, cx| s.invite_people(channel, cx));
                     }),
                 );
         }
@@ -224,7 +224,7 @@ pub fn guild_menu(session: Entity<Session>) -> MenuFor {
             let session = session.clone();
             menu = menu.item(
                 PopupMenuItem::new("Server Settings").on_click(move |_, _, cx| {
-                    session.update(cx, |s, cx| s.open_server_settings(guild_id, cx))
+                    session.update(cx, |s, cx| s.open_server_settings(guild_id, cx));
                 }),
             );
         }
@@ -237,7 +237,7 @@ pub fn guild_menu(session: Entity<Session>) -> MenuFor {
                         guild_id,
                         window,
                         cx,
-                    )
+                    );
                 },
             ));
         }

@@ -419,7 +419,7 @@ impl MessagePanel {
                 cx.emit(PanelEvent::Jump {
                     channel,
                     message: id,
-                })
+                });
             }))
     }
 }

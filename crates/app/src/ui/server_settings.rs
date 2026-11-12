@@ -44,33 +44,31 @@ enum Section {
 impl Section {
     fn label(self) -> &'static str {
         match self {
-            Section::Overview => "Overview",
-            Section::Roles => "Roles",
-            Section::Emoji => "Emoji",
-            Section::Invites => "Invites",
-            Section::Bans => "Bans",
-            Section::AuditLog => "Audit Log",
-            Section::AutoMod => "AutoMod",
-            Section::Webhooks => "Webhooks",
-            Section::Integrations => "Integrations",
-            Section::Events => "Events",
-            Section::WelcomeScreen => "Welcome Screen",
+            Self::Overview => "Overview",
+            Self::Roles => "Roles",
+            Self::Emoji => "Emoji",
+            Self::Invites => "Invites",
+            Self::Bans => "Bans",
+            Self::AuditLog => "Audit Log",
+            Self::AutoMod => "AutoMod",
+            Self::Webhooks => "Webhooks",
+            Self::Integrations => "Integrations",
+            Self::Events => "Events",
+            Self::WelcomeScreen => "Welcome Screen",
         }
     }
 
     /// What Discord requires to open the page.
     fn permission(self) -> Permissions {
         match self {
-            Section::Overview | Section::Invites => Permissions::MANAGE_GUILD,
-            Section::Roles => Permissions::MANAGE_ROLES,
-            Section::Emoji => Permissions::MANAGE_EXPRESSIONS,
-            Section::Bans => Permissions::BAN_MEMBERS,
-            Section::AuditLog => Permissions::VIEW_AUDIT_LOG,
-            Section::AutoMod | Section::Integrations | Section::WelcomeScreen => {
-                Permissions::MANAGE_GUILD
-            }
-            Section::Webhooks => Permissions::MANAGE_WEBHOOKS,
-            Section::Events => Permissions::MANAGE_EVENTS,
+            Self::Overview | Self::Invites => Permissions::MANAGE_GUILD,
+            Self::Roles => Permissions::MANAGE_ROLES,
+            Self::Emoji => Permissions::MANAGE_EXPRESSIONS,
+            Self::Bans => Permissions::BAN_MEMBERS,
+            Self::AuditLog => Permissions::VIEW_AUDIT_LOG,
+            Self::AutoMod | Self::Integrations | Self::WelcomeScreen => Permissions::MANAGE_GUILD,
+            Self::Webhooks => Permissions::MANAGE_WEBHOOKS,
+            Self::Events => Permissions::MANAGE_EVENTS,
         }
     }
 }
@@ -275,7 +273,7 @@ impl ServerSettingsView {
             this.update(cx, |this, cx| {
                 if let Err(err) = result {
                     this.session.update(cx, |_, cx| {
-                        cx.emit(crate::session::SessionEvent::Error(err.to_string().into()))
+                        cx.emit(crate::session::SessionEvent::Error(err.to_string().into()));
                     });
                 }
                 this.load_page(section, cx);
@@ -383,7 +381,7 @@ impl ServerSettingsView {
                         _ => {}
                     },
                     Err(err) => session.update(cx, |_, cx| {
-                        cx.emit(crate::session::SessionEvent::Error(err.to_string().into()))
+                        cx.emit(crate::session::SessionEvent::Error(err.to_string().into()));
                     }),
                 }
                 cx.notify();
@@ -543,7 +541,7 @@ impl ServerSettingsView {
                                             )
                                             .await
                                     });
-                                })
+                                });
                             })),
                     ),
             )
@@ -595,7 +593,7 @@ impl ServerSettingsView {
                                 on_tokio(async move { client.create_role(guild).await }).await;
                             if let Ok(role) = created {
                                 this.update_in(cx, |this, window, cx| {
-                                    this.edit_role(role.id, window, cx)
+                                    this.edit_role(role.id, window, cx);
                                 })
                                 .ok();
                             }
@@ -796,7 +794,7 @@ impl ServerSettingsView {
                                     this.change(cx, move |client| async move {
                                         client.create_emoji(guild, &name, &image).await
                                     });
-                                })
+                                });
                             })),
                     ),
             )

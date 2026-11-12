@@ -136,7 +136,7 @@ pub struct Palette {
 
 impl Palette {
     /// Discord's dark theme (the 2025 visual refresh), from its stylesheet.
-    pub const DARK: Palette = Palette {
+    pub const DARK: Self = Self {
         rail: hex(0x2c2d32),
         sidebar: hex(0x2c2d32),
         chat: hex(0x323339),
@@ -165,7 +165,7 @@ impl Palette {
 
 impl Palette {
     /// Discord's light theme (the 2025 visual refresh), from its stylesheet.
-    pub const LIGHT: Palette = Palette {
+    pub const LIGHT: Self = Self {
         rail: hex(0xf3f3f4),
         sidebar: hex(0xf3f3f4),
         chat: hex(0xfbfbfb),
@@ -199,7 +199,7 @@ pub const fn hex(value: u32) -> Hsla {
     let b = (value & 0xff) as f32 / 255.0;
     let max = r.max(g).max(b);
     let min = r.min(g).min(b);
-    let l = (max + min) / 2.0;
+    let l = f32::midpoint(max, min);
     if max == min {
         return Hsla {
             h: 0.0,

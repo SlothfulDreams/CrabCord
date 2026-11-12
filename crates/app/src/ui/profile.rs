@@ -54,7 +54,7 @@ impl ProfileCard {
                         Ok(profile) => {
                             this.update(cx, |this, cx| {
                                 this.session.update(cx, |session, _| {
-                                    session.remember_profile(user, guild, profile.clone())
+                                    session.remember_profile(user, guild, profile.clone());
                                 });
                                 this.profile = Some(profile);
                                 this.load_effect(cx);

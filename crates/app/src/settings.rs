@@ -19,15 +19,15 @@ pub enum ThemeChoice {
 impl ThemeChoice {
     /// Switches both CrabCord's palette and gpui-kit's component theme.
     pub fn apply(self, cx: &mut App) {
-        crate::theme::set_light(self == ThemeChoice::Light);
+        crate::theme::set_light(self == Self::Light);
         let mode = match self {
-            ThemeChoice::Dark => gpui_kit::component::ThemeMode::Dark,
-            ThemeChoice::Light => gpui_kit::component::ThemeMode::Light,
+            Self::Dark => gpui_kit::component::ThemeMode::Dark,
+            Self::Light => gpui_kit::component::ThemeMode::Light,
         };
         gpui_kit::component::Theme::change(mode, None, cx);
         match self {
-            ThemeChoice::Dark => gpui_kit::component::Theme::update(cx, discord_dark),
-            ThemeChoice::Light => {
+            Self::Dark => gpui_kit::component::Theme::update(cx, discord_dark),
+            Self::Light => {
                 // Primary buttons, switches and sliders take the accent.
                 let accent = crate::theme::palette().accent;
                 gpui_kit::component::Theme::update(cx, |theme| {

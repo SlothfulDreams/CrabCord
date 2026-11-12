@@ -41,7 +41,7 @@ pub fn with_mfa<T: Send + 'static>(
             };
             cx.update(|window, cx| match first {
                 Err(ApiError::MfaRequired(challenge)) => {
-                    confirm_identity(client, challenge, request, done, window, cx)
+                    confirm_identity(client, challenge, request, done, window, cx);
                 }
                 result => done(result, window, cx),
             })
@@ -449,7 +449,7 @@ fn qr_code(data: &str, side: Pixels) -> Option<impl IntoElement + use<>> {
     Some(
         canvas(
             |_, _, _| {},
-            move |bounds, _, window, _| {
+            move |bounds, (), window, _| {
                 // A quiet zone of two modules all round.
                 let module = bounds.size.width / (width + 4) as f32;
                 window.paint_quad(fill(bounds, gpui_kit::white()));

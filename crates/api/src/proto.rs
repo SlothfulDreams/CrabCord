@@ -41,7 +41,7 @@ pub const SPAM_FILTER_EVERYONE: u32 = 3;
 
 impl Privacy {
     /// Fields `newer` has replace those here, for partial updates.
-    pub fn merge(&mut self, newer: Privacy) {
+    pub fn merge(&mut self, newer: Self) {
         self.guild_dms_allowed = newer.guild_dms_allowed.or(self.guild_dms_allowed);
         self.message_requests = newer.message_requests.or(self.message_requests);
         self.friend_sources = newer.friend_sources.or(self.friend_sources);
@@ -155,13 +155,13 @@ fn decode_privacy(bytes: &[u8], privacy: &mut Privacy) -> Option<()> {
         match (field.number, field.value) {
             (4, Value::Varint(restricted)) => privacy.guild_dms_allowed = Some(restricted == 0),
             (27, Value::Bytes(wrapper)) => {
-                privacy.guild_dms_allowed = Some(wrapped_varint(wrapper).unwrap_or(0) == 0)
+                privacy.guild_dms_allowed = Some(wrapped_varint(wrapper).unwrap_or(0) == 0);
             }
             (11, Value::Bytes(wrapper)) => {
-                privacy.friend_sources = Some(wrapped_varint(wrapper).unwrap_or(0) as u32)
+                privacy.friend_sources = Some(wrapped_varint(wrapper).unwrap_or(0) as u32);
             }
             (17, Value::Bytes(wrapper)) => {
-                privacy.message_requests = Some(wrapped_varint(wrapper).unwrap_or(0) != 0)
+                privacy.message_requests = Some(wrapped_varint(wrapper).unwrap_or(0) != 0);
             }
             _ => {}
         }
@@ -219,7 +219,7 @@ fn decode_status(bytes: &[u8], settings: &mut UserSettings) -> Option<()> {
         match (field.number, field.value) {
             (1, Value::Bytes(wrapper)) => settings.status = wrapped_string(wrapper),
             (2, Value::Bytes(custom)) => {
-                settings.custom_status = Some(decode_custom_status(custom)?)
+                settings.custom_status = Some(decode_custom_status(custom)?);
             }
             _ => {}
         }
@@ -235,7 +235,7 @@ fn decode_custom_status(bytes: &[u8]) -> Option<CustomStatus> {
             (1, Value::Bytes(text)) => status.text = String::from_utf8_lossy(text).into_owned(),
             (2, Value::Fixed64(id)) if id != 0 => status.emoji_id = Some(Snowflake(id)),
             (3, Value::Bytes(name)) if !name.is_empty() => {
-                status.emoji_name = Some(String::from_utf8_lossy(name).into_owned())
+                status.emoji_name = Some(String::from_utf8_lossy(name).into_owned());
             }
             (4, Value::Fixed64(expires)) => status.expires_at_ms = expires,
             _ => {}

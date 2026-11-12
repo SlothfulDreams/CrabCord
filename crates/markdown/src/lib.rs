@@ -25,7 +25,7 @@ pub enum Block {
     /// `-# small grey text`
     Subtext(Vec<Inline>),
     /// `> quoted` lines, or everything after `>>> `.
-    Quote(Vec<Block>),
+    Quote(Vec<Self>),
     /// A fenced ```` ``` ```` block.
     CodeBlock {
         /// The word after the opening fence, if any.
@@ -40,7 +40,7 @@ pub enum Block {
         /// The first item's number in an ordered list.
         start: u32,
         /// Each item's blocks, which may include nested lists.
-        items: Vec<Vec<Block>>,
+        items: Vec<Vec<Self>>,
     },
 }
 
@@ -52,21 +52,21 @@ pub enum Inline {
     /// A single newline inside a paragraph.
     LineBreak,
     /// `**bold**`
-    Bold(Vec<Inline>),
+    Bold(Vec<Self>),
     /// `*italic*` or `_italic_`
-    Italic(Vec<Inline>),
+    Italic(Vec<Self>),
     /// `__underline__`
-    Underline(Vec<Inline>),
+    Underline(Vec<Self>),
     /// `~~strikethrough~~`
-    Strikethrough(Vec<Inline>),
+    Strikethrough(Vec<Self>),
     /// `||spoiler||`, hidden until clicked.
-    Spoiler(Vec<Inline>),
+    Spoiler(Vec<Self>),
     /// `` `code` ``
     Code(String),
     /// `[label](url)`
     Link {
         /// What the link shows, which may itself be formatted.
-        label: Vec<Inline>,
+        label: Vec<Self>,
         /// Where it leads.
         url: String,
     },
@@ -109,31 +109,31 @@ pub enum Inline {
 
 impl Inline {
     /// Plain-text rendering, used for previews and notifications.
-    pub fn plain_text(nodes: &[Inline]) -> String {
+    pub fn plain_text(nodes: &[Self]) -> String {
         let mut out = String::new();
         for node in nodes {
             match node {
-                Inline::Text(text) | Inline::Code(text) | Inline::Url(text) => out.push_str(text),
-                Inline::LineBreak => out.push(' '),
-                Inline::Bold(children)
-                | Inline::Italic(children)
-                | Inline::Underline(children)
-                | Inline::Strikethrough(children)
-                | Inline::Link {
+                Self::Text(text) | Self::Code(text) | Self::Url(text) => out.push_str(text),
+                Self::LineBreak => out.push(' '),
+                Self::Bold(children)
+                | Self::Italic(children)
+                | Self::Underline(children)
+                | Self::Strikethrough(children)
+                | Self::Link {
                     label: children, ..
                 } => out.push_str(&Self::plain_text(children)),
-                Inline::Spoiler(_) => out.push_str("▮▮▮"),
-                Inline::UserMention(_) | Inline::RoleMention(_) => out.push_str("@…"),
-                Inline::ChannelMention(_) => out.push_str("#…"),
-                Inline::Everyone => out.push_str("@everyone"),
-                Inline::Here => out.push_str("@here"),
-                Inline::CustomEmoji { name, .. } => {
+                Self::Spoiler(_) => out.push_str("▮▮▮"),
+                Self::UserMention(_) | Self::RoleMention(_) => out.push_str("@…"),
+                Self::ChannelMention(_) => out.push_str("#…"),
+                Self::Everyone => out.push_str("@everyone"),
+                Self::Here => out.push_str("@here"),
+                Self::CustomEmoji { name, .. } => {
                     out.push(':');
                     out.push_str(name);
                     out.push(':');
                 }
-                Inline::Timestamp { unix, .. } => out.push_str(&unix.to_string()),
-                Inline::SlashCommand { name, .. } => {
+                Self::Timestamp { unix, .. } => out.push_str(&unix.to_string()),
+                Self::SlashCommand { name, .. } => {
                     out.push('/');
                     out.push_str(name);
                 }

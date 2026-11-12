@@ -534,7 +534,7 @@ impl RailView {
                         .text_color(palette.online)
                         .child(Icon::new(IconName::Plus).size_6()),
                     move |window, cx| {
-                        super::add_server::open_add_server(session.clone(), window, cx)
+                        super::add_server::open_add_server(session.clone(), window, cx);
                     },
                 )
             })

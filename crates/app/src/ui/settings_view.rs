@@ -29,31 +29,31 @@ pub enum Section {
 }
 
 impl Section {
-    const ALL: [Section; 10] = [
-        Section::Account,
-        Section::Profiles,
-        Section::Privacy,
-        Section::Connections,
-        Section::StreamerMode,
-        Section::Appearance,
-        Section::Notifications,
-        Section::Voice,
-        Section::Keybinds,
-        Section::Advanced,
+    const ALL: [Self; 10] = [
+        Self::Account,
+        Self::Profiles,
+        Self::Privacy,
+        Self::Connections,
+        Self::StreamerMode,
+        Self::Appearance,
+        Self::Notifications,
+        Self::Voice,
+        Self::Keybinds,
+        Self::Advanced,
     ];
 
     fn label(self) -> &'static str {
         match self {
-            Section::Account => "My Account",
-            Section::Profiles => "Profiles",
-            Section::Privacy => "Privacy & Safety",
-            Section::Connections => "Connections",
-            Section::StreamerMode => "Streamer Mode",
-            Section::Appearance => "Appearance",
-            Section::Notifications => "Notifications",
-            Section::Voice => "Voice & Video",
-            Section::Keybinds => "Keybinds",
-            Section::Advanced => "Advanced",
+            Self::Account => "My Account",
+            Self::Profiles => "Profiles",
+            Self::Privacy => "Privacy & Safety",
+            Self::Connections => "Connections",
+            Self::StreamerMode => "Streamer Mode",
+            Self::Appearance => "Appearance",
+            Self::Notifications => "Notifications",
+            Self::Voice => "Voice & Video",
+            Self::Keybinds => "Keybinds",
+            Self::Advanced => "Advanced",
         }
     }
 }
@@ -283,7 +283,7 @@ impl SettingsView {
                                     password.clone(),
                                     window,
                                     cx,
-                                )
+                                );
                             }),
                     )
                     .child(
@@ -291,7 +291,7 @@ impl SettingsView {
                             .secondary()
                             .label("Change Email")
                             .on_click(move |_, window, cx| {
-                                super::security::open_change_email(email.clone(), window, cx)
+                                super::security::open_change_email(email.clone(), window, cx);
                             }),
                     )
                     .child(
@@ -304,9 +304,9 @@ impl SettingsView {
                             })
                             .on_click(move |_, window, cx| {
                                 if mfa_on {
-                                    super::security::disable_totp(totp.clone(), window, cx)
+                                    super::security::disable_totp(totp.clone(), window, cx);
                                 } else {
-                                    super::security::open_enable_totp(totp.clone(), window, cx)
+                                    super::security::open_enable_totp(totp.clone(), window, cx);
                                 }
                             }),
                     )
@@ -608,7 +608,7 @@ impl SettingsView {
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         // The button goes away; keep the keyboard here.
                                         window.focus(&this.focus_handle, cx);
-                                        this.reset_shortcut(reset.boxed_clone(), cx)
+                                        this.reset_shortcut(reset.boxed_clone(), cx);
                                     })),
                             )
                         })
@@ -619,7 +619,7 @@ impl SettingsView {
                                 .icon(IconName::Pencil)
                                 .tooltip("Change shortcut")
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.record(edit.boxed_clone(), cx)
+                                    this.record(edit.boxed_clone(), cx);
                                 })),
                         );
                     row(label, controls.into_any_element())

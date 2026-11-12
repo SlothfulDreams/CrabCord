@@ -177,7 +177,7 @@ impl VoiceSettingsView {
                             menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
                                 move |_, _, cx| {
                                     let value = value.clone();
-                                    AppSettings::update(cx, move |s| apply(s, value))
+                                    AppSettings::update(cx, move |s| apply(s, value));
                                 },
                             ));
                         }
@@ -235,7 +235,7 @@ impl Render for VoiceSettingsView {
                     AppSettings::update(cx, move |s| {
                         s.input_mode = mode;
                         control.set_push_to_talk(mode == InputMode::PushToTalk);
-                    })
+                    });
                 })
         };
 

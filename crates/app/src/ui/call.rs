@@ -133,7 +133,7 @@ pub fn render_call_stage(
                             .primary()
                             .label("Watch Stream")
                             .on_click(move |_, _, cx| {
-                                watch.update(cx, |s, cx| s.watch_stream(user, cx))
+                                watch.update(cx, |s, cx| s.watch_stream(user, cx));
                             }),
                     ),
                 )
@@ -201,11 +201,11 @@ pub fn render_call_stage(
                                 .on_click(move |_, _, cx| {
                                     stop.update(cx, |s, cx| {
                                         if mine {
-                                            s.stop_streaming(cx)
+                                            s.stop_streaming(cx);
                                         } else {
-                                            s.stop_watching(cx)
+                                            s.stop_watching(cx);
                                         }
-                                    })
+                                    });
                                 }),
                         ),
                 )
@@ -466,14 +466,14 @@ fn render_stage(session: &Entity<Session>, channel: Snowflake, cx: &App) -> AnyE
                 .danger()
                 .label("End Stage")
                 .on_click(move |_, _, cx| {
-                    session.update(cx, |s, cx| s.set_stage(channel, None, cx))
+                    session.update(cx, |s, cx| s.set_stage(channel, None, cx));
                 }),
             false => Button::new("stage-start")
                 .small()
                 .primary()
                 .label("Start Stage")
                 .on_click(move |_, window, cx| {
-                    open_start_stage(session.clone(), channel, window, cx)
+                    open_start_stage(session.clone(), channel, window, cx);
                 }),
         }
     });

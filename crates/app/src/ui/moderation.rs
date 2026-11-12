@@ -102,7 +102,7 @@ pub fn timeout_item(session: Entity<Session>, guild: Snowflake, user: Snowflake)
                                             seconds,
                                         },
                                         cx,
-                                    )
+                                    );
                                 });
                                 window.close_dialog(cx);
                             },

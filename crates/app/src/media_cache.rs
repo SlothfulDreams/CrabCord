@@ -58,8 +58,8 @@ pub fn write(path: &PathBuf, bytes: &[u8]) {
     };
     let temp = path.with_extension("part");
     let result = std::fs::create_dir_all(dir)
-        .and_then(|_| std::fs::write(&temp, bytes))
-        .and_then(|_| std::fs::rename(&temp, path));
+        .and_then(|()| std::fs::write(&temp, bytes))
+        .and_then(|()| std::fs::rename(&temp, path));
     if let Err(err) = result {
         tracing::debug!("could not cache {}: {err}", path.display());
     }

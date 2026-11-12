@@ -252,7 +252,7 @@ impl Dave {
                 } else {
                     session
                         .process_welcome(body, Some(&expected))
-                        .map(|_| true)
+                        .map(|()| true)
                         .map_err(|e| e.to_string())
                 };
                 match processed {

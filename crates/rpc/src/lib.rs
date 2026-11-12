@@ -285,7 +285,7 @@ mod platform {
         let mut connections = tokio::task::JoinSet::new();
         loop {
             let (stream, _) = tokio::select! {
-                _ = events.closed() => return Ok(()),
+                () = events.closed() => return Ok(()),
                 accepted = listener.accept() => accepted?,
             };
             while connections.try_join_next().is_some() {}

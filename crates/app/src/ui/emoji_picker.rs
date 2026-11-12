@@ -264,7 +264,7 @@ impl Render for EmojiPicker {
                                             },
                                         ))
                                         .on_click(cx.listener(move |_, _, _, cx| {
-                                            cx.emit(PickerEvent::Picked(item.clone()))
+                                            cx.emit(PickerEvent::Picked(item.clone()));
                                         }))
                                 },
                             ),

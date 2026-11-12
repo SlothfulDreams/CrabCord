@@ -60,7 +60,7 @@ pub fn open_forward(
                             .on_click(move |_, window, cx| {
                                 let note = comment.read(cx).value().to_string();
                                 session.update(cx, |s, cx| {
-                                    s.forward_message(channel, message, destination, note, cx)
+                                    s.forward_message(channel, message, destination, note, cx);
                                 });
                                 sent.borrow_mut().insert(destination);
                                 window.refresh();

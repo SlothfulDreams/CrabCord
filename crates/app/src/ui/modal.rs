@@ -36,8 +36,8 @@ enum Editor {
 impl Editor {
     fn value(&self, cx: &App) -> String {
         match self {
-            Editor::Short(state) => state.read(cx).value().to_string(),
-            Editor::Paragraph(state) => state.read(cx).value().to_string(),
+            Self::Short(state) => state.read(cx).value().to_string(),
+            Self::Paragraph(state) => state.read(cx).value().to_string(),
         }
     }
 }

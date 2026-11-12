@@ -103,7 +103,7 @@ impl ForumView {
                     Ok(page) => {
                         this.has_more = page.has_more;
                         this.session.update(cx, |session, _| {
-                            session.store.remember_users(&page.first_messages)
+                            session.store.remember_users(&page.first_messages);
                         });
                         for message in page.first_messages {
                             this.first_messages.insert(message.channel_id, message);

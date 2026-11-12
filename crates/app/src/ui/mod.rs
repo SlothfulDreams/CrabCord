@@ -122,7 +122,7 @@ impl CrabCordApp {
                 cx.subscribe_in(&login, window, |this, _, event: &LoginEvent, window, cx| {
                     match event {
                         LoginEvent::Token(token) => {
-                            this.start_session(token.clone(), None, window, cx)
+                            this.start_session(token.clone(), None, window, cx);
                         }
                         LoginEvent::UseSaved(account) => this.switch_to(*account, window, cx),
                     }
@@ -180,7 +180,7 @@ impl CrabCordApp {
                     };
                     match &this.screen {
                         Screen::Login(login) => {
-                            login.update(cx, |login, cx| login.set_error(Some(message.into()), cx))
+                            login.update(cx, |login, cx| login.set_error(Some(message.into()), cx));
                         }
                         _ => this.show_login(Some(message.into()), window, cx),
                     }
@@ -204,7 +204,7 @@ impl CrabCordApp {
                     Some("That account needs logging in again.".into()),
                     window,
                     cx,
-                )
+                );
             }
         }
     }

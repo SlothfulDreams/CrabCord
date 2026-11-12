@@ -787,9 +787,9 @@ impl Playback {
             .user_volumes
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        for (ssrc, speaker) in mixer.speakers.iter_mut() {
+        for (ssrc, speaker) in &mut mixer.speakers {
             let volume = volumes.get(ssrc).copied().unwrap_or(1.0);
-            for sample in mix.iter_mut() {
+            for sample in &mut mix {
                 match speaker.buffer.pop_front() {
                     Some(value) => *sample += value * volume,
                     None => break,
@@ -839,7 +839,7 @@ impl Playback {
             let left = self.queue.pop_front().unwrap_or(0.0) * gain;
             let right = self.queue.pop_front().unwrap_or(0.0) * gain;
             match frame.len() {
-                1 => frame[0] = ((left + right) / 2.0).clamp(-1.0, 1.0),
+                1 => frame[0] = f32::midpoint(left, right).clamp(-1.0, 1.0),
                 _ => {
                     frame[0] = left.clamp(-1.0, 1.0);
                     frame[1] = right.clamp(-1.0, 1.0);

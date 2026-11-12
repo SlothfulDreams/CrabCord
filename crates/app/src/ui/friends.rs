@@ -79,12 +79,13 @@ impl FriendsView {
                 this.update(cx, |this, cx| {
                     this.sending = false;
                     this.request_result = Some(
-                        result.map(|_| format!("Success! Your friend request to {name} was sent.")),
+                        result
+                            .map(|()| format!("Success! Your friend request to {name} was sent.")),
                     );
                     cx.notify();
                 })
                 .ok();
-            })
+            });
         });
         cx.notify();
     }
@@ -224,7 +225,7 @@ impl FriendsView {
                                 RelationshipAction::Remove(user),
                                 window,
                                 cx,
-                            )
+                            );
                         }
                     }))
                     .into_any_element(),
@@ -240,26 +241,26 @@ impl FriendsView {
                             RelationshipAction::Block(user),
                             window,
                             cx,
-                        )
+                        );
                     }))
                     .into_any_element(),
             ],
             RelationshipType::IncomingRequest => vec![
                 action("accept", "Accept", IconName::Check, false)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.action(RelationshipAction::Accept(user), cx)
+                        this.action(RelationshipAction::Accept(user), cx);
                     }))
                     .into_any_element(),
                 action("ignore", "Ignore", IconName::X, true)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.action(RelationshipAction::Remove(user), cx)
+                        this.action(RelationshipAction::Remove(user), cx);
                     }))
                     .into_any_element(),
             ],
             _ => vec![
                 action("cancel", "Cancel", IconName::X, true)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.action(RelationshipAction::Remove(user), cx)
+                        this.action(RelationshipAction::Remove(user), cx);
                     }))
                     .into_any_element(),
             ],

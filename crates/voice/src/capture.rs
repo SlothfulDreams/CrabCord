@@ -87,7 +87,7 @@ pub fn start(
         .name("crabcord-capture".into())
         .spawn(move || match source {
             VideoSource::Camera(index) => {
-                camera_loop(index, pace, &control, &thread_stop, &frames, ready_tx)
+                camera_loop(index, pace, &control, &thread_stop, &frames, ready_tx);
             }
             VideoSource::Screen(id) => screen_loop(id, pace, &thread_stop, &frames, ready_tx),
         })

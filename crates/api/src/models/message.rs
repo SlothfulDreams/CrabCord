@@ -124,7 +124,7 @@ pub struct Message {
     pub application_id: Option<Snowflake>,
     pub message_reference: Option<MessageReference>,
     pub flags: u64,
-    pub referenced_message: Option<Box<Message>>,
+    pub referenced_message: Option<Box<Self>>,
     pub message_snapshots: Vec<MessageSnapshot>,
     pub interaction_metadata: Option<serde_json::Value>,
     pub thread: Option<Box<Channel>>,

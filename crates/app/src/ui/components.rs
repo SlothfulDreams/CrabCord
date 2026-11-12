@@ -509,7 +509,7 @@ fn select_menu(
                     values: Some(values),
                 },
                 cx,
-            )
+            );
         }
     };
     for option in options {
@@ -529,7 +529,7 @@ fn select_menu(
                 } else if ticked.len() < max {
                     ticked.push(value.clone());
                 }
-                on_pick(custom_id.clone(), ticked.clone(), window, cx)
+                on_pick(custom_id.clone(), ticked.clone(), window, cx);
             })
         };
         menu = menu.item(item);

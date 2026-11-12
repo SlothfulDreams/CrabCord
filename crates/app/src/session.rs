@@ -696,7 +696,7 @@ impl Session {
                     Some(Anchor::After(_)) => cache.append_page(page, limit),
                     Some(Anchor::Around(_)) => {
                         let reached_latest = latest.is_some_and(|l| page.iter().any(|m| m.id == l));
-                        cache.set_around(page, reached_latest)
+                        cache.set_around(page, reached_latest);
                     }
                 }
                 cx.emit(SessionEvent::Changed(Change::Messages(channel)));
@@ -897,7 +897,7 @@ impl Session {
                 match on_tokio(async move { client.invite(&fetch).await }).await {
                     Ok(invite) => preview = Some(InvitePreview::Valid(Box::new(invite))),
                     Err(crabcord_api::Error::Api { status: 404, .. }) => {
-                        preview = Some(InvitePreview::Invalid)
+                        preview = Some(InvitePreview::Invalid);
                     }
                     Err(err) => {
                         tracing::debug!(%code, "invite preview failed: {err}");
@@ -1175,7 +1175,7 @@ impl Session {
             // Settling twice does nothing, so this only catches replies that
             // never came.
             this.update(cx, |this, cx| {
-                this.settle_interaction_nonce(&nonce, true, cx)
+                this.settle_interaction_nonce(&nonce, true, cx);
             })
             .ok();
         })
@@ -1977,7 +1977,7 @@ impl Session {
                 self.fire(
                     cx,
                     |client| async move { client.kick_member(guild, user).await },
-                )
+                );
             }
             ModerationAction::Ban {
                 guild,
@@ -1995,7 +1995,7 @@ impl Session {
                     .then(|| chrono::Utc::now() + chrono::Duration::seconds(i64::from(seconds)));
                 self.fire(cx, |client| async move {
                     client.timeout_member(guild, user, until).await
-                })
+                });
             }
         }
     }
@@ -2573,7 +2573,7 @@ impl Session {
                     }
                     match event {
                         VoiceEvent::Speaking { user_id, speaking } => {
-                            this.activity_speaking(Snowflake(user_id), speaking)
+                            this.activity_speaking(Snowflake(user_id), speaking);
                         }
                         VoiceEvent::SelfSpeaking(speaking) => this.activity_speaking(me, speaking),
                         _ => {}
@@ -2856,13 +2856,13 @@ impl Session {
     pub fn relationship_action(&mut self, action: RelationshipAction, cx: &mut Context<Self>) {
         match action {
             RelationshipAction::Accept(user) => {
-                self.fire(cx, |client| async move { client.add_friend(user).await })
+                self.fire(cx, |client| async move { client.add_friend(user).await });
             }
             RelationshipAction::Remove(user) => self.fire(cx, |client| async move {
                 client.remove_relationship(user).await
             }),
             RelationshipAction::Block(user) => {
-                self.fire(cx, |client| async move { client.block_user(user).await })
+                self.fire(cx, |client| async move { client.block_user(user).await });
             }
         }
     }

@@ -463,7 +463,7 @@ impl Store {
     }
 
     fn load_ready(&mut self, ready: Ready) {
-        *self = Store::default();
+        *self = Self::default();
         for user in ready.users {
             self.users.insert(user.id, user);
         }

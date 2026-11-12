@@ -142,7 +142,7 @@ impl Runner {
             let reconnect_at = tokio::time::Instant::now() + delay;
             loop {
                 tokio::select! {
-                    _ = tokio::time::sleep_until(reconnect_at) => break,
+                    () = tokio::time::sleep_until(reconnect_at) => break,
                     command = self.commands.recv() => match command {
                         None | Some(Command::Shutdown) => return,
                         Some(command) => self.enqueue(command),
@@ -202,7 +202,7 @@ impl Runner {
                         return Exit::Reconnect;
                     }
                 }
-                _ = tokio::time::sleep_until(budget.next_slot()), if !self.pending.is_empty() => {
+                () = tokio::time::sleep_until(budget.next_slot()), if !self.pending.is_empty() => {
                     if self.flush(&mut socket, &mut budget).await.is_err() {
                         return Exit::Reconnect;
                     }

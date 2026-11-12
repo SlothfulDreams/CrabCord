@@ -162,7 +162,7 @@ impl Workspace {
                 let this = this.clone();
                 move |user, window, cx| {
                     this.update(cx, |this, cx| {
-                        open_profile(this.session.clone(), user, this.selected_guild, window, cx)
+                        open_profile(this.session.clone(), user, this.selected_guild, window, cx);
                     })
                     .ok();
                 }
@@ -197,7 +197,7 @@ impl Workspace {
             });
             let on_open_dm: OnOpenDm = Rc::new(move |channel, window, cx| {
                 this.update(cx, |this, cx| {
-                    this.open_channel_anywhere(channel, window, cx)
+                    this.open_channel_anywhere(channel, window, cx);
                 })
                 .ok();
             });
@@ -285,7 +285,7 @@ impl Workspace {
                     window.activate_window();
                     workspace
                         .update(cx, |this, cx| {
-                            this.open_channel_anywhere(channel, window, cx)
+                            this.open_channel_anywhere(channel, window, cx);
                         })
                         .ok();
                 })
@@ -350,7 +350,7 @@ impl Workspace {
                 cx.notify();
             }
             SessionEvent::OpenServerSettings(guild) => {
-                self.open_server_settings(*guild, window, cx)
+                self.open_server_settings(*guild, window, cx);
             }
             SessionEvent::OpenModal(modal) => {
                 super::modal::open_app_modal(self.session.clone(), modal.clone(), window, cx);
@@ -370,7 +370,7 @@ impl Workspace {
                 cx,
             ),
             SessionEvent::OpenActivityLink(url) => {
-                super::links::open_masked(url.to_string(), window, cx)
+                super::links::open_masked(url.to_string(), window, cx);
             }
             SessionEvent::Speak { channel, text } => {
                 let settings = AppSettings::get(cx);
@@ -467,7 +467,7 @@ impl Workspace {
                 if let SwitcherEvent::Open(target) = event {
                     match target {
                         SwitcherTarget::Channel(channel) => {
-                            this.open_channel_anywhere(*channel, window, cx)
+                            this.open_channel_anywhere(*channel, window, cx);
                         }
                         SwitcherTarget::Guild(guild) => this.select_guild(Some(*guild), window, cx),
                     }
@@ -647,7 +647,7 @@ impl Workspace {
                     cx.notify();
                 }
                 PanelEvent::Jump { channel, message } => {
-                    this.jump_to_message(*channel, *message, window, cx)
+                    this.jump_to_message(*channel, *message, window, cx);
                 }
             },
         ));
@@ -668,7 +668,7 @@ impl Workspace {
                 |this, _, event: &FriendsEvent, window, cx| match event {
                     FriendsEvent::OpenDm(user) => this.open_dm(*user, window, cx),
                     FriendsEvent::OpenProfile(user) => {
-                        open_profile(this.session.clone(), *user, None, window, cx)
+                        open_profile(this.session.clone(), *user, None, window, cx);
                     }
                 },
             ));
@@ -685,12 +685,12 @@ impl Workspace {
                 window_handle
                     .update(cx, |_, window, cx| {
                         this.update(cx, |this, cx| {
-                            this.open_channel_anywhere(channel, window, cx)
+                            this.open_channel_anywhere(channel, window, cx);
                         })
                         .ok();
                     })
                     .ok();
-            })
+            });
         });
     }
 
@@ -786,7 +786,7 @@ impl Workspace {
                             .child(Icon::new(IconName::Bookmark).size_5())
                             .tooltip(super::tip("Saved Messages"))
                             .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_panel(PanelKind::Saved, window, cx)
+                                this.open_panel(PanelKind::Saved, window, cx);
                             })),
                     )
                     .child(
@@ -800,7 +800,7 @@ impl Workspace {
                             .child(Icon::new(IconName::Inbox).size_5())
                             .tooltip(super::tip("Inbox"))
                             .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_panel(PanelKind::Mentions, window, cx)
+                                this.open_panel(PanelKind::Mentions, window, cx);
                             })),
                     ),
             )
@@ -873,7 +873,7 @@ impl Workspace {
         }
         if let Some(guild) = guild {
             self.session.update(cx, |session, _| {
-                session.subscribe_guild(guild, Some(list_channel))
+                session.subscribe_guild(guild, Some(list_channel));
             });
         }
         let session = self.session.clone();
@@ -929,7 +929,7 @@ impl Workspace {
             move |this, _, event: &ChatEvent, window, cx| match event {
                 ChatEvent::OpenChannel(channel) => this.open_channel_anywhere(*channel, window, cx),
                 ChatEvent::Jump { channel, message } => {
-                    this.jump_to_message(*channel, *message, window, cx)
+                    this.jump_to_message(*channel, *message, window, cx);
                 }
                 ChatEvent::OpenProfile(user) => {
                     open_profile(this.session.clone(), *user, guild, window, cx);
@@ -1201,49 +1201,45 @@ impl Render for Workspace {
             .track_focus(&self.focus_handle)
             .key_context("Workspace")
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                this.push_to_talk(event.keystroke.key.as_str(), true, cx)
+                this.push_to_talk(event.keystroke.key.as_str(), true, cx);
             }))
             .on_key_up(cx.listener(|this, event: &KeyUpEvent, _, cx| {
-                this.push_to_talk(event.keystroke.key.as_str(), false, cx)
+                this.push_to_talk(event.keystroke.key.as_str(), false, cx);
             }))
             .on_action(cx.listener(Self::toggle_switcher))
             .on_action(cx.listener(Self::open_settings))
             .on_action(cx.listener(|this, _: &PreviousChannel, window, cx| {
-                this.step_channel(-1, window, cx)
+                this.step_channel(-1, window, cx);
             }))
             .on_action(
                 cx.listener(|this, _: &NextChannel, window, cx| this.step_channel(1, window, cx)),
             )
             .on_action(cx.listener(|this, _: &PreviousUnreadChannel, window, cx| {
-                this.step_to(-1, Store::is_unread, window, cx)
+                this.step_to(-1, Store::is_unread, window, cx);
             }))
             .on_action(cx.listener(|this, _: &NextUnreadChannel, window, cx| {
-                this.step_to(1, Store::is_unread, window, cx)
+                this.step_to(1, Store::is_unread, window, cx);
             }))
             .on_action(cx.listener(|this, _: &PreviousMentionChannel, window, cx| {
-                this.step_to(-1, |s, c| s.mention_count(c) > 0, window, cx)
+                this.step_to(-1, |s, c| s.mention_count(c) > 0, window, cx);
             }))
             .on_action(cx.listener(|this, _: &NextMentionChannel, window, cx| {
-                this.step_to(1, |s, c| s.mention_count(c) > 0, window, cx)
+                this.step_to(1, |s, c| s.mention_count(c) > 0, window, cx);
             }))
-            .on_action(
-                cx.listener(|this, _: &PreviousServer, window, cx| {
-                    this.step_server(-1, window, cx)
-                }),
-            )
+            .on_action(cx.listener(|this, _: &PreviousServer, window, cx| {
+                this.step_server(-1, window, cx);
+            }))
             .on_action(
                 cx.listener(|this, _: &NextServer, window, cx| this.step_server(1, window, cx)),
             )
             .on_action(
                 cx.listener(|this, _: &NavigateBack, window, cx| this.navigate(true, window, cx)),
             )
-            .on_action(
-                cx.listener(|this, _: &NavigateForward, window, cx| {
-                    this.navigate(false, window, cx)
-                }),
-            )
+            .on_action(cx.listener(|this, _: &NavigateForward, window, cx| {
+                this.navigate(false, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &ToggleInbox, window, cx| {
-                this.open_panel(PanelKind::Mentions, window, cx)
+                this.open_panel(PanelKind::Mentions, window, cx);
             }))
             .on_action(cx.listener(|this, _: &TogglePins, window, cx| {
                 if let Some(channel) = this.current_channel(cx) {
@@ -1251,10 +1247,10 @@ impl Render for Workspace {
                 }
             }))
             .on_action(cx.listener(|this, _: &ToggleMute, _, cx| {
-                this.session.update(cx, Session::toggle_mute)
+                this.session.update(cx, Session::toggle_mute);
             }))
             .on_action(cx.listener(|this, _: &ToggleDeafen, _, cx| {
-                this.session.update(cx, Session::toggle_deafen)
+                this.session.update(cx, Session::toggle_deafen);
             }))
             .on_action(cx.listener(|this, _: &MarkServerRead, _, cx| {
                 if let Some(guild) = this.selected_guild {
@@ -1263,13 +1259,13 @@ impl Render for Workspace {
                 }
             }))
             .on_action(cx.listener(|this, _: &JumpToOldestUnread, _, cx| {
-                this.with_shown_chat(cx, ChatView::jump_to_oldest_unread)
+                this.with_shown_chat(cx, ChatView::jump_to_oldest_unread);
             }))
             .on_action(cx.listener(|this, _: &UploadFile, _, cx| {
-                this.with_shown_chat(cx, |chat, cx| chat.pick_files(cx))
+                this.with_shown_chat(cx, |chat, cx| chat.pick_files(cx));
             }))
             .on_action(cx.listener(|this, _: &OpenEmojiPicker, window, cx| {
-                this.with_shown_chat(cx, |chat, cx| chat.open_composer_emoji(window, cx))
+                this.with_shown_chat(cx, |chat, cx| chat.open_composer_emoji(window, cx));
             }))
             .on_action(cx.listener(|this, _: &ReturnToCall, window, cx| {
                 let call = this.session.read(cx).voice.as_ref().map(|c| c.channel_id);
@@ -1332,7 +1328,7 @@ impl Render for Workspace {
                                 .hover(|s| s.underline())
                                 .child("Turn off")
                                 .on_click(|_, _, cx| {
-                                    AppSettings::update(cx, |s| s.streamer_mode = false)
+                                    AppSettings::update(cx, |s| s.streamer_mode = false);
                                 }),
                         ),
                 )
@@ -1458,7 +1454,7 @@ fn open_activity_authorize(
                 answered_ok.set(true);
                 let (nonce, args) = (nonce_ok.clone(), args_ok.clone());
                 approve.update(cx, |s, cx| {
-                    s.answer_activity_authorize(nonce, args, true, cx)
+                    s.answer_activity_authorize(nonce, args, true, cx);
                 });
                 true
             })
@@ -1466,7 +1462,7 @@ fn open_activity_authorize(
                 if !answered_no.replace(true) {
                     let (nonce, args) = (nonce_no.clone(), args_no.clone());
                     decline.update(cx, |s, cx| {
-                        s.answer_activity_authorize(nonce, args, false, cx)
+                        s.answer_activity_authorize(nonce, args, false, cx);
                     });
                 }
             })

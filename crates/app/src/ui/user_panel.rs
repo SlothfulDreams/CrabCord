@@ -139,7 +139,7 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
                 .separator()
                 .item(
                     PopupMenuItem::new("Set Custom Status").on_click(move |_, window, cx| {
-                        open_custom_status_dialog(session.clone(), status, window, cx)
+                        open_custom_status_dialog(session.clone(), status, window, cx);
                     }),
                 );
             // Switch Accounts: the other saved accounts, then adding one.
@@ -221,7 +221,7 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
             )
             .tooltip(tip("User Settings"))
             .on_click(|_, window, cx| {
-                window.dispatch_action(Box::new(crate::actions::OpenSettings), cx)
+                window.dispatch_action(Box::new(crate::actions::OpenSettings), cx);
             }),
         );
 
@@ -286,7 +286,7 @@ fn go_live_button(session: &Entity<Session>, live: bool) -> AnyElement {
                         .checked(current.resolution == resolution)
                         .disabled(!quality.allowed(nitro))
                         .on_click(move |_, _, cx| {
-                            AppSettings::update(cx, |s| s.stream_quality = quality)
+                            AppSettings::update(cx, |s| s.stream_quality = quality);
                         }),
                 );
             }
@@ -298,7 +298,7 @@ fn go_live_button(session: &Entity<Session>, live: bool) -> AnyElement {
                         .checked(current.fps == fps)
                         .disabled(!quality.allowed(nitro))
                         .on_click(move |_, _, cx| {
-                            AppSettings::update(cx, |s| s.stream_quality = quality)
+                            AppSettings::update(cx, |s| s.stream_quality = quality);
                         }),
                 );
             }
@@ -532,7 +532,7 @@ fn open_custom_status_dialog(
                     .child(Button::new("clear-status").ghost().label("Clear").on_click(
                         move |_, window, cx| {
                             clear_session.update(cx, |s, cx| {
-                                s.set_status(status, Some(CustomStatus::default()), cx)
+                                s.set_status(status, Some(CustomStatus::default()), cx);
                             });
                             window.close_dialog(cx);
                         },
@@ -548,7 +548,7 @@ fn open_custom_status_dialog(
                                         ..Default::default()
                                     }),
                                     cx,
-                                )
+                                );
                             });
                             window.close_dialog(cx);
                         },

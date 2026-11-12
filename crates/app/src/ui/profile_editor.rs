@@ -100,13 +100,13 @@ impl ProfileEditor {
                 this.loaded_accent = accent;
                 if let Some(color) = accent {
                     this.accent.update(cx, |picker, cx| {
-                        picker.set_value(crate::theme::hex(color), window, cx)
+                        picker.set_value(crate::theme::hex(color), window, cx);
                     });
                 }
                 this.bio
                     .update(cx, |input, cx| input.set_value(bio.clone(), window, cx));
                 this.pronouns.update(cx, |input, cx| {
-                    input.set_value(pronouns.clone(), window, cx)
+                    input.set_value(pronouns.clone(), window, cx);
                 });
                 this.loaded.1 = pronouns;
                 this.loaded.2 = bio;

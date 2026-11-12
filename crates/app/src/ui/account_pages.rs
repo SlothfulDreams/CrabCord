@@ -363,7 +363,7 @@ impl Render for ConnectionsView {
                                                                 kind.clone(),
                                                                 id.clone(),
                                                                 cx,
-                                                            )
+                                                            );
                                                         })
                                                         .ok();
                                                         true

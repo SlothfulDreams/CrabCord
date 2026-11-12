@@ -218,7 +218,7 @@ impl Discovery {
                                     })
                                     .disabled(joined || joining)
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.join(&card_guild, cx)
+                                        this.join(&card_guild, cx);
                                     })),
                             )
                             .child(

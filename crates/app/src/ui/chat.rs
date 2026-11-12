@@ -269,12 +269,12 @@ impl ChatView {
                         Change::Members(guild) | Change::Guild(guild)
                             if this.guild(cx) == Some(*guild) =>
                         {
-                            this.invalidate_rows(cx)
+                            this.invalidate_rows(cx);
                         }
                         // Blocking someone collapses their messages.
                         Change::Relationships => this.rebuild_rows(cx),
                         Change::Guilds | Change::Channels(_) | Change::User => {
-                            this.invalidate_rows(cx)
+                            this.invalidate_rows(cx);
                         }
                         // A fresh session empties the history; hidden chats
                         // reload theirs when they're reopened.
@@ -284,7 +284,7 @@ impl ChatView {
                                 this.session
                                     .update(cx, |session, cx| session.ensure_messages(channel, cx));
                             }
-                            this.rebuild_rows(cx)
+                            this.rebuild_rows(cx);
                         }
                         _ => {}
                     }
@@ -538,7 +538,7 @@ impl ChatView {
         let channel = self.channel;
         if let Some(message) = self.editing.take() {
             self.session.update(cx, |session, cx| {
-                session.edit_message(channel, message, content, cx)
+                session.edit_message(channel, message, content, cx);
             });
             self.invalidate_rows(cx);
             return;
@@ -1542,7 +1542,7 @@ impl ChatView {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let emoji = emoji.clone();
                     this.session.update(cx, |session, cx| {
-                        session.toggle_reaction(channel, message_id, emoji, burst, cx)
+                        session.toggle_reaction(channel, message_id, emoji, burst, cx);
                     });
                 }))
         });
@@ -1862,7 +1862,7 @@ impl ChatView {
                             let emoji = item.emoji.clone();
                             let burst = matches!(target, PickerTarget::SuperReact(_));
                             this.session.update(cx, |session, cx| {
-                                session.toggle_reaction(channel, message, emoji, burst, cx)
+                                session.toggle_reaction(channel, message, emoji, burst, cx);
                             });
                         }
                     }
@@ -1982,7 +1982,7 @@ impl ChatView {
         let words = self.misspelled.clone();
         canvas(
             |_, _, _| {},
-            move |bounds, _, window, cx| {
+            move |bounds, (), window, cx| {
                 let state = composer.read(cx);
                 let style = UnderlineStyle {
                     color: Some(palette().danger),
@@ -2239,25 +2239,27 @@ impl ChatView {
             let editable = own && message.kind.is_regular();
             let developer = AppSettings::get(cx).developer_mode;
 
-            let action = |label: &'static str, f: fn(&mut ChatView, &mut Window, &mut Context<ChatView>, Snowflake)| {
-                let this = this.clone();
-                PopupMenuItem::new(label).on_click(move |_, window, cx| {
-                    this.update(cx, |view, cx| f(view, window, cx, id)).ok();
-                })
-            };
+            let action =
+                |label: &'static str,
+                 f: fn(&mut Self, &mut Window, &mut Context<Self>, Snowflake)| {
+                    let this = this.clone();
+                    PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                        this.update(cx, |view, cx| f(view, window, cx, id)).ok();
+                    })
+                };
             let mut menu = menu
                 .item(action("Add Reaction", |view, window, cx, id| {
-                    view.open_picker(PickerTarget::React(id), window, cx)
+                    view.open_picker(PickerTarget::React(id), window, cx);
                 }))
                 .item(action("Add Super Reaction", |view, window, cx, id| {
-                    view.open_picker(PickerTarget::SuperReact(id), window, cx)
+                    view.open_picker(PickerTarget::SuperReact(id), window, cx);
                 }))
                 .item(action("Reply", |view, window, cx, id| {
-                    view.start_reply(id, window, cx)
+                    view.start_reply(id, window, cx);
                 }))
                 .item(action("Forward", |view, window, cx, id| {
                     let (session, channel) = (view.session.clone(), view.channel);
-                    super::forward::open_forward(session, channel, id, window, cx)
+                    super::forward::open_forward(session, channel, id, window, cx);
                 }));
             let threads_allowed = permissions.contains(Permissions::CREATE_PUBLIC_THREADS)
                 && store.channels.get(&channel).is_some_and(|c| {
@@ -2268,12 +2270,12 @@ impl ChatView {
                 });
             if threads_allowed && message.thread.is_none() {
                 menu = menu.item(action("Create Thread", |view, window, cx, id| {
-                    view.open_create_thread(id, window, cx)
+                    view.open_create_thread(id, window, cx);
                 }));
             }
             if editable {
                 menu = menu.item(action("Edit Message", |view, window, cx, id| {
-                    view.start_edit(id, window, cx)
+                    view.start_edit(id, window, cx);
                 }));
             }
             if can_pin {
@@ -2286,7 +2288,7 @@ impl ChatView {
                 menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
                     this.update(cx, |view, cx| {
                         view.session
-                            .update(cx, |s, cx| s.set_pinned(channel, id, !pinned, cx))
+                            .update(cx, |s, cx| s.set_pinned(channel, id, !pinned, cx));
                     })
                     .ok();
                 }));
@@ -2303,7 +2305,7 @@ impl ChatView {
                     this_saved
                         .update(cx, |view, cx| {
                             view.session
-                                .update(cx, |s, cx| s.set_saved(channel, id, !saved, cx))
+                                .update(cx, |s, cx| s.set_saved(channel, id, !saved, cx));
                         })
                         .ok();
                 }),
@@ -2312,7 +2314,7 @@ impl ChatView {
                 .item(action("Mark Unread", |view, _, cx, id| {
                     let channel = view.channel;
                     view.session
-                        .update(cx, |s, cx| s.mark_unread(channel, id, cx))
+                        .update(cx, |s, cx| s.mark_unread(channel, id, cx));
                 }))
                 .separator()
                 .item(copy_item("Copy Text", content))
@@ -2324,7 +2326,7 @@ impl ChatView {
                 menu = menu
                     .separator()
                     .item(action("Delete Message", |view, window, cx, id| {
-                        view.confirm_delete(id, window, cx)
+                        view.confirm_delete(id, window, cx);
                     }));
             }
             menu
@@ -2384,12 +2386,12 @@ impl ChatView {
                                             name,
                                             move |thread, cx| {
                                                 this.update(cx, |_, cx| {
-                                                    cx.emit(ChatEvent::OpenChannel(thread))
+                                                    cx.emit(ChatEvent::OpenChannel(thread));
                                                 })
                                                 .ok();
                                             },
                                             cx,
-                                        )
+                                        );
                                     });
                                     window.close_dialog(cx);
                                 }),
@@ -2482,7 +2484,7 @@ impl ChatView {
                 .show_cancel(true)
                 .on_ok(move |_, _, cx| {
                     session.update(cx, |session, cx| {
-                        session.delete_message(channel, message, cx)
+                        session.delete_message(channel, message, cx);
                     });
                     true
                 })
@@ -2521,7 +2523,7 @@ impl ChatView {
                         .secondary()
                         .label("Ignore")
                         .on_click(move |_, _, cx| {
-                            ignore.update(cx, |s, cx| s.ignore_message_request(id, cx))
+                            ignore.update(cx, |s, cx| s.ignore_message_request(id, cx));
                         }),
                 )
                 .child(
@@ -2530,7 +2532,7 @@ impl ChatView {
                         .primary()
                         .label("Accept")
                         .on_click(move |_, _, cx| {
-                            accept.update(cx, |s, cx| s.accept_message_request(id, cx))
+                            accept.update(cx, |s, cx| s.accept_message_request(id, cx));
                         }),
                 )
                 .into_any_element(),
@@ -2706,7 +2708,7 @@ pub(super) fn image_tile(
                 full_height,
                 window,
                 cx,
-            )
+            );
         })
         .into_any_element()
 }
@@ -3004,7 +3006,7 @@ impl ChatView {
                             .cursor_pointer()
                             .child(avatar)
                             .on_click(cx.listener(move |_, _, _, cx| {
-                                cx.emit(ChatEvent::OpenProfile(user))
+                                cx.emit(ChatEvent::OpenProfile(user));
                             })),
                     ),
                     None => s.child(avatar),
@@ -3063,7 +3065,7 @@ impl ChatView {
                                     topic.clone(),
                                     window,
                                     cx,
-                                )
+                                );
                             }),
                     )
             })
@@ -3250,7 +3252,7 @@ impl ChatView {
                 let this = cx.weak_entity();
                 s.child(render_suggestions(completion, move |index, window, cx| {
                     this.update(cx, |this, cx| {
-                        this.accept_completion(Some(index), window, cx)
+                        this.accept_completion(Some(index), window, cx);
                     })
                     .ok();
                 }))
@@ -3294,7 +3296,7 @@ impl ChatView {
                                         this.channel,
                                         window,
                                         cx,
-                                    )
+                                    );
                                 })),
                         )
                     })
@@ -3324,31 +3326,31 @@ impl ChatView {
                     ))
                     .on_action(
                         cx.listener(|this, _: &actions::UseSuggestion1, window, cx| {
-                            this.use_suggestion(0, window, cx)
+                            this.use_suggestion(0, window, cx);
                         }),
                     )
                     .on_action(
                         cx.listener(|this, _: &actions::UseSuggestion2, window, cx| {
-                            this.use_suggestion(1, window, cx)
+                            this.use_suggestion(1, window, cx);
                         }),
                     )
                     .on_action(
                         cx.listener(|this, _: &actions::UseSuggestion3, window, cx| {
-                            this.use_suggestion(2, window, cx)
+                            this.use_suggestion(2, window, cx);
                         }),
                     )
                     .on_action(
                         cx.listener(|this, _: &actions::UseSuggestion4, window, cx| {
-                            this.use_suggestion(3, window, cx)
+                            this.use_suggestion(3, window, cx);
                         }),
                     )
                     .on_action(
                         cx.listener(|this, _: &actions::UseSuggestion5, window, cx| {
-                            this.use_suggestion(4, window, cx)
+                            this.use_suggestion(4, window, cx);
                         }),
                     )
                     .on_action(cx.listener(|this, _: &actions::AddToDictionary, _, cx| {
-                        this.add_to_dictionary(cx)
+                        this.add_to_dictionary(cx);
                     }))
                     .child(
                         div()
@@ -3375,21 +3377,21 @@ impl ChatView {
                         composer_button("gif-button", IconName::ImagePlay)
                             .tooltip(tip("Open GIF Picker"))
                             .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_media_picker(MediaTab::Gifs, window, cx)
+                                this.open_media_picker(MediaTab::Gifs, window, cx);
                             })),
                     )
                     .child(
                         composer_button("sticker-button", IconName::Sticker)
                             .tooltip(tip("Open Sticker Picker"))
                             .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_media_picker(MediaTab::Stickers, window, cx)
+                                this.open_media_picker(MediaTab::Stickers, window, cx);
                             })),
                     )
                     .child(
                         composer_button("emoji-button", IconName::FaceSlightlySmilingPlus)
                             .tooltip(tip("Select Emoji"))
                             .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_picker(PickerTarget::Composer, window, cx)
+                                this.open_picker(PickerTarget::Composer, window, cx);
                             })),
                     ),
             )

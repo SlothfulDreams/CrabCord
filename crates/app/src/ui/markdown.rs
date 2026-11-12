@@ -612,7 +612,7 @@ fn flatten(inlines: &[Inline], style: Style, cx: &MarkdownContext, flat: &mut Fl
                 );
             }
             Inline::SlashCommand { name, .. } => {
-                push_text(flat, &format!("/{name}"), style, cx, Some(mention_style()))
+                push_text(flat, &format!("/{name}"), style, cx, Some(mention_style()));
             }
         }
     }

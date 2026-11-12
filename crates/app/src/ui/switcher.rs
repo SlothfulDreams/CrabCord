@@ -252,11 +252,9 @@ impl Render for QuickSwitcher {
                             .clone()
                             .map(|d| div().text_xs().text_color(palette.text_faint).child(d)),
                     )
-                    .on_click(
-                        cx.listener(move |_, _, _, cx| {
-                            cx.emit(SwitcherEvent::Open(target.clone()))
-                        }),
-                    )
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(SwitcherEvent::Open(target.clone()));
+                    }))
             }))
     }
 }

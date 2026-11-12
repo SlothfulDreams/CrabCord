@@ -261,7 +261,7 @@ pub fn open_channel_permissions(
                                             .label("Remove Override")
                                             .on_click(move |_, _, cx| {
                                                 remove_session.update(cx, |s, cx| {
-                                                    s.delete_overwrite(channel, chosen, cx)
+                                                    s.delete_overwrite(channel, chosen, cx);
                                                 });
                                                 reset.set(guild);
                                             }),
