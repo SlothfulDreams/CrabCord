@@ -32,6 +32,13 @@ unwrap_used = "deny"
 redundant_clone = "deny"
 allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
+# Idioms the code already follows; CI turns these warnings into errors.
+implicit_clone = "warn"
+manual_let_else = "warn"
+map_unwrap_or = "warn"
+semicolon_if_nothing_returned = "warn"
+unnecessary_wraps = "warn"
+use_self = "warn"
 
 [profile.dev]
 debug = "limited"
