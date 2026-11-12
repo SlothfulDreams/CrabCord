@@ -19,7 +19,7 @@ crabcord-voice = { path = "crates/voice" }
 crabcord-store = { path = "crates/store" }
 
 anyhow = "1.0.104"
-wreq = { version = "6.0.0-rc.31", features = ["json", "multipart", "cookies", "gzip", "brotli", "zstd", "deflate", "ws"] }
+wreq = { version = "6.0.0-rc.31", features = ["json", "multipart", "cookies", "gzip", "brotli", "zstd", "deflate", "ws", "stream"] }
 gpui-kit = "0.8.1"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }

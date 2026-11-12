@@ -1,21 +1,23 @@
-//! A video attachment playing in chat. It downloads on the first click,
-//! then plays in place with its sound, and a bar along the bottom to pause
-//! it, move through it and change its volume.
+//! A video attachment playing in chat. It starts downloading on the first
+//! click and plays in place as it arrives, with its sound, and a bar along
+//! the bottom to pause it, move through it and change its volume.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use crabcord_voice::clip::ClipPlayer;
-use crabcord_voice::movie::{Bytes, MoviePlayer};
+use crabcord_voice::clip::{ClipPlayer, SoundTrack};
+use crabcord_voice::download::Download;
+use crabcord_voice::movie::{self, MoviePlayer};
 use crabcord_voice::video::BgraFrame;
+use futures_util::StreamExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use tokio::sync::mpsc;
 
 use super::voice_message::clock;
-use crate::session::on_tokio;
 use crate::settings::AppSettings;
 use crate::theme::palette;
 
@@ -28,6 +30,10 @@ const VOLUME_SLIDER_MIN_WIDTH: u32 = 320;
 
 /// Samples in a second of decoded sound.
 const SOUND_RATE: f64 = 48_000.0;
+
+/// How far the sound may run from the picture before it's started again
+/// in step; a stall in the download can leave them apart.
+const DRIFT: Duration = Duration::from_millis(300);
 
 enum State {
     Loading,
@@ -42,11 +48,14 @@ pub struct InlineVideo {
     /// Shown before the first frame, and if the video can't be played.
     poster: String,
     size: (u32, u32),
+    /// The file's size in bytes.
+    length: u64,
     state: State,
-    bytes: Option<Bytes>,
+    download: Option<Download>,
     frame: Option<Arc<RenderImage>>,
     player: Option<MoviePlayer>,
-    sound: Option<Arc<[f32]>>,
+    /// The sound, decoded as the file arrives.
+    sound: Option<SoundTrack>,
     audio: Option<ClipPlayer>,
     /// Counts the times the sound was started or stopped, so speakers that
     /// open late for an earlier start are dropped.
@@ -69,11 +78,13 @@ pub struct InlineVideo {
 }
 
 impl InlineVideo {
-    /// Starts downloading and playing `url`, shown at `size`.
+    /// Starts downloading and playing `url`, a file `length` bytes long,
+    /// shown at `size`.
     pub fn new(
         url: String,
         poster: String,
         size: (u32, u32),
+        length: u64,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -93,8 +104,9 @@ impl InlineVideo {
             url,
             poster,
             size,
+            length,
             state: State::Loading,
-            bytes: None,
+            download: None,
             frame: None,
             player: None,
             sound: None,
@@ -115,59 +127,40 @@ impl InlineVideo {
             if let Some(frame) = this.frame.take() {
                 cx.drop_image(frame, Some(window));
             }
+            // Whatever is still downloading or decoding it stops.
+            if let Some(download) = &this.download {
+                download.fail("the video was closed");
+            }
         })
         .detach();
         this
     }
 
+    /// Starts the download, and playback with it.
     fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let url = self.url.clone();
-        cx.spawn_in(window, async move |this, cx| {
-            let loaded = on_tokio(async move {
-                let bytes = Bytes(Arc::new(crabcord_api::http::fetch_media(&url).await?));
-                let decoding = {
-                    let bytes = bytes.clone();
-                    tokio::task::spawn_blocking(move || {
-                        crabcord_voice::movie::sound(&bytes).map(Arc::<[f32]>::from)
-                    })
-                };
-                // Some videos have no sound; they still play, and so does one
-                // whose sound can't be decoded.
-                let sound = decoding
-                    .await
-                    .inspect_err(|err| tracing::warn!("a video's sound couldn't be decoded: {err}"))
-                    .ok()
-                    .flatten();
-                anyhow::Ok((bytes, sound))
-            })
-            .await;
-            this.update_in(cx, |this, window, cx| match loaded {
-                Ok((bytes, sound)) => {
-                    this.bytes = Some(bytes);
-                    this.sound = sound;
-                    this.play_from(Duration::ZERO, window, cx);
-                }
-                Err(err) => {
-                    this.state = State::Failed(err.to_string());
-                    cx.notify();
-                }
-            })
-            .ok();
-        })
-        .detach();
+        let (download, tails) = Download::new(self.length);
+        crate::session::runtime().spawn(fetch(self.url.clone(), download.clone(), tails));
+        match movie::sound_track(download.clone()) {
+            Ok(track) => self.sound = Some(track),
+            // It still plays, silently.
+            Err(err) => tracing::warn!("a video's sound couldn't be decoded: {err}"),
+        }
+        self.download = Some(download);
+        self.play_from(Duration::ZERO, window, cx);
     }
 
     /// Plays from `from`, opening the video again.
     fn play_from(&mut self, from: Duration, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(bytes) = self.bytes.clone() else {
+        let Some(download) = self.download.clone() else {
             return;
         };
         self.state = State::Loading;
         self.position = from;
         self._frames = Some(cx.spawn_in(window, async move |this, cx| {
+            // This waits for enough of the file to arrive to open it.
             let started = cx
                 .background_executor()
-                .spawn(async move { MoviePlayer::start(bytes, from) })
+                .spawn(async move { MoviePlayer::start(download, from) })
                 .await;
             let mut frames = match started {
                 Ok((player, frames)) => {
@@ -218,8 +211,23 @@ impl InlineVideo {
         {
             self.position = player.position();
             self.move_seek_bar(window, cx);
+            self.keep_sound_in_step(cx);
         }
         cx.notify();
+    }
+
+    /// Starts the sound again from where the picture is, if it has run
+    /// away from it and that part of it has been decoded.
+    fn keep_sound_in_step(&mut self, cx: &mut Context<Self>) {
+        let (Some(audio), Some(track)) = (&self.audio, &self.sound) else {
+            return;
+        };
+        let heard = Duration::from_secs_f64(audio.position() as f64 / SOUND_RATE);
+        let decoded = Duration::from_secs_f64(track.decoded().0 as f64 / SOUND_RATE);
+        if heard.abs_diff(self.position) > DRIFT && decoded > self.position {
+            self.stop_sound();
+            self.start_sound(cx);
+        }
     }
 
     /// The last frame has been shown.
@@ -312,6 +320,13 @@ impl InlineVideo {
         }
     }
 
+    /// Whether the file is known to have sound.
+    fn has_sound(&self) -> bool {
+        self.sound
+            .as_ref()
+            .is_some_and(|track| track.audible() == Some(true))
+    }
+
     fn toggle_mute(&mut self, cx: &mut Context<Self>) {
         self.muted = !self.muted;
         self.apply_volume(cx);
@@ -325,7 +340,7 @@ impl InlineVideo {
 
     /// Plays the sound from where the picture is.
     fn start_sound(&mut self, cx: &mut Context<Self>) {
-        let Some(samples) = self.sound.clone() else {
+        let Some(track) = self.sound.clone() else {
             return;
         };
         self.audio_starts += 1;
@@ -336,7 +351,7 @@ impl InlineVideo {
         cx.spawn(async move |this, cx| {
             let started = cx
                 .background_executor()
-                .spawn(async move { ClipPlayer::start(samples, from, output, volume) })
+                .spawn(async move { ClipPlayer::start_track(track, from, output, volume) })
                 .await;
             this.update(cx, |this, cx| match started {
                 // Paused, stopped or moved while the speakers opened.
@@ -428,7 +443,7 @@ impl InlineVideo {
                 clock(self.duration.as_secs_f64())
             )))
             .child(div().flex_1().child(Slider::new(&self.seek_bar)))
-            .when(self.sound.is_some(), |s| {
+            .when(self.has_sound(), |s| {
                 s.child(
                     button("video-mute", volume_icon)
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_mute(cx))),
@@ -443,6 +458,57 @@ impl InlineVideo {
                 })
             })
     }
+}
+
+/// Downloads `url` into `download` from the front, and its end out of
+/// turn if a reader asks for it.
+async fn fetch(url: String, download: Download, mut tails: mpsc::UnboundedReceiver<u64>) {
+    let front = fetch_from(&url, 0, |bytes| download.push(bytes));
+    tokio::pin!(front);
+    let mut tail_asked = false;
+    let finished = loop {
+        tokio::select! {
+            finished = &mut front => break finished,
+            Some(from) = tails.recv(), if !tail_asked => {
+                tail_asked = true;
+                tokio::spawn(fetch_tail(url.clone(), from, download.clone()));
+            }
+        }
+    };
+    match finished {
+        Ok(true) => {}
+        Ok(false) => download.fail("the download ended early"),
+        Err(err) => download.fail(format!("the download failed: {err}")),
+    }
+}
+
+/// Downloads the end of the file, from `from`, ahead of the rest.
+async fn fetch_tail(url: String, from: u64, download: Download) {
+    let fetched = fetch_from(&url, from, |bytes| download.push_tail(bytes)).await;
+    if !matches!(fetched, Ok(true)) {
+        tracing::debug!("couldn't fetch the end of a video ahead of the rest");
+        download.drop_tail();
+    }
+}
+
+/// Downloads `url` from byte `from`, handing `push` each piece until it
+/// says it wants no more. Whether it got all it wanted.
+async fn fetch_from(
+    url: &str,
+    from: u64,
+    mut push: impl FnMut(&[u8]) -> bool,
+) -> anyhow::Result<bool> {
+    let response = crabcord_api::http::open_media(url, from).await?;
+    if from > 0 && response.status() != wreq::StatusCode::PARTIAL_CONTENT {
+        anyhow::bail!("the server sent the whole file");
+    }
+    let mut pieces = response.bytes_stream();
+    while let Some(piece) = pieces.next().await {
+        if !push(&piece?) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// How far through `duration` a `position` is, from 0 to 1.

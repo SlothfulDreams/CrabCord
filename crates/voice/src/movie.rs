@@ -1,6 +1,6 @@
-//! Video attachments played in chat: FFmpeg decodes them a frame at a
-//! time, and [`MoviePlayer`] shows each frame when it's due. Their sound is
-//! decoded whole by [`sound`] and played alongside.
+//! Video attachments played in chat, while they download: FFmpeg decodes
+//! them a frame at a time, and [`MoviePlayer`] shows each frame when it's
+//! due. Their sound is decoded alongside by [`sound_track`].
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -9,25 +9,29 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
 use crate::VoiceError;
+use crate::clip::SoundTrack;
+use crate::download::Download;
 use crate::movie_ffmpeg::FfmpegMovie;
 use crate::video::BgraFrame;
 
-/// A downloaded video file, shared rather than copied.
-#[derive(Clone)]
-pub struct Bytes(pub Arc<Vec<u8>>);
-
-impl AsRef<[u8]> for Bytes {
-    fn as_ref(&self) -> &[u8] {
-        &self.0
-    }
+/// Starts decoding a video's sound on a thread of its own, as the file
+/// downloads. The track says whether there's any once the file opens.
+pub fn sound_track(download: Download) -> Result<SoundTrack, VoiceError> {
+    let track = SoundTrack::default();
+    std::thread::Builder::new()
+        .name("crabcord-sound".into())
+        .spawn({
+            let track = track.clone();
+            move || crate::movie_ffmpeg::decode_sound(&download, &track)
+        })
+        .map_err(VoiceError::Thread)?;
+    Ok(track)
 }
 
-/// A video's sound as mono 48 kHz samples, if it has any that can be read.
-pub fn sound(bytes: &Bytes) -> Option<Vec<f32>> {
-    crate::clip::decode_any(bytes.clone())
-        .ok()
-        .or_else(|| crate::movie_ffmpeg::sound(bytes))
-}
+/// A frame this far behind its time means playback stalled (the download
+/// fell behind, say), and the clock starts again rather than racing to
+/// catch up.
+const STALLED: Duration = Duration::from_millis(250);
 
 /// No jump has been asked for.
 const NO_SEEK: u64 = u64::MAX;
@@ -53,7 +57,7 @@ impl MoviePlayer {
     /// video is opened on the player's own thread, since FFmpeg's state
     /// stays on one thread.
     pub fn start(
-        bytes: Bytes,
+        download: Download,
         from: Duration,
     ) -> Result<(Self, mpsc::Receiver<BgraFrame>), VoiceError> {
         let (frames, receiver) = mpsc::channel(2);
@@ -71,7 +75,7 @@ impl MoviePlayer {
         std::thread::Builder::new()
             .name("crabcord-movie".into())
             .spawn(move || {
-                let mut movie = match FfmpegMovie::open(&bytes) {
+                let mut movie = match FfmpegMovie::open(&download) {
                     Ok(movie) => {
                         let _ = opened_tx.send(Ok(movie.duration));
                         movie
@@ -158,10 +162,13 @@ impl Shared {
                 break;
             };
             let time = movie.position();
-            let (began, first) = *clock.get_or_insert_with(|| (Instant::now(), time));
+            let now = Instant::now();
+            let (began, first) = *clock.get_or_insert((now, time));
             let due = began + time.saturating_sub(first);
-            if let Some(wait) = due.checked_duration_since(Instant::now()) {
+            if let Some(wait) = due.checked_duration_since(now) {
                 std::thread::sleep(wait);
+            } else if now.duration_since(due) > STALLED {
+                clock = Some((now, time));
             }
             self.position.store(micros(time), Ordering::Relaxed);
             let frame = BgraFrame::from(frame);
@@ -205,6 +212,48 @@ mod tests {
     fn a_player_started_part_way_shows_the_rest() {
         let (_player, count) = frames_from(Duration::from_millis(600));
         assert_eq!(count, 2);
+    }
+
+    /// Pushes `bytes` a little at a time, as a download would.
+    fn trickle(download: &Download, bytes: &[u8]) {
+        for piece in bytes.chunks(256) {
+            std::thread::sleep(Duration::from_millis(1));
+            download.push(piece);
+        }
+    }
+
+    #[test]
+    fn a_video_plays_while_it_downloads() {
+        // The MP4's index follows its pictures; a file this small is read
+        // straight through to it rather than skipped ahead in.
+        for (name, file) in [("webm", samples::VP9_OPUS), ("mp4", samples::HEVC_AAC)] {
+            let (download, _tails) = Download::new(file.len() as u64);
+            let feeding = std::thread::spawn({
+                let download = download.clone();
+                move || trickle(&download, file)
+            });
+            let (_player, mut frames) =
+                MoviePlayer::start(download, Duration::ZERO).expect("the sample opens");
+            let shown = std::iter::from_fn(|| frames.blocking_recv()).count();
+            assert_eq!(shown, 5, "{name}");
+            feeding.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn a_videos_sound_is_decoded_as_it_downloads() {
+        let file = samples::VP9_OPUS;
+        let (download, _tails) = Download::new(file.len() as u64);
+        let track = sound_track(download.clone()).expect("the thread starts");
+        trickle(&download, file);
+        let finished = Instant::now() + Duration::from_secs(5);
+        while !track.decoded().1 && Instant::now() < finished {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let (samples, done) = track.decoded();
+        assert!(done);
+        assert_eq!(track.audible(), Some(true));
+        assert!(samples.abs_diff(48_000) < 4_800, "{samples}");
     }
 
     #[test]

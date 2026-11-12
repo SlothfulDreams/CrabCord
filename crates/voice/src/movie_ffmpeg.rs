@@ -1,7 +1,6 @@
 //! Videos, and the sound Symphonia can't read (Opus in Matroska, say),
 //! decoded through FFmpeg.
 
-use std::io::Cursor;
 use std::time::Duration;
 
 use ffmpeg_next::format::context::{Input, StreamIo};
@@ -11,7 +10,8 @@ use ffmpeg_next::software::scaling;
 use ffmpeg_next::{ChannelLayout, codec, decoder, frame};
 
 use crate::VoiceError;
-use crate::movie::Bytes;
+use crate::clip::SoundTrack;
+use crate::download::Download;
 use crate::video::VideoFrame;
 
 /// Frames wider than this are shrunk; chat shows videos at most 400 wide.
@@ -25,9 +25,9 @@ fn init() -> Result<(), ffmpeg_next::Error> {
     Ok(())
 }
 
-/// Opens a video where it sits in memory.
-fn open_input(bytes: &Bytes) -> Result<Input, ffmpeg_next::Error> {
-    let stream = StreamIo::from_read_seek(Cursor::new(bytes.clone()))?;
+/// Opens a file from memory, as it downloads.
+fn open_input(download: &Download) -> Result<Input, ffmpeg_next::Error> {
+    let stream = StreamIo::from_read_seek(download.reader())?;
     format::input_from_stream(stream, None, None)
 }
 
@@ -55,9 +55,9 @@ pub struct FfmpegMovie {
 }
 
 impl FfmpegMovie {
-    pub fn open(bytes: &Bytes) -> Result<Self, VoiceError> {
+    pub fn open(download: &Download) -> Result<Self, VoiceError> {
         init().map_err(failed)?;
-        let input = open_input(bytes).map_err(failed)?;
+        let input = open_input(download).map_err(failed)?;
         let stream = input
             .streams()
             .best(Type::Video)
@@ -213,55 +213,60 @@ impl FfmpegMovie {
     }
 }
 
-/// A file's sound as mono 48 kHz samples.
-pub fn sound(bytes: &Bytes) -> Option<Vec<f32>> {
-    init().ok()?;
-    let mut input = open_input(bytes).ok()?;
-    let stream = input.streams().best(Type::Audio)?;
-    let index = stream.index();
-    let mut decoder = codec::context::Context::from_parameters(stream.parameters())
-        .and_then(|c| c.decoder().audio())
-        .ok()?;
-    let mut resampler = None;
-    let mut samples = Vec::new();
-    let mut take = |decoder: &mut decoder::Audio, samples: &mut Vec<f32>| {
-        let mut decoded = frame::Audio::empty();
-        while decoder.receive_frame(&mut decoded).is_ok() {
-            if resampler.is_none() {
-                resampler = decoded
-                    .resampler(
-                        Sample::F32(sample::Type::Packed),
-                        ChannelLayout::MONO,
-                        48_000,
-                    )
-                    .ok();
+/// Decodes a file's sound into `track` as mono 48 kHz samples, as far as
+/// the file has downloaded, until its end.
+pub fn decode_sound(download: &Download, track: &SoundTrack) {
+    let opened = init()
+        .and_then(|()| open_input(download))
+        .ok()
+        .and_then(|input| {
+            let stream = input.streams().best(Type::Audio)?;
+            let index = stream.index();
+            let decoder = codec::context::Context::from_parameters(stream.parameters())
+                .and_then(|c| c.decoder().audio())
+                .ok()?;
+            Some((input, index, decoder))
+        });
+    track.set_audible(opened.is_some());
+    if let Some((mut input, index, mut decoder)) = opened {
+        let mut resampler = None;
+        let mut take = |decoder: &mut decoder::Audio| {
+            let mut decoded = frame::Audio::empty();
+            while decoder.receive_frame(&mut decoded).is_ok() {
+                if resampler.is_none() {
+                    resampler = decoded
+                        .resampler(
+                            Sample::F32(sample::Type::Packed),
+                            ChannelLayout::MONO,
+                            48_000,
+                        )
+                        .ok();
+                }
+                let Some(resampler) = resampler.as_mut() else {
+                    return;
+                };
+                let mut mono = frame::Audio::empty();
+                if resampler.run(&decoded, &mut mono).is_ok() {
+                    track.push(&mono.plane::<f32>(0)[..mono.samples()]);
+                }
             }
-            let Some(resampler) = resampler.as_mut() else {
-                return;
-            };
-            let mut mono = frame::Audio::empty();
-            if resampler.run(&decoded, &mut mono).is_ok() {
-                samples.extend_from_slice(&mono.plane::<f32>(0)[..mono.samples()]);
+        };
+        for (stream, packet) in input.packets() {
+            if stream.index() == index && decoder.send_packet(&packet).is_ok() {
+                take(&mut decoder);
             }
         }
-    };
-    for (stream, packet) in input.packets() {
-        if stream.index() == index && decoder.send_packet(&packet).is_ok() {
-            take(&mut decoder, &mut samples);
-        }
+        let _ = decoder.send_eof();
+        take(&mut decoder);
     }
-    let _ = decoder.send_eof();
-    take(&mut decoder, &mut samples);
-    (!samples.is_empty()).then_some(samples)
+    track.finish();
 }
 
 /// Sample videos for tests: each is one second of a 64×48 test pattern at
 /// five frames a second, with a tone.
 #[cfg(test)]
 pub(crate) mod samples {
-    use std::sync::Arc;
-
-    use crate::movie::Bytes;
+    use crate::download::Download;
 
     pub(crate) const VP9_OPUS: &[u8] = include_bytes!("../testdata/vp9-opus.webm");
     pub(crate) const VP8_VORBIS: &[u8] = include_bytes!("../testdata/vp8-vorbis.webm");
@@ -270,8 +275,8 @@ pub(crate) mod samples {
     /// Its frames are stored out of the order they're shown in.
     pub(crate) const H264_AAC: &[u8] = include_bytes!("../testdata/h264-aac.mp4");
 
-    pub(crate) fn bytes(file: &[u8]) -> Bytes {
-        Bytes(Arc::new(file.to_vec()))
+    pub(crate) fn bytes(file: &[u8]) -> Download {
+        Download::complete(file.to_vec())
     }
 }
 
@@ -353,7 +358,10 @@ mod tests {
             ("vorbis", VP8_VORBIS),
             ("aac", HEVC_AAC),
         ] {
-            let samples = sound(&bytes(file)).unwrap().len();
+            let track = SoundTrack::default();
+            decode_sound(&bytes(file), &track);
+            let (samples, finished) = track.decoded();
+            assert!(finished, "{name}");
             assert!(samples.abs_diff(48_000) < 4_800, "{name}: {samples}");
         }
     }

@@ -7,6 +7,7 @@ pub mod clip;
 mod connection;
 pub mod dave;
 pub mod discovery;
+pub mod download;
 mod error;
 #[cfg(feature = "hardware-encoding")]
 mod hardware;

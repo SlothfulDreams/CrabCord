@@ -1,7 +1,7 @@
 //! Voice messages: Ogg Opus clips decoded and played on the speakers.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
@@ -166,12 +166,133 @@ pub fn decode_sound(
     Ok(samples)
 }
 
-/// A voice message playing on the speakers; stops when dropped.
+/// How many samples a [`SoundTrack`] keeps in each piece: a second.
+const TRACK_PIECE: usize = SAMPLE_RATE as usize;
+
+/// A sound that grows while it's decoded: mono, at 48 kHz. Cloning it
+/// shares the same sound.
+#[derive(Clone, Default)]
+pub struct SoundTrack(Arc<Mutex<Track>>);
+
+#[derive(Default)]
+struct Track {
+    /// A second each, but for the last, which may be shorter.
+    pieces: Vec<Arc<[f32]>>,
+    /// Decoded, but not yet a whole piece.
+    pending: Vec<f32>,
+    /// Nothing more will be added.
+    finished: bool,
+    /// Whether there's any sound at all, once that's known.
+    audible: Option<bool>,
+}
+
+impl SoundTrack {
+    fn track(&self) -> MutexGuard<'_, Track> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Adds the samples decoded next.
+    pub fn push(&self, mut samples: &[f32]) {
+        let mut track = self.track();
+        while !samples.is_empty() {
+            let room = TRACK_PIECE - track.pending.len();
+            let (now, later) = samples.split_at(samples.len().min(room));
+            track.pending.extend_from_slice(now);
+            if track.pending.len() == TRACK_PIECE {
+                let piece = std::mem::replace(&mut track.pending, Vec::with_capacity(TRACK_PIECE));
+                track.pieces.push(piece.into());
+            }
+            samples = later;
+        }
+    }
+
+    /// Says whether the file has any sound, once it has been opened.
+    pub fn set_audible(&self, audible: bool) {
+        self.track().audible = Some(audible);
+    }
+
+    /// Whether there's any sound; None until the file has been opened.
+    pub fn audible(&self) -> Option<bool> {
+        self.track().audible
+    }
+
+    /// Nothing more will be added.
+    pub fn finish(&self) {
+        let mut track = self.track();
+        if !track.pending.is_empty() {
+            let piece = std::mem::take(&mut track.pending);
+            track.pieces.push(piece.into());
+        }
+        track.finished = true;
+    }
+
+    /// The samples decoded so far, and whether that's all of them.
+    pub fn decoded(&self) -> (usize, bool) {
+        let track = self.track();
+        let whole: usize = track.pieces.iter().map(|piece| piece.len()).sum();
+        (whole + track.pending.len(), track.finished)
+    }
+}
+
+/// What a clip plays: a whole sound, or one still being decoded.
+enum Sound {
+    Whole(Arc<[f32]>),
+    Growing {
+        track: SoundTrack,
+        /// The pieces seen so far, so the track is only locked for new ones.
+        pieces: Vec<Arc<[f32]>>,
+        finished: bool,
+    },
+}
+
+impl Sound {
+    /// Copies the samples from `at` on into `out` and returns how many
+    /// there were. Fewer than asked for means the sound has ended, or the
+    /// rest isn't decoded yet.
+    fn read(&mut self, at: usize, out: &mut [f32]) -> usize {
+        match self {
+            Self::Whole(samples) => {
+                let rest = samples.get(at..).unwrap_or_default();
+                let count = rest.len().min(out.len());
+                out[..count].copy_from_slice(&rest[..count]);
+                count
+            }
+            Self::Growing {
+                track,
+                pieces,
+                finished,
+            } => {
+                let mut count = 0;
+                while count < out.len() {
+                    let (piece, offset) = ((at + count) / TRACK_PIECE, (at + count) % TRACK_PIECE);
+                    if piece >= pieces.len() && !*finished {
+                        let track = track.track();
+                        pieces.extend_from_slice(&track.pieces[pieces.len()..]);
+                        *finished = track.finished;
+                    }
+                    let Some(rest) = pieces.get(piece).and_then(|piece| piece.get(offset..)) else {
+                        break;
+                    };
+                    if rest.is_empty() {
+                        break;
+                    }
+                    let taken = rest.len().min(out.len() - count);
+                    out[count..count + taken].copy_from_slice(&rest[..taken]);
+                    count += taken;
+                }
+                count
+            }
+        }
+    }
+}
+
+/// A sound playing on the speakers; stops when dropped.
 pub struct ClipPlayer {
     /// How far it has played, in 48 kHz samples.
     played: Arc<AtomicUsize>,
     /// The volume, as an `f32`'s bits.
     volume: Arc<AtomicU32>,
+    /// How long the sound is, if that's known.
     total: usize,
     _stream: StreamThread,
 }
@@ -185,13 +306,39 @@ impl ClipPlayer {
         output: Option<String>,
         volume: f32,
     ) -> Result<Self, VoiceError> {
+        let total = samples.len();
+        Self::play(Sound::Whole(samples), total, from, output, volume)
+    }
+
+    /// Plays a sound that's still being decoded, from sample `from`.
+    /// Where it hasn't been decoded yet there's silence, and it waits.
+    pub fn start_track(
+        track: SoundTrack,
+        from: usize,
+        output: Option<String>,
+        volume: f32,
+    ) -> Result<Self, VoiceError> {
+        let sound = Sound::Growing {
+            track,
+            pieces: Vec::new(),
+            finished: false,
+        };
+        Self::play(sound, usize::MAX, from, output, volume)
+    }
+
+    fn play(
+        sound: Sound,
+        total: usize,
+        from: usize,
+        output: Option<String>,
+        volume: f32,
+    ) -> Result<Self, VoiceError> {
         let played = Arc::new(AtomicUsize::new(from));
         let volume = Arc::new(AtomicU32::new(volume.to_bits()));
-        let total = samples.len();
         let stream = {
             let (played, volume) = (played.clone(), volume.clone());
             StreamThread::spawn("crabcord-clip", move || {
-                open(&samples, from, output.as_deref(), volume, played)
+                open(sound, from, output.as_deref(), volume, played)
             })?
         };
         Ok(Self {
@@ -217,10 +364,9 @@ impl ClipPlayer {
     }
 }
 
-/// Opens an output stream playing `samples` from `from`, resampled to the
-/// device's rate once up front.
+/// Opens an output stream playing `sound` from `from`.
 fn open(
-    samples: &[f32],
+    sound: Sound,
     from: usize,
     output: Option<&str>,
     volume: Arc<AtomicU32>,
@@ -228,24 +374,13 @@ fn open(
 ) -> Result<cpal::Stream, VoiceError> {
     let device = find_device(false, output).ok_or(VoiceError::NoSpeaker)?;
     let config = device.default_output_config()?;
-    let rate = config.sample_rate();
-    let mut resampled = Vec::with_capacity(samples.len());
-    Resampler::new(SAMPLE_RATE, rate).process(&samples[from.min(samples.len())..], &mut resampled);
-    let clip = Clip {
-        samples: resampled,
-        next: 0,
-        from,
-        ratio: f64::from(SAMPLE_RATE) / f64::from(rate),
-        channels: usize::from(config.channels()).max(1),
-        volume,
-        played,
-    };
+    let clip = Clip::new(sound, from, config.sample_rate());
     let stream = match config.sample_format() {
-        SampleFormat::F32 => stream::<f32>(&device, &config, clip),
-        SampleFormat::I16 => stream::<i16>(&device, &config, clip),
-        SampleFormat::I32 => stream::<i32>(&device, &config, clip),
-        SampleFormat::U16 => stream::<u16>(&device, &config, clip),
-        SampleFormat::F64 => stream::<f64>(&device, &config, clip),
+        SampleFormat::F32 => stream::<f32>(&device, &config, clip, volume, played),
+        SampleFormat::I16 => stream::<i16>(&device, &config, clip, volume, played),
+        SampleFormat::I32 => stream::<i32>(&device, &config, clip, volume, played),
+        SampleFormat::U16 => stream::<u16>(&device, &config, clip, volume, played),
+        SampleFormat::F64 => stream::<f64>(&device, &config, clip, volume, played),
         format => Err(VoiceError::SampleFormat {
             device: "speaker",
             format,
@@ -255,43 +390,85 @@ fn open(
     Ok(stream)
 }
 
-/// The clip as the output callback reads it.
+/// How many 48 kHz samples a clip takes from its sound at a time.
+const BLOCK: usize = 960;
+
+/// A sound as the output callback reads it: a sample at a time, at the
+/// device's rate.
 struct Clip {
-    /// At the device's rate.
-    samples: Vec<f32>,
+    sound: Sound,
+    /// The next 48 kHz sample to take from the sound.
     next: usize,
-    /// Where playback started, in 48 kHz samples.
-    from: usize,
+    /// Converts to the device's rate, a block at a time.
+    resampler: Resampler,
     /// 48 kHz samples per device sample.
     ratio: f64,
-    channels: usize,
-    /// As an `f32`'s bits, so it can change while playing.
-    volume: Arc<AtomicU32>,
-    played: Arc<AtomicUsize>,
+    block: [f32; BLOCK],
+    /// The last block at the device's rate, and how much of it has played.
+    ready: Vec<f32>,
+    ready_played: usize,
+}
+
+impl Clip {
+    fn new(sound: Sound, from: usize, device_rate: u32) -> Self {
+        Self {
+            sound,
+            next: from,
+            resampler: Resampler::new(SAMPLE_RATE, device_rate),
+            ratio: f64::from(SAMPLE_RATE) / f64::from(device_rate),
+            block: [0.0; BLOCK],
+            ready: Vec::new(),
+            ready_played: 0,
+        }
+    }
+
+    /// The next sample to play. Silence once the sound has ended, and
+    /// while what comes next isn't decoded yet.
+    fn next_sample(&mut self) -> f32 {
+        if self.ready_played == self.ready.len() {
+            let count = self.sound.read(self.next, &mut self.block);
+            self.next += count;
+            self.ready.clear();
+            self.ready_played = 0;
+            self.resampler
+                .process(&self.block[..count], &mut self.ready);
+        }
+        let Some(&sample) = self.ready.get(self.ready_played) else {
+            return 0.0;
+        };
+        self.ready_played += 1;
+        sample
+    }
+
+    /// How far it has played, in 48 kHz samples.
+    fn position(&self) -> usize {
+        let unplayed = (self.ready.len() - self.ready_played) as f64 * self.ratio;
+        self.next.saturating_sub(unplayed as usize)
+    }
 }
 
 fn stream<T>(
     device: &cpal::Device,
     config: &cpal::SupportedStreamConfig,
     mut clip: Clip,
+    volume: Arc<AtomicU32>,
+    played: Arc<AtomicUsize>,
 ) -> Result<cpal::Stream, VoiceError>
 where
     T: SizedSample + FromSample<f32>,
 {
+    let channels = usize::from(config.channels()).max(1);
     device
         .build_output_stream::<T, _, _>(
             crate::audio::short_buffers(config),
             move |data: &mut [T], _| {
-                let volume = f32::from_bits(clip.volume.load(Ordering::Relaxed));
-                for frame in data.chunks_mut(clip.channels) {
-                    let sample = clip.samples.get(clip.next).copied().unwrap_or(0.0) * volume;
-                    frame.fill(T::from_sample(sample));
-                    clip.next += 1;
+                let volume = f32::from_bits(volume.load(Ordering::Relaxed));
+                for frame in data.chunks_mut(channels) {
+                    frame.fill(T::from_sample(clip.next_sample() * volume));
                 }
-                let at = clip.from + (clip.next as f64 * clip.ratio) as usize;
-                clip.played.store(at, Ordering::Relaxed);
+                played.store(clip.position(), Ordering::Relaxed);
             },
-            |err| tracing::warn!("voice message stream error: {err}"),
+            |err| tracing::warn!("clip stream error: {err}"),
             None,
         )
         .map_err(VoiceError::from)
@@ -299,7 +476,9 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{decode, ogg_packets};
+    use std::sync::Arc;
+
+    use super::{Clip, SAMPLE_RATE, Sound, SoundTrack, TRACK_PIECE, decode, ogg_packets};
 
     fn page(segments: &[u8], data: &[u8]) -> Vec<u8> {
         let mut page = b"OggS".to_vec();
@@ -370,9 +549,53 @@ mod tests {
     }
 
     #[test]
-    fn a_videos_sound_decodes_from_its_shared_bytes() {
-        let bytes = crate::movie_ffmpeg::samples::bytes(&wav(2));
-        let samples = crate::movie::sound(&bytes).unwrap();
-        assert!(samples.len().abs_diff(96_000) < 100);
+    fn a_whole_sound_plays_through_in_order() {
+        let sound: Arc<[f32]> = (0..2_000).map(|i| i as f32).collect();
+        let mut clip = Clip::new(Sound::Whole(sound), 500, SAMPLE_RATE);
+        let played: Vec<f32> = (0..1_600).map(|_| clip.next_sample()).collect();
+        let expected: Vec<f32> = (500..2_000).map(|i| i as f32).collect();
+        assert_eq!(played[..1_500], expected);
+        assert_eq!(played[1_500..], [0.0; 100]);
+        assert_eq!(clip.position(), 2_000);
+    }
+
+    #[test]
+    fn a_clip_waits_for_sound_still_being_decoded() {
+        let track = SoundTrack::default();
+        let sound = Sound::Growing {
+            track: track.clone(),
+            pieces: Vec::new(),
+            finished: false,
+        };
+        let mut clip = Clip::new(sound, 0, SAMPLE_RATE);
+        assert_eq!(clip.next_sample(), 0.0);
+        assert_eq!(clip.position(), 0);
+
+        let decoded: Vec<f32> = (1..=TRACK_PIECE + 10).map(|i| i as f32).collect();
+        track.push(&decoded);
+        track.finish();
+        let played: Vec<f32> = (0..decoded.len()).map(|_| clip.next_sample()).collect();
+        assert_eq!(played, decoded);
+        assert_eq!(clip.next_sample(), 0.0);
+    }
+
+    #[test]
+    fn a_clip_plays_at_the_devices_rate() {
+        let sound: Arc<[f32]> = vec![0.5; 4_800].into();
+        let mut clip = Clip::new(Sound::Whole(sound), 0, 96_000);
+        let played = (0..20_000)
+            .map(|_| clip.next_sample())
+            .filter(|s| *s != 0.0)
+            .count();
+        assert!(played.abs_diff(9_600) <= 2, "{played}");
+    }
+
+    #[test]
+    fn a_sound_track_counts_what_has_been_decoded() {
+        let track = SoundTrack::default();
+        track.push(&vec![0.0; TRACK_PIECE + 5]);
+        assert_eq!(track.decoded(), (TRACK_PIECE + 5, false));
+        track.finish();
+        assert_eq!(track.decoded(), (TRACK_PIECE + 5, true));
     }
 }

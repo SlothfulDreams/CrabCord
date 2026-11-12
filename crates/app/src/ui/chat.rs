@@ -1241,8 +1241,9 @@ impl ChatView {
         let size = fit(w, h, 400, 300);
         let poster = proxied_image(&attachment.proxy_url, size, (w, h));
         let url = attachment.url.clone();
-        let video =
-            cx.new(|cx| super::inline_video::InlineVideo::new(url, poster, size, window, cx));
+        let length = attachment.size;
+        let video = cx
+            .new(|cx| super::inline_video::InlineVideo::new(url, poster, size, length, window, cx));
         self.videos.insert(attachment.id, video);
         self.invalidate_rows(cx);
     }

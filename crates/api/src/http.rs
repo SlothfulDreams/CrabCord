@@ -265,6 +265,16 @@ pub async fn fetch_media(url: &str) -> wreq::Result<Vec<u8>> {
     Ok(response.bytes().await?.into())
 }
 
+/// Starts downloading a file from Discord's CDN from byte `from` on, to be
+/// read as it arrives. A server that honours `from` answers 206.
+pub async fn open_media(url: &str, from: u64) -> wreq::Result<wreq::Response> {
+    let mut request = MEDIA_CLIENT.get(url);
+    if from > 0 {
+        request = request.header(wreq::header::RANGE, format!("bytes={from}-"));
+    }
+    request.send().await?.error_for_status()
+}
+
 static WEBSOCKET_CLIENT: LazyLock<wreq::Client> =
     LazyLock::new(|| chrome().build().expect("websocket client builds"));
 
