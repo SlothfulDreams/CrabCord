@@ -32,6 +32,16 @@ pub fn sound_track(download: Download) -> Result<SoundTrack, VoiceError> {
 /// catch up.
 const STALLED: Duration = Duration::from_millis(250);
 
+/// A frame this long coming means the download has fallen behind...
+const DOWNLOAD_BEHIND: Duration = Duration::from_millis(300);
+
+/// ...and playback waits for this much of the video to arrive before it
+/// carries on, rather than stuttering along with the download.
+const BUFFER_AHEAD: Duration = Duration::from_secs(3);
+
+/// How often a player waiting for its download looks again.
+const BUFFER_POLL: Duration = Duration::from_millis(50);
+
 /// No jump has been asked for.
 const NO_SEEK: u64 = u64::MAX;
 
@@ -202,6 +212,17 @@ struct Shared {
 }
 
 impl Shared {
+    /// Waits for [`BUFFER_AHEAD`] of the video to have arrived, unless
+    /// it's stopped or moved meanwhile.
+    fn buffer(&self, movie: &FfmpegMovie) {
+        while !movie.has_ahead(BUFFER_AHEAD)
+            && !self.stop.load(Ordering::Relaxed)
+            && self.seek.load(Ordering::Relaxed) == NO_SEEK
+        {
+            std::thread::sleep(BUFFER_POLL);
+        }
+    }
+
     /// Sends the movie's frames as they fall due, until it ends, the
     /// player is dropped or nobody is listening.
     fn play(&self, movie: &mut FfmpegMovie, frames: &mpsc::Sender<BgraFrame>) {
@@ -225,7 +246,12 @@ impl Shared {
             movie.fit = unpack(self.fit.load(Ordering::Relaxed));
             self.fetching
                 .store(micros(self.began.elapsed()), Ordering::Relaxed);
+            let asked = Instant::now();
             let frame = movie.next_frame();
+            if asked.elapsed() > DOWNLOAD_BEHIND {
+                self.buffer(movie);
+                clock = None;
+            }
             self.fetching.store(NOT_FETCHING, Ordering::Relaxed);
             let Some(frame) = frame else {
                 break;
@@ -299,7 +325,7 @@ mod tests {
         // The MP4's index follows its pictures; a file this small is read
         // straight through to it rather than skipped ahead in.
         for (name, file) in [("webm", samples::VP9_OPUS), ("mp4", samples::HEVC_AAC)] {
-            let (download, _asked) = served(file, 256);
+            let download = served(file, 256);
             let (_player, mut frames) =
                 MoviePlayer::start(download, Duration::ZERO, WHOLE).expect("the sample opens");
             let shown = std::iter::from_fn(|| frames.blocking_recv()).count();
@@ -309,7 +335,7 @@ mod tests {
 
     #[test]
     fn a_videos_sound_is_decoded_as_it_downloads() {
-        let (download, _asked) = served(samples::VP9_OPUS, 256);
+        let download = served(samples::VP9_OPUS, 256);
         let track = sound_track(download).expect("the thread starts");
         let ready = Instant::now() + Duration::from_secs(5);
         while !track.has(40_000) && Instant::now() < ready {
@@ -353,15 +379,16 @@ mod tests {
         let file = samples::H264_AAC;
         // The download stops short of the end, until it's told to carry on.
         let (carry_on, held) = std::sync::mpsc::channel::<()>();
-        let download = Download::start(file.len() as u64, |_, _| {});
+        let (front, fed) = std::sync::mpsc::channel();
+        let download = Download::start(file.len() as u64, move |feed| {
+            let _ = front.send(feed);
+        });
+        let feed = fed.recv().unwrap();
         let (most, rest) = file.split_at(file.len() - 64);
-        download.push(0, most);
-        let arriving = std::thread::spawn({
-            let download = download.clone();
-            move || {
-                if held.recv().is_ok() {
-                    download.push(0, rest);
-                }
+        feed.push(most);
+        let arriving = std::thread::spawn(move || {
+            if held.recv().is_ok() {
+                feed.push(rest);
             }
         });
         let (player, mut frames) =

@@ -231,6 +231,13 @@ impl SoundTrack {
         (track.start..track.end()).contains(&at)
     }
 
+    /// Whether the sound from `at` on is decoded for `ahead` samples, or
+    /// to its end.
+    pub fn ready(&self, at: usize, ahead: usize) -> bool {
+        let track = locked(&self.0);
+        track.start <= at && (track.finished || track.end() >= at.saturating_add(ahead))
+    }
+
     /// Has the sound ready to play from `to`. If that isn't among what's
     /// decoded, decoding starts again from there.
     pub fn seek(&self, to: usize) {
@@ -769,6 +776,19 @@ mod tests {
         let mut out = [[0.0; 2]; 2];
         assert_eq!(track.read(90_000, &mut out), 2);
         assert_eq!(out, [[90_000.0, -90_000.0], [90_001.0, -90_001.0]]);
+    }
+
+    #[test]
+    fn a_track_is_ready_once_enough_ahead_is_decoded() {
+        let track = SoundTrack::default();
+        let feed = track.feed();
+        feed.push(0, &counting(0, 100));
+        assert!(track.ready(10, 90));
+        assert!(!track.ready(10, 91));
+        feed.finish();
+        assert!(track.ready(10, 1_000), "it ends sooner");
+        track.seek(5_000);
+        assert!(!track.ready(5_000, 1), "decoding starts again there");
     }
 
     #[test]

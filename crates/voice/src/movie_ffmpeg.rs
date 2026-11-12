@@ -11,7 +11,7 @@ use ffmpeg_next::{ChannelLayout, codec, decoder, frame};
 
 use crate::VoiceError;
 use crate::clip::{Frame, SoundFeed, Wanted};
-use crate::download::Download;
+use crate::download::{Download, ReadAhead};
 use crate::video::VideoFrame;
 
 /// Samples in a second of the sound handed on.
@@ -25,10 +25,13 @@ fn init() -> Result<(), ffmpeg_next::Error> {
     Ok(())
 }
 
-/// Opens a file from memory, as it downloads.
-fn open_input(download: &Download) -> Result<Input, ffmpeg_next::Error> {
-    let stream = StreamIo::from_read_seek(download.reader())?;
-    format::input_from_stream(stream, None, None)
+/// Opens a file as it downloads, with what tells how much of it has
+/// arrived ahead of where it's being read.
+fn open_input(download: &Download) -> Result<(Input, ReadAhead), ffmpeg_next::Error> {
+    let reader = download.reader();
+    let ahead = reader.watch();
+    let stream = StreamIo::from_read_seek(reader)?;
+    Ok((format::input_from_stream(stream, None, None)?, ahead))
 }
 
 fn failed(err: impl std::fmt::Display) -> VoiceError {
@@ -37,6 +40,9 @@ fn failed(err: impl std::fmt::Display) -> VoiceError {
 
 pub struct FfmpegMovie {
     input: Input,
+    ahead: ReadAhead,
+    /// How many bytes of the file a second of it takes, on average.
+    bytes_per_second: f64,
     stream: usize,
     /// The video stream's first timestamp, and how many seconds one of its
     /// timestamp units lasts.
@@ -61,7 +67,7 @@ pub struct FfmpegMovie {
 impl FfmpegMovie {
     pub fn open(download: &Download) -> Result<Self, VoiceError> {
         init().map_err(failed)?;
-        let input = open_input(download).map_err(failed)?;
+        let (input, ahead) = open_input(download).map_err(failed)?;
         let stream = input
             .streams()
             .best(Type::Video)
@@ -86,7 +92,9 @@ impl FfmpegMovie {
         }
         let duration = Duration::from_micros(input.duration().max(0) as u64);
         Ok(Self {
+            bytes_per_second: download.size() as f64 / duration.as_secs_f64().max(1.0),
             input,
+            ahead,
             stream: index,
             start,
             time_base,
@@ -99,6 +107,12 @@ impl FfmpegMovie {
             frame_time,
             duration,
         })
+    }
+
+    /// Whether enough of the file has arrived ahead of where it's being
+    /// read to play on for `time` without waiting.
+    pub fn has_ahead(&self, time: Duration) -> bool {
+        self.ahead.arrived() as f64 >= self.bytes_per_second * time.as_secs_f64()
     }
 
     /// When the frame last returned is shown, from the start of the video.
@@ -309,6 +323,7 @@ fn fitted(size: (u32, u32), fit: (u32, u32)) -> (u32, u32) {
 pub fn decode_sound(download: &Download, feed: &SoundFeed) {
     let opened = init()
         .and_then(|()| open_input(download))
+        .map(|(input, _)| input)
         .ok()
         .and_then(SoundDecoder::new);
     feed.set_audible(opened.is_some());
@@ -584,7 +599,7 @@ mod tests {
     fn sound_from(file: &[u8], from: usize) -> (usize, usize) {
         let track = SoundTrack::default();
         let feed = track.feed();
-        let mut sound = SoundDecoder::new(open_input(&bytes(file)).unwrap()).unwrap();
+        let mut sound = SoundDecoder::new(open_input(&bytes(file)).unwrap().0).unwrap();
         if from > 0 {
             track.seek(from);
             assert_eq!(feed.wanted(), Some(Wanted::From(from)));
