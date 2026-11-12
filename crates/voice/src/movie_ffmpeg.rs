@@ -180,7 +180,14 @@ impl FfmpegMovie {
         if width == 0 || height == 0 {
             return None;
         }
-        let (out_width, out_height) = fitted((width, height), self.fit);
+        // A frame shown on its side has to fit once it's turned.
+        let turns = quarter_turns(decoded);
+        let fit = if turns % 2 == 1 {
+            (self.fit.1, self.fit.0)
+        } else {
+            self.fit
+        };
+        let (out_width, out_height) = fitted((width, height), fit);
         let sizes = [(width, height), (out_width, out_height)];
         let stale = self
             .scaler
@@ -209,11 +216,74 @@ impl FfmpegMovie {
         for y in 0..out_height as usize {
             pixels.extend_from_slice(data.get(y * stride..y * stride + row)?);
         }
-        Some(VideoFrame {
+        let frame = VideoFrame {
             width: out_width,
             height: out_height,
             rgba: pixels,
-        })
+        };
+        Some(turned(frame, turns))
+    }
+}
+
+/// How many quarter turns anticlockwise a frame is to be shown with: a
+/// phone held upright records its video on its side and says so.
+fn quarter_turns(decoded: &frame::Video) -> u8 {
+    let Some(matrix) = decoded.side_data(frame::side_data::Type::DisplayMatrix) else {
+        return 0;
+    };
+    // Nine 32-bit numbers, of which the first two of the first two rows
+    // hold the turn.
+    let entry = |index: usize| {
+        let bytes = matrix.data().get(index * 4..index * 4 + 4)?;
+        Some(f64::from(i32::from_ne_bytes(bytes.try_into().ok()?)))
+    };
+    let (Some(a), Some(b), Some(c), Some(d)) = (entry(0), entry(1), entry(3), entry(4)) else {
+        return 0;
+    };
+    let (across, down) = (a.hypot(c), b.hypot(d));
+    if across == 0.0 || down == 0.0 {
+        return 0;
+    }
+    let anticlockwise = -(b / down).atan2(a / across).to_degrees();
+    (anticlockwise / 90.0).round().rem_euclid(4.0) as u8
+}
+
+/// A frame turned anticlockwise by quarter turns.
+fn turned(frame: VideoFrame, turns: u8) -> VideoFrame {
+    let (width, height) = (frame.width as usize, frame.height as usize);
+    let pixels = frame.rgba.as_chunks::<4>().0;
+    let pixel = |x: usize, y: usize| pixels[y * width + x];
+    let (out_width, out_height, rgba): (u32, u32, Vec<u8>) = match turns % 4 {
+        0 => return frame,
+        // Each column, from the right, becomes a row.
+        1 => (
+            frame.height,
+            frame.width,
+            (0..width)
+                .rev()
+                .flat_map(|x| (0..height).map(move |y| (x, y)))
+                .flat_map(|(x, y)| pixel(x, y))
+                .collect(),
+        ),
+        2 => (
+            frame.width,
+            frame.height,
+            pixels.iter().rev().flatten().copied().collect(),
+        ),
+        // Each column, from the left, becomes a row read upwards.
+        _ => (
+            frame.height,
+            frame.width,
+            (0..width)
+                .flat_map(|x| (0..height).rev().map(move |y| (x, y)))
+                .flat_map(|(x, y)| pixel(x, y))
+                .collect(),
+        ),
+    };
+    VideoFrame {
+        width: out_width,
+        height: out_height,
+        rgba,
     }
 }
 
@@ -363,6 +433,10 @@ pub(crate) mod samples {
     /// index comes before them.
     pub(crate) const H264_AAC: &[u8] = include_bytes!("../testdata/h264-aac.mp4");
 
+    /// The H.264 sample, marked as to be shown a quarter turn
+    /// anticlockwise.
+    pub(crate) const H264_ROTATED: &[u8] = include_bytes!("../testdata/h264-rotated.mp4");
+
     pub(crate) fn bytes(file: &[u8]) -> Download {
         Download::complete(file.to_vec())
     }
@@ -427,6 +501,44 @@ mod tests {
         assert_eq!(fitted((640, 480), (1920, 1080)), (640, 480));
         assert_eq!(fitted((1920, 1080), (0, 0)), (2, 2));
         assert_eq!(fitted((641, 481), (u32::MAX, u32::MAX)), (640, 480));
+    }
+
+    #[test]
+    fn a_frame_turns_by_quarter_turns() {
+        // Two across and one down: red, then green.
+        let frame = || VideoFrame {
+            width: 2,
+            height: 1,
+            rgba: vec![255, 0, 0, 255, 0, 255, 0, 255],
+        };
+        let (red, green) = ([255, 0, 0, 255], [0, 255, 0, 255]);
+        let pixels = |turns| {
+            let turned = turned(frame(), turns);
+            let pixels = turned.rgba.as_chunks::<4>().0.to_vec();
+            ((turned.width, turned.height), pixels)
+        };
+        assert_eq!(pixels(0), ((2, 1), vec![red, green]));
+        // Anticlockwise, the right-hand end comes out on top.
+        assert_eq!(pixels(1), ((1, 2), vec![green, red]));
+        assert_eq!(pixels(2), ((2, 1), vec![green, red]));
+        assert_eq!(pixels(3), ((1, 2), vec![red, green]));
+    }
+
+    #[test]
+    fn a_video_recorded_on_its_side_is_shown_upright() {
+        let upright = FfmpegMovie::open(&bytes(H264_AAC))
+            .unwrap()
+            .next_frame()
+            .unwrap();
+        let mut movie = FfmpegMovie::open(&bytes(samples::H264_ROTATED)).unwrap();
+        let frame = movie.next_frame().unwrap();
+        assert_eq!((frame.width, frame.height), (48, 64));
+        assert_eq!(frame, turned(upright, 1));
+
+        // It's fitted as it's shown: 48 by 64, not 64 by 48.
+        movie.fit = (24, 64);
+        let frame = movie.next_frame().unwrap();
+        assert_eq!((frame.width, frame.height), (24, 32));
     }
 
     #[test]
