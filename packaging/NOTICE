@@ -1,0 +1,10 @@
+CrabCord is released under the MIT licence; see LICENSE.
+
+Release builds include FFmpeg (https://ffmpeg.org), which is licensed under
+the GNU Lesser General Public License, version 2.1 or later
+(https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html). On Linux and macOS
+it is built into the program. On Windows it ships as the DLLs beside the
+program, with the licence of that build in FFmpeg-LICENSE.txt.
+
+CrabCord's source, from which it can be rebuilt against another FFmpeg, is at
+https://github.com/SlothfulDreams/CrabCord.

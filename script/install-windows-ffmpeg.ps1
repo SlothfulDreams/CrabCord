@@ -1,10 +1,13 @@
 # Downloads FFmpeg's libraries for building CrabCord on a Windows GitHub
 # Actions runner, and points the build (FFMPEG_DIR) and PATH at them.
+#
+# It's the LGPL build from the FFmpeg-Builds project, whose DLLs can ship
+# beside CrabCord; `latest` is the newest build of that FFmpeg release.
 $ErrorActionPreference = 'Stop'
 
-$version = '8.0'
-Invoke-WebRequest "https://github.com/GyanD/codexffmpeg/releases/download/$version/ffmpeg-$version-full_build-shared.7z" -OutFile ffmpeg.7z
-7z x ffmpeg.7z -offmpeg-dist
-$dir = (Get-ChildItem ffmpeg-dist -Directory | Select-Object -First 1).FullName
+$build = 'ffmpeg-n9.0-latest-win64-lgpl-shared-9.0'
+Invoke-WebRequest "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/$build.zip" -OutFile ffmpeg.zip -MaximumRetryCount 3 -RetryIntervalSec 5
+Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-dist
+$dir = (Resolve-Path "ffmpeg-dist\$build").Path
 "FFMPEG_DIR=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append
 "$dir\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
