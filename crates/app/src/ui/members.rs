@@ -238,7 +238,7 @@ impl MemberListView {
             };
             // Presence updates arrive for every server; redraw only when a
             // listed member's status or activity changed.
-            let affected = if let Change::Presences = change {
+            let affected = if matches!(change, Change::Presences) {
                 let shown = this.shown_presences(&session.read(cx).store);
                 let changed = shown != this.presences;
                 this.presences = shown;

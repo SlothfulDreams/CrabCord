@@ -339,7 +339,7 @@ impl Session {
                 .channels
                 .get(&channel)
                 .and_then(|c| c.guild_id)
-                .map_or("10000".to_owned(), |g| g.to_string()),
+                .map_or_else(|| "10000".to_owned(), |g| g.to_string()),
             "channel_id": channel.to_string(),
             "channel_type": self.store.channels.get(&channel).map_or(10000, |c| u32::from(u8::from(c.kind))),
         });

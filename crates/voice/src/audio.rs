@@ -838,14 +838,13 @@ impl Playback {
         for frame in data.chunks_mut(channels) {
             let left = self.queue.pop_front().unwrap_or(0.0) * gain;
             let right = self.queue.pop_front().unwrap_or(0.0) * gain;
-            match frame.len() {
-                1 => frame[0] = f32::midpoint(left, right).clamp(-1.0, 1.0),
-                _ => {
-                    frame[0] = left.clamp(-1.0, 1.0);
-                    frame[1] = right.clamp(-1.0, 1.0);
-                    for extra in &mut frame[2..] {
-                        *extra = 0.0;
-                    }
+            if frame.len() == 1 {
+                frame[0] = f32::midpoint(left, right).clamp(-1.0, 1.0);
+            } else {
+                frame[0] = left.clamp(-1.0, 1.0);
+                frame[1] = right.clamp(-1.0, 1.0);
+                for extra in &mut frame[2..] {
+                    *extra = 0.0;
                 }
             }
         }

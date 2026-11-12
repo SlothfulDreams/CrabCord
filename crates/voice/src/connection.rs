@@ -228,7 +228,7 @@ async fn expect(socket: &mut Socket, wanted: u8, dave: &mut Dave) -> Result<Valu
                 send_outgoing(socket, replies).await?;
             }
             Incoming::Closed(reason) => return Err(VoiceError::Closed(reason)),
-            _ => {}
+            Incoming::Json { .. } => {}
         }
     }
 }
@@ -602,12 +602,12 @@ async fn run(
                                     remote.audio_users.insert(audio as u32, user);
                                 }
                                 let ssrcs = simulcast::remote_ssrcs(&data);
-                                if !ssrcs.is_empty() {
+                                if ssrcs.is_empty() {
+                                    decoder.forget(user, remote.stop_video(user));
+                                } else {
                                     for video in ssrcs {
                                         remote.video_users.insert(video, user);
                                     }
-                                } else {
-                                    decoder.forget(user, remote.stop_video(user));
                                 }
                             }
                             op::MEDIA_SINK_WANTS => {

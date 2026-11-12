@@ -216,9 +216,7 @@ fn mention_suggestions(
                 break;
             }
             let everyone = role.id == guild.id();
-            if (everyone && !can_mention_everyone)
-                || (!everyone && !role.mentionable && !can_mention_everyone)
-            {
+            if !can_mention_everyone && (everyone || !role.mentionable) {
                 continue;
             }
             let name = if everyone {

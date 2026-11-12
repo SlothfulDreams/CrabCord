@@ -321,7 +321,7 @@ impl Render for ConnectionsView {
                             let service = LINKABLE
                                 .iter()
                                 .find(|(k, _)| *k == kind)
-                                .map_or(kind.clone(), |(_, name)| (*name).to_owned());
+                                .map_or_else(|| kind.clone(), |(_, name)| (*name).to_owned());
                             div()
                                 .id(ElementId::Integer(index as u64))
                                 .p_3()

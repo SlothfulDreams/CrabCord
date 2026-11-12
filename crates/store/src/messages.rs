@@ -194,13 +194,13 @@ impl MessageCache {
         let Some(counts) = poll["results"]["answer_counts"].as_array_mut() else {
             return;
         };
-        let index = match counts.iter().position(|c| c["id"].as_u64() == Some(answer)) {
-            Some(index) => index,
-            None => {
+        let index = counts
+            .iter()
+            .position(|c| c["id"].as_u64() == Some(answer))
+            .unwrap_or_else(|| {
                 counts.push(serde_json::json!({ "id": answer, "count": 0, "me_voted": false }));
                 counts.len() - 1
-            }
-        };
+            });
         let entry = &mut counts[index];
         if mine {
             let voted = entry["me_voted"].as_bool().unwrap_or(false);

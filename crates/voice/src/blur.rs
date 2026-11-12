@@ -150,7 +150,9 @@ fn blurred(frame: &VideoFrame) -> Vec<u8> {
         }
     }
     let area = (scale * scale) as f32;
-    small.iter_mut().for_each(|v| *v /= area);
+    for value in &mut small {
+        *value /= area;
+    }
     // A 5x5 box blur on the small image, twice for a softer look.
     for _ in 0..2 {
         small = box_blur(&small, sw, sh, 2);

@@ -182,7 +182,7 @@ fn collect(
         }
         Some(kind::TEXT_INPUT) => {
             let (label, description) =
-                label.unwrap_or((component["label"].as_str().unwrap_or_default(), None));
+                label.unwrap_or_else(|| (component["label"].as_str().unwrap_or_default(), None));
             if let Some(description) = description {
                 parts.push(Part::Text(description.to_owned()));
             }

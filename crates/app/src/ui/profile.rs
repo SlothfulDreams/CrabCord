@@ -69,7 +69,7 @@ impl ProfileCard {
         };
         session.update(cx, |session, cx| session.load_note(user, cx));
         let session_events = cx.subscribe(&session, |_, _, event: &SessionEvent, cx| {
-            if let SessionEvent::Changed(Change::User) = event {
+            if matches!(event, SessionEvent::Changed(Change::User)) {
                 cx.notify();
             }
         });

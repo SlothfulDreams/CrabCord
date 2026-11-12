@@ -170,7 +170,7 @@ pub fn audit_log(log: &Value) -> AnyElement {
         users
             .iter()
             .find(|u| u["id"] == *user)
-            .and_then(|u| u["global_name"].as_str().or(u["username"].as_str()))
+            .and_then(|u| u["global_name"].as_str().or_else(|| u["username"].as_str()))
             .unwrap_or("Someone")
             .to_owned()
     };

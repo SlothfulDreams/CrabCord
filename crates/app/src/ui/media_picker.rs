@@ -62,7 +62,7 @@ impl MediaPicker {
     ) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
         let subscription = cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
-            if let InputEvent::Change = event {
+            if matches!(event, InputEvent::Change) {
                 this.schedule_search(cx);
             }
         });

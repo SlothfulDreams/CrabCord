@@ -143,7 +143,7 @@ impl H264Movie {
                 OpenH264API::from_source(),
                 DecoderConfig::new().flush_after_decode(Flush::NoFlush),
             )?,
-            ready: Default::default(),
+            ready: std::collections::VecDeque::new(),
         })
     }
 

@@ -288,7 +288,7 @@ impl ChatView {
                         }
                         _ => {}
                     }
-                } else if let SessionEvent::InvitesResolved = event {
+                } else if matches!(event, SessionEvent::InvitesResolved) {
                     this.invalidate_rows(cx);
                 }
             }),
@@ -698,9 +698,7 @@ fn build_rows(
     // The first message of the current run from blocked users.
     let mut blocked_run: Option<Snowflake> = None;
     for message in cache.iter() {
-        if !store.is_blocked(message.author.id) {
-            blocked_run = None;
-        } else {
+        if store.is_blocked(message.author.id) {
             let first = *blocked_run.get_or_insert(message.id);
             if !shown_blocked.contains(&first) {
                 match rows.last_mut() {
@@ -710,6 +708,8 @@ fn build_rows(
                 previous = Some(message);
                 continue;
             }
+        } else {
+            blocked_run = None;
         }
         let date = message.timestamp.with_timezone(&Local).date_naive();
         let new_day =
