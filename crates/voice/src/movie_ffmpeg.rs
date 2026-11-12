@@ -6,13 +6,16 @@ use std::time::Duration;
 use ffmpeg_next::format::context::{Input, StreamIo};
 use ffmpeg_next::format::{self, Pixel, Sample, sample};
 use ffmpeg_next::media::Type;
-use ffmpeg_next::software::scaling;
+use ffmpeg_next::software::{resampling, scaling};
 use ffmpeg_next::{ChannelLayout, codec, decoder, frame};
 
 use crate::VoiceError;
-use crate::clip::SoundTrack;
+use crate::clip::{Frame, SoundFeed, Wanted};
 use crate::download::Download;
 use crate::video::VideoFrame;
+
+/// Samples in a second of the sound handed on.
+const SOUND_RATE: f64 = 48_000.0;
 
 /// Readies FFmpeg, and has it log only errors: it warns about things
 /// ordinary files do.
@@ -230,53 +233,120 @@ fn fitted(size: (u32, u32), fit: (u32, u32)) -> (u32, u32) {
     (side(width), side(height))
 }
 
-/// Decodes a file's sound into `track` as mono 48 kHz samples, as far as
-/// the file has downloaded, until its end.
-pub fn decode_sound(download: &Download, track: &SoundTrack) {
+/// Decodes a file's sound for `feed` as stereo at 48 kHz: from wherever
+/// it's wanted, as far as the file has downloaded, until nobody plays it
+/// any more.
+pub fn decode_sound(download: &Download, feed: &SoundFeed) {
     let opened = init()
         .and_then(|()| open_input(download))
         .ok()
-        .and_then(|input| {
-            let stream = input.streams().best(Type::Audio)?;
-            let index = stream.index();
-            let decoder = codec::context::Context::from_parameters(stream.parameters())
-                .and_then(|c| c.decoder().audio())
-                .ok()?;
-            Some((input, index, decoder))
-        });
-    track.set_audible(opened.is_some());
-    if let Some((mut input, index, mut decoder)) = opened {
-        let mut resampler = None;
-        let mut take = |decoder: &mut decoder::Audio| {
-            let mut decoded = frame::Audio::empty();
-            while decoder.receive_frame(&mut decoded).is_ok() {
-                if resampler.is_none() {
-                    resampler = decoded
-                        .resampler(
-                            Sample::F32(sample::Type::Packed),
-                            ChannelLayout::MONO,
-                            48_000,
-                        )
-                        .ok();
-                }
-                let Some(resampler) = resampler.as_mut() else {
-                    return;
-                };
-                let mut mono = frame::Audio::empty();
-                if resampler.run(&decoded, &mut mono).is_ok() {
-                    track.push(&mono.plane::<f32>(0)[..mono.samples()]);
-                }
+        .and_then(SoundDecoder::new);
+    feed.set_audible(opened.is_some());
+    let Some(mut sound) = opened else {
+        return;
+    };
+    while let Some(wanted) = feed.wanted() {
+        if let Wanted::From(sample) = wanted {
+            sound.seek(sample);
+        }
+        if !sound.decode_next(feed) {
+            feed.finish();
+        }
+    }
+}
+
+/// A file's sound stream, and what decodes it.
+struct SoundDecoder {
+    input: Input,
+    stream: usize,
+    /// The stream's first timestamp, and how many seconds one of its
+    /// timestamp units lasts.
+    start: i64,
+    time_base: f64,
+    decoder: decoder::Audio,
+    resampler: Option<resampling::Context>,
+    /// Where in the sound the next frames decoded go, in samples.
+    position: usize,
+}
+
+impl SoundDecoder {
+    fn new(input: Input) -> Option<Self> {
+        let stream = input.streams().best(Type::Audio)?;
+        let decoder = codec::context::Context::from_parameters(stream.parameters())
+            .and_then(|c| c.decoder().audio())
+            .ok()?;
+        Some(Self {
+            stream: stream.index(),
+            start: stream.start_time().max(0),
+            time_base: f64::from(stream.time_base()),
+            input,
+            decoder,
+            resampler: None,
+            position: 0,
+        })
+    }
+
+    /// Carries on from the sound at `sample`, or a little before. A file
+    /// that can't be searched carries on from where it is.
+    fn seek(&mut self, sample: usize) {
+        let offset = (self.start as f64 * self.time_base * 1e6) as i64;
+        let target = (sample as f64 / SOUND_RATE * 1e6) as i64 + offset;
+        if self.input.seek(target, ..target).is_ok() {
+            self.decoder.flush();
+            // What it still held belongs to where it was.
+            self.resampler = None;
+        }
+    }
+
+    /// Decodes the stream's next packet and hands `feed` its frames.
+    /// False at the end of the file, once what's left has been handed on.
+    fn decode_next(&mut self, feed: &SoundFeed) -> bool {
+        let packet = loop {
+            match self.input.packets().next() {
+                Some((stream, packet)) if stream.index() == self.stream => break Some(packet),
+                Some(_) => {}
+                None => break None,
             }
         };
-        for (stream, packet) in input.packets() {
-            if stream.index() == index && decoder.send_packet(&packet).is_ok() {
-                take(&mut decoder);
+        let more = match &packet {
+            // A damaged packet is skipped.
+            Some(packet) => {
+                let _ = self.decoder.send_packet(packet);
+                true
+            }
+            None => {
+                let _ = self.decoder.send_eof();
+                false
+            }
+        };
+        let mut decoded = frame::Audio::empty();
+        while self.decoder.receive_frame(&mut decoded).is_ok() {
+            if let Some(timestamp) = decoded.timestamp() {
+                let seconds = timestamp.saturating_sub(self.start) as f64 * self.time_base;
+                self.position = (seconds.max(0.0) * SOUND_RATE) as usize;
+            }
+            if self.resampler.is_none() {
+                self.resampler = decoded
+                    .resampler(
+                        Sample::F32(sample::Type::Packed),
+                        ChannelLayout::STEREO,
+                        SOUND_RATE as u32,
+                    )
+                    .ok();
+            }
+            let Some(resampler) = self.resampler.as_mut() else {
+                continue;
+            };
+            let mut stereo = frame::Audio::empty();
+            if resampler.run(&decoded, &mut stereo).is_ok() {
+                let frames: &[(f32, f32)] = stereo.plane(0);
+                let frames: Vec<Frame> = frames.iter().map(|&(l, r)| [l, r]).collect();
+                feed.push(self.position, &frames);
+                self.position += frames.len();
             }
         }
-        let _ = decoder.send_eof();
-        take(&mut decoder);
+        more
     }
-    track.finish();
 }
 
 /// Sample videos for tests: each is one second of a 64×48 test pattern at
@@ -289,7 +359,8 @@ pub(crate) mod samples {
     pub(crate) const VP8_VORBIS: &[u8] = include_bytes!("../testdata/vp8-vorbis.webm");
     /// Its index comes after the pictures, so reading it has to seek.
     pub(crate) const HEVC_AAC: &[u8] = include_bytes!("../testdata/hevc-aac.mp4");
-    /// Its frames are stored out of the order they're shown in.
+    /// Its frames are stored out of the order they're shown in, and its
+    /// index comes before them.
     pub(crate) const H264_AAC: &[u8] = include_bytes!("../testdata/h264-aac.mp4");
 
     pub(crate) fn bytes(file: &[u8]) -> Download {
@@ -301,6 +372,7 @@ pub(crate) mod samples {
 mod tests {
     use super::samples::{H264_AAC, HEVC_AAC, VP8_VORBIS, VP9_OPUS, bytes};
     use super::*;
+    use crate::clip::SoundTrack;
 
     /// When each frame from the current position on is shown, in
     /// milliseconds.
@@ -389,19 +461,55 @@ mod tests {
         assert!(movie.duration.abs_diff(Duration::from_secs(1)) < Duration::from_millis(100));
     }
 
+    /// A sample's sound decoded from `from` to its end: where the first
+    /// frames were put, and how many frames there were.
+    fn sound_from(file: &[u8], from: usize) -> (usize, usize) {
+        let track = SoundTrack::default();
+        let feed = track.feed();
+        let mut sound = SoundDecoder::new(open_input(&bytes(file)).unwrap()).unwrap();
+        if from > 0 {
+            track.seek(from);
+            assert_eq!(feed.wanted(), Some(Wanted::From(from)));
+            sound.seek(from);
+        }
+        while sound.decode_next(&feed) {}
+        let start = (0..96_000).find(|&at| track.has(at)).unwrap();
+        let end = (start..96_000).find(|&at| !track.has(at)).unwrap();
+        (start, end - start)
+    }
+
     #[test]
-    fn sound_decodes_to_48_khz_mono() {
+    fn sound_decodes_to_48_khz() {
         for (name, file) in [
             ("opus", VP9_OPUS),
             ("vorbis", VP8_VORBIS),
             ("aac", HEVC_AAC),
         ] {
-            let track = SoundTrack::default();
-            decode_sound(&bytes(file), &track);
-            let (samples, finished) = track.decoded();
-            assert!(finished, "{name}");
-            assert!(samples.abs_diff(48_000) < 4_800, "{name}: {samples}");
+            let (start, frames) = sound_from(file, 0);
+            assert!(start < 2_400, "{name}: {start}");
+            assert!(frames.abs_diff(48_000) < 4_800, "{name}: {frames}");
         }
+    }
+
+    #[test]
+    fn sound_decodes_from_where_its_wanted() {
+        for (name, file) in [
+            ("opus", VP9_OPUS),
+            ("vorbis", VP8_VORBIS),
+            ("aac", HEVC_AAC),
+        ] {
+            let (start, frames) = sound_from(file, 24_000);
+            // Vorbis needs a packet before it has any sound to give.
+            assert!((24_000..24_480).contains(&start), "{name}: {start}");
+            assert!(frames.abs_diff(24_000) < 4_800, "{name}: {frames}");
+        }
+    }
+
+    #[test]
+    fn a_file_without_sound_says_so() {
+        let track = SoundTrack::default();
+        decode_sound(&bytes(b"not a video"), &track.feed());
+        assert_eq!(track.audible(), Some(false));
     }
 
     #[test]

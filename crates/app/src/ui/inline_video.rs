@@ -7,16 +7,16 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crabcord_voice::clip::{ClipPlayer, SoundTrack};
-use crabcord_voice::download::Download;
+use crabcord_voice::download::{Download, Urgency};
 use crabcord_voice::movie::{self, MoviePlayer};
 use crabcord_voice::video::BgraFrame;
 use futures_util::StreamExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
+use gpui_kit::component::spinner::Spinner;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use tokio::sync::mpsc;
 
 use super::voice_message::clock;
 use crate::settings::AppSettings;
@@ -36,6 +36,13 @@ const SOUND_RATE: f64 = 48_000.0;
 /// How far the sound may run from the picture before it's started again
 /// in step; a stall in the download can leave them apart.
 const DRIFT: Duration = Duration::from_millis(300);
+
+/// A frame that has been this long coming means the video is waiting for
+/// its download, and says so.
+const BUFFERING: Duration = Duration::from_millis(400);
+
+/// How often a playing video is checked for having stalled.
+const BUFFERING_POLL: Duration = Duration::from_millis(200);
 
 /// How long the bar stays over a full-screen video after the pointer or
 /// a key last moved.
@@ -99,6 +106,8 @@ pub struct InlineVideo {
     volume_bar: Entity<SliderState>,
     /// The seek bar is being dragged, so playback mustn't move it.
     scrubbing: bool,
+    /// Playing, but waiting for the frame that comes next.
+    buffering: bool,
     /// The pixels frames are being decoded to fit in.
     fitted: (u32, u32),
     /// Set while the video fills the window.
@@ -111,6 +120,7 @@ pub struct InlineVideo {
     /// once nothing has stirred for a while.
     bar_lingering: Option<Task<()>>,
     _frames: Option<Task<()>>,
+    _buffering: Task<()>,
     _subscriptions: [Subscription; 3],
 }
 
@@ -157,12 +167,21 @@ impl InlineVideo {
             seek_bar,
             volume_bar,
             scrubbing: false,
+            buffering: false,
             fitted: (0, 0),
             expanded: None,
             focus: cx.focus_handle(),
             stirred: Instant::now(),
             bar_lingering: None,
             _frames: None,
+            _buffering: cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(BUFFERING_POLL).await;
+                    if this.update(cx, Self::check_buffering).is_err() {
+                        return;
+                    }
+                }
+            }),
             _subscriptions: subscriptions,
         };
         this.load(window, cx);
@@ -187,8 +206,10 @@ impl InlineVideo {
 
     /// Starts the download, and playback with it.
     fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (download, tails) = Download::new(self.length);
-        crate::session::runtime().spawn(fetch(self.url.clone(), download.clone(), tails));
+        let url = self.url.clone();
+        let download = Download::start(self.length, move |from, download| {
+            crate::session::runtime().spawn(fetch(url.clone(), from, download));
+        });
         match movie::sound_track(download.clone()) {
             Ok(track) => self.sound = Some(track),
             // It still plays, silently.
@@ -267,6 +288,19 @@ impl InlineVideo {
         cx.notify();
     }
 
+    /// Notices the picture stalling, and getting going again.
+    fn check_buffering(&mut self, cx: &mut Context<Self>) {
+        let buffering = matches!(self.state, State::Playing)
+            && self
+                .player
+                .as_ref()
+                .is_some_and(|player| player.waiting() > BUFFERING);
+        if buffering != self.buffering {
+            self.buffering = buffering;
+            cx.notify();
+        }
+    }
+
     /// Starts the sound again from where the picture is, if it has run
     /// away from it and that part of it has been decoded.
     fn keep_sound_in_step(&mut self, cx: &mut Context<Self>) {
@@ -274,8 +308,7 @@ impl InlineVideo {
             return;
         };
         let heard = Duration::from_secs_f64(audio.position() as f64 / SOUND_RATE);
-        let decoded = Duration::from_secs_f64(track.decoded().0 as f64 / SOUND_RATE);
-        if heard.abs_diff(self.position) > DRIFT && decoded > self.position {
+        if heard.abs_diff(self.position) > DRIFT && track.has(sample_at(self.position)) {
             self.stop_sound();
             self.start_sound(cx);
         }
@@ -344,6 +377,10 @@ impl InlineVideo {
                 self.position = to;
                 if let Some(player) = &self.player {
                     player.seek(to);
+                }
+                // The sound is decoded from there at once, paused or not.
+                if let Some(track) = &self.sound {
+                    track.seek(sample_at(to));
                 }
                 self.stop_sound();
                 if matches!(self.state, State::Playing) {
@@ -540,7 +577,7 @@ impl InlineVideo {
         };
         self.audio_starts += 1;
         let start = self.audio_starts;
-        let from = (self.position.as_secs_f64() * SOUND_RATE) as usize;
+        let from = sample_at(self.position);
         let output = AppSettings::get(cx).output_device.clone();
         let volume = self.loudness(cx);
         cx.spawn(async move |this, cx| {
@@ -680,55 +717,105 @@ impl InlineVideo {
     }
 }
 
-/// Downloads `url` into `download` from the front, and its end out of
-/// turn if a reader asks for it.
-async fn fetch(url: String, download: Download, mut tails: mpsc::UnboundedReceiver<u64>) {
-    let front = fetch_from(&url, 0, |bytes| download.push(bytes));
-    tokio::pin!(front);
-    let mut tail_asked = false;
-    let finished = loop {
-        tokio::select! {
-            finished = &mut front => break finished,
-            Some(from) = tails.recv(), if !tail_asked => {
-                tail_asked = true;
-                tokio::spawn(fetch_tail(url.clone(), from, download.clone()));
+/// How many times in a row a download that got nowhere is tried again.
+const FETCH_RETRIES: u32 = 3;
+
+/// How long a download that broke off waits before it's tried again.
+const FETCH_RETRY_AFTER: Duration = Duration::from_secs(1);
+
+/// How often a download held back for a more urgent one looks again.
+const HELD_POLL: Duration = Duration::from_millis(50);
+
+/// How long nobody must have been stuck for a held download to carry on,
+/// so it doesn't stop and start with every stutter.
+const HELD_UNTIL_CLEAR_FOR: Duration = Duration::from_secs(2);
+
+/// How a try at downloading part of a video ended.
+enum Fetched {
+    /// The download has all it wanted from there.
+    Done,
+    /// It was dropped to leave the connection to a part that's being
+    /// waited for.
+    Held,
+    /// It broke off; picking up where it stopped may work.
+    Broken(String),
+    /// Trying again won't help.
+    Refused(String),
+}
+
+/// Downloads `url` from byte `from` into `download`, for as long as it
+/// wants more from there. A download that breaks off, or stood aside for
+/// a more urgent part, is picked up from where it stopped.
+async fn fetch(url: String, from: u64, download: Download) {
+    tracing::debug!("fetching a video from byte {from}");
+    let mut failures = 0;
+    let why = loop {
+        let before = download.fetched_to(from);
+        let why = match fetch_from(&url, from, &download).await {
+            Fetched::Done => return,
+            Fetched::Held => {
+                wait_while_held(from, &download).await;
+                continue;
             }
+            Fetched::Refused(why) => break why,
+            Fetched::Broken(why) => why,
+        };
+        if download.fetched_to(from) > before {
+            failures = 0;
         }
+        failures += 1;
+        if failures > FETCH_RETRIES {
+            break why;
+        }
+        tracing::debug!("a video's download from byte {from} broke off: {why}");
+        tokio::time::sleep(FETCH_RETRY_AFTER).await;
     };
-    match finished {
-        Ok(true) => {}
-        Ok(false) => download.fail("the download ended early"),
-        Err(err) => download.fail(format!("the download failed: {err}")),
+    tracing::debug!("a video's download from byte {from} was given up: {why}");
+    download.give_up(from, why);
+}
+
+/// Waits until the part of `download` from byte `from` should carry on:
+/// a reader is stuck for it, or none has been stuck for a while.
+async fn wait_while_held(from: u64, download: &Download) {
+    let mut clear_for = Duration::ZERO;
+    while clear_for < HELD_UNTIL_CLEAR_FOR {
+        match download.urgency(from) {
+            Urgency::Awaited => return,
+            Urgency::Wanted => clear_for += HELD_POLL,
+            Urgency::Held => clear_for = Duration::ZERO,
+        }
+        tokio::time::sleep(HELD_POLL).await;
     }
 }
 
-/// Downloads the end of the file, from `from`, ahead of the rest.
-async fn fetch_tail(url: String, from: u64, download: Download) {
-    let fetched = fetch_from(&url, from, |bytes| download.push_tail(bytes)).await;
-    if !matches!(fetched, Ok(true)) {
-        tracing::debug!("couldn't fetch the end of a video ahead of the rest");
-        download.drop_tail();
-    }
-}
-
-/// Downloads `url` from byte `from`, handing `push` each piece until it
-/// says it wants no more. Whether it got all it wanted.
-async fn fetch_from(
-    url: &str,
-    from: u64,
-    mut push: impl FnMut(&[u8]) -> bool,
-) -> anyhow::Result<bool> {
-    let response = crabcord_api::http::open_media(url, from).await?;
-    if from > 0 && response.status() != wreq::StatusCode::PARTIAL_CONTENT {
-        anyhow::bail!("the server sent the whole file");
+/// Downloads `url` into the stretch of `download` that starts at byte
+/// `from`, carrying on from as far as it has got.
+async fn fetch_from(url: &str, from: u64, download: &Download) -> Fetched {
+    let Some(next) = download.fetched_to(from) else {
+        return Fetched::Done;
+    };
+    let response = match crabcord_api::http::open_media(url, next).await {
+        Ok(response) => response,
+        Err(err) if err.is_status() => {
+            return Fetched::Refused(format!("it can't be fetched: {err}"));
+        }
+        Err(err) => return Fetched::Broken(format!("the download failed: {err}")),
+    };
+    if next > 0 && response.status() != wreq::StatusCode::PARTIAL_CONTENT {
+        return Fetched::Refused("the server only sends the whole file".to_owned());
     }
     let mut pieces = response.bytes_stream();
     while let Some(piece) = pieces.next().await {
-        if !push(&piece?) {
-            return Ok(true);
+        match piece {
+            Ok(piece) if !download.push(from, &piece) => return Fetched::Done,
+            Ok(_) => {}
+            Err(err) => return Fetched::Broken(format!("the download failed: {err}")),
+        }
+        if download.urgency(from) == Urgency::Held {
+            return Fetched::Held;
         }
     }
-    Ok(false)
+    Fetched::Broken("the download ended early".to_owned())
 }
 
 /// The size a picture of `size` is shown at to fill a `space` as far as
@@ -737,6 +824,11 @@ fn enlarged(size: (u32, u32), space: (f32, f32)) -> (f32, f32) {
     let (width, height) = (size.0.max(1) as f32, size.1.max(1) as f32);
     let scale = (space.0 / width).min(space.1 / height);
     (width * scale, height * scale)
+}
+
+/// Where in the sound a time in the video is, in samples.
+fn sample_at(position: Duration) -> usize {
+    (position.as_secs_f64() * SOUND_RATE) as usize
 }
 
 /// How far through `duration` a `position` is, from 0 to 1.
@@ -765,9 +857,11 @@ impl Render for InlineVideo {
         }
         .w(px(shown.0))
         .h(px(shown.1));
+        let spinner = || Spinner::new().color(gpui_kit::white()).into_any_element();
         let overlay = match &self.state {
+            State::Playing if self.buffering => Some(spinner()),
             State::Playing => None,
-            State::Loading => Some(div().text_sm().child("Loading…").into_any_element()),
+            State::Loading => Some(spinner()),
             State::Paused => Some(Icon::new(IconName::Play).size_6().into_any_element()),
             State::Ended => Some(Icon::new(IconName::RotateCcw).size_6().into_any_element()),
             State::Failed(err) => Some(

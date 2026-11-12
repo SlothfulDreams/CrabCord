@@ -15,15 +15,14 @@ use crate::movie_ffmpeg::FfmpegMovie;
 use crate::video::BgraFrame;
 
 /// Starts decoding a video's sound on a thread of its own, as the file
-/// downloads. The track says whether there's any once the file opens.
+/// downloads and wherever it's played from. The track says whether
+/// there's any once the file opens; dropping it stops the decoding.
 pub fn sound_track(download: Download) -> Result<SoundTrack, VoiceError> {
     let track = SoundTrack::default();
+    let feed = track.feed();
     std::thread::Builder::new()
         .name("crabcord-sound".into())
-        .spawn({
-            let track = track.clone();
-            move || crate::movie_ffmpeg::decode_sound(&download, &track)
-        })
+        .spawn(move || crate::movie_ffmpeg::decode_sound(&download, &feed))
         .map_err(VoiceError::Thread)?;
     Ok(track)
 }
@@ -35,6 +34,9 @@ const STALLED: Duration = Duration::from_millis(250);
 
 /// No jump has been asked for.
 const NO_SEEK: u64 = u64::MAX;
+
+/// The player isn't fetching a frame.
+const NOT_FETCHING: u64 = u64::MAX;
 
 /// How long a paused player sleeps between looks at what's asked of it.
 const PAUSED_POLL: Duration = Duration::from_millis(20);
@@ -50,6 +52,10 @@ pub struct MoviePlayer {
     position: Arc<AtomicU64>,
     /// The size frames are shrunk to fit in: the width, then the height.
     fit: Arc<AtomicU64>,
+    /// When the frame being fetched was asked for, in microseconds since
+    /// `began`, or [`NOT_FETCHING`].
+    fetching: Arc<AtomicU64>,
+    began: Instant,
     pub duration: Duration,
 }
 
@@ -69,12 +75,16 @@ impl MoviePlayer {
         let seek = Arc::new(AtomicU64::new(NO_SEEK));
         let position = Arc::new(AtomicU64::new(micros(from)));
         let fit = Arc::new(AtomicU64::new(pack(fit)));
+        let fetching = Arc::new(AtomicU64::new(NOT_FETCHING));
+        let began = Instant::now();
         let shared = Shared {
             paused: paused.clone(),
             stop: stop.clone(),
             seek: seek.clone(),
             position: position.clone(),
             fit: fit.clone(),
+            fetching: fetching.clone(),
+            began,
         };
         let (opened_tx, opened) = std::sync::mpsc::channel();
         std::thread::Builder::new()
@@ -103,9 +113,24 @@ impl MoviePlayer {
             seek,
             position,
             fit,
+            fetching,
+            began,
             duration,
         };
         Ok((player, receiver))
+    }
+
+    /// How long the player has been waiting for its next frame: no time
+    /// to speak of, unless the download has fallen behind or it's finding
+    /// its way after a jump.
+    pub fn waiting(&self) -> Duration {
+        match self.fetching.load(Ordering::Relaxed) {
+            NOT_FETCHING => Duration::ZERO,
+            since => self
+                .began
+                .elapsed()
+                .saturating_sub(Duration::from_micros(since)),
+        }
     }
 
     /// Has the frames from here on shrunk to fit in `fit` pixels instead.
@@ -122,6 +147,9 @@ impl MoviePlayer {
     pub fn seek(&self, to: Duration) {
         self.seek
             .store(micros(to).min(NO_SEEK - 1), Ordering::Relaxed);
+        // That's where it is from now on, though the frame there may be
+        // a while coming.
+        self.position.store(micros(to), Ordering::Relaxed);
     }
 
     /// When the frame on screen is shown, from the start of the video.
@@ -156,6 +184,8 @@ struct Shared {
     seek: Arc<AtomicU64>,
     position: Arc<AtomicU64>,
     fit: Arc<AtomicU64>,
+    fetching: Arc<AtomicU64>,
+    began: Instant,
 }
 
 impl Shared {
@@ -180,7 +210,11 @@ impl Shared {
                 continue;
             }
             movie.fit = unpack(self.fit.load(Ordering::Relaxed));
-            let Some(frame) = movie.next_frame() else {
+            self.fetching
+                .store(micros(self.began.elapsed()), Ordering::Relaxed);
+            let frame = movie.next_frame();
+            self.fetching.store(NOT_FETCHING, Ordering::Relaxed);
+            let Some(frame) = frame else {
                 break;
             };
             let time = movie.position();
@@ -191,6 +225,11 @@ impl Shared {
                 std::thread::sleep(wait);
             } else if now.duration_since(due) > STALLED {
                 clock = Some((now, time));
+            }
+            // A jump was asked for while this frame was on its way; it
+            // belongs to where playback was.
+            if self.seek.load(Ordering::Relaxed) != NO_SEEK {
+                continue;
             }
             self.position.store(micros(time), Ordering::Relaxed);
             let frame = BgraFrame::from(frame);
@@ -213,6 +252,7 @@ impl Shared {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::download::tests::served;
     use crate::movie_ffmpeg::samples;
 
     /// Large enough that the samples play at their own size.
@@ -240,46 +280,29 @@ mod tests {
         assert_eq!(count, 2);
     }
 
-    /// Pushes `bytes` a little at a time, as a download would.
-    fn trickle(download: &Download, bytes: &[u8]) {
-        for piece in bytes.chunks(256) {
-            std::thread::sleep(Duration::from_millis(1));
-            download.push(piece);
-        }
-    }
-
     #[test]
     fn a_video_plays_while_it_downloads() {
         // The MP4's index follows its pictures; a file this small is read
         // straight through to it rather than skipped ahead in.
         for (name, file) in [("webm", samples::VP9_OPUS), ("mp4", samples::HEVC_AAC)] {
-            let (download, _tails) = Download::new(file.len() as u64);
-            let feeding = std::thread::spawn({
-                let download = download.clone();
-                move || trickle(&download, file)
-            });
+            let (download, _asked) = served(file, 256);
             let (_player, mut frames) =
                 MoviePlayer::start(download, Duration::ZERO, WHOLE).expect("the sample opens");
             let shown = std::iter::from_fn(|| frames.blocking_recv()).count();
             assert_eq!(shown, 5, "{name}");
-            feeding.join().unwrap();
         }
     }
 
     #[test]
     fn a_videos_sound_is_decoded_as_it_downloads() {
-        let file = samples::VP9_OPUS;
-        let (download, _tails) = Download::new(file.len() as u64);
-        let track = sound_track(download.clone()).expect("the thread starts");
-        trickle(&download, file);
-        let finished = Instant::now() + Duration::from_secs(5);
-        while !track.decoded().1 && Instant::now() < finished {
+        let (download, _asked) = served(samples::VP9_OPUS, 256);
+        let track = sound_track(download).expect("the thread starts");
+        let ready = Instant::now() + Duration::from_secs(5);
+        while !track.has(40_000) && Instant::now() < ready {
             std::thread::sleep(Duration::from_millis(5));
         }
-        let (samples, done) = track.decoded();
-        assert!(done);
         assert_eq!(track.audible(), Some(true));
-        assert!(samples.abs_diff(48_000) < 4_800, "{samples}");
+        assert!(track.has(40_000));
     }
 
     #[test]
@@ -304,6 +327,44 @@ mod tests {
         player.seek(Duration::from_millis(600));
         frames.blocking_recv().expect("the frame jumped to");
         assert_eq!(player.position(), Duration::from_millis(600));
+    }
+
+    #[test]
+    fn a_player_says_how_long_it_has_waited_for_the_download() {
+        // Its index comes first, so it opens and plays with what follows
+        // still on its way.
+        let file = samples::H264_AAC;
+        // The download stops short of the end, until it's told to carry on.
+        let (carry_on, held) = std::sync::mpsc::channel::<()>();
+        let download = Download::start(file.len() as u64, |_, _| {});
+        let (most, rest) = file.split_at(file.len() - 64);
+        download.push(0, most);
+        let arriving = std::thread::spawn({
+            let download = download.clone();
+            move || {
+                if held.recv().is_ok() {
+                    download.push(0, rest);
+                }
+            }
+        });
+        let (player, mut frames) =
+            MoviePlayer::start(download, Duration::ZERO, WHOLE).expect("the sample opens");
+        frames.blocking_recv().expect("the first frame");
+        assert!(player.waiting() < Duration::from_millis(250));
+
+        let stalled = Instant::now();
+        while player.waiting() < Duration::from_millis(100) {
+            assert!(
+                stalled.elapsed() < Duration::from_secs(5),
+                "it never stalls"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+            while frames.try_recv().is_ok() {}
+        }
+        carry_on.send(()).unwrap();
+        while frames.blocking_recv().is_some() {}
+        assert_eq!(player.waiting(), Duration::ZERO);
+        arriving.join().unwrap();
     }
 
     #[test]

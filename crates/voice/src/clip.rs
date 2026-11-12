@@ -1,7 +1,8 @@
 //! Voice messages: Ogg Opus clips decoded and played on the speakers.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
@@ -166,122 +167,206 @@ pub fn decode_sound(
     Ok(samples)
 }
 
-/// How many samples a [`SoundTrack`] keeps in each piece: a second.
-const TRACK_PIECE: usize = SAMPLE_RATE as usize;
+/// A left and a right sample.
+pub type Frame = [f32; 2];
 
-/// A sound that grows while it's decoded: mono, at 48 kHz. Cloning it
-/// shares the same sound.
+/// How far ahead of where it's playing a [`SoundTrack`] is decoded.
+const TRACK_AHEAD: usize = 5 * SAMPLE_RATE as usize;
+
+/// How much of a [`SoundTrack`] is kept behind where it's playing, so it
+/// can start again a moment back without being decoded again.
+const TRACK_BEHIND: usize = SAMPLE_RATE as usize;
+
+/// How long a [`SoundFeed`] with enough decoded sleeps before looking
+/// again at what's wanted.
+const FEED_POLL: std::time::Duration = std::time::Duration::from_millis(20);
+
+/// A video's sound, in stereo at 48 kHz, decoded as it plays: only the
+/// few seconds around where it's playing are kept. A [`SoundFeed`] fills
+/// it. Cloning it shares the same sound.
 #[derive(Clone, Default)]
 pub struct SoundTrack(Arc<Mutex<Track>>);
 
 #[derive(Default)]
 struct Track {
-    /// A second each, but for the last, which may be shorter.
-    pieces: Vec<Arc<[f32]>>,
-    /// Decoded, but not yet a whole piece.
-    pending: Vec<f32>,
-    /// Nothing more will be added.
+    /// Where in the sound `frames` starts.
+    start: usize,
+    frames: VecDeque<Frame>,
+    /// Where it's playing, or will from; decoding keeps ahead of this.
+    playing: usize,
+    /// Playing has moved away from what's decoded, and decoding has yet
+    /// to start again from `start`.
+    jumped: bool,
+    /// The sound's end has been decoded.
     finished: bool,
     /// Whether there's any sound at all, once that's known.
     audible: Option<bool>,
 }
 
+impl Track {
+    fn end(&self) -> usize {
+        self.start + self.frames.len()
+    }
+}
+
+fn locked(track: &Mutex<Track>) -> MutexGuard<'_, Track> {
+    track.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 impl SoundTrack {
-    fn track(&self) -> MutexGuard<'_, Track> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Adds the samples decoded next.
-    pub fn push(&self, mut samples: &[f32]) {
-        let mut track = self.track();
-        while !samples.is_empty() {
-            let room = TRACK_PIECE - track.pending.len();
-            let (now, later) = samples.split_at(samples.len().min(room));
-            track.pending.extend_from_slice(now);
-            if track.pending.len() == TRACK_PIECE {
-                let piece = std::mem::replace(&mut track.pending, Vec::with_capacity(TRACK_PIECE));
-                track.pieces.push(piece.into());
-            }
-            samples = later;
-        }
-    }
-
-    /// Says whether the file has any sound, once it has been opened.
-    pub fn set_audible(&self, audible: bool) {
-        self.track().audible = Some(audible);
+    /// What decodes the sound into this track. It stops being asked for
+    /// more once the track and its clones are dropped.
+    pub fn feed(&self) -> SoundFeed {
+        SoundFeed(Arc::downgrade(&self.0))
     }
 
     /// Whether there's any sound; None until the file has been opened.
     pub fn audible(&self) -> Option<bool> {
-        self.track().audible
+        locked(&self.0).audible
     }
 
-    /// Nothing more will be added.
-    pub fn finish(&self) {
-        let mut track = self.track();
-        if !track.pending.is_empty() {
-            let piece = std::mem::take(&mut track.pending);
-            track.pieces.push(piece.into());
+    /// Whether the sound at `at` is decoded and ready to play.
+    pub fn has(&self, at: usize) -> bool {
+        let track = locked(&self.0);
+        (track.start..track.end()).contains(&at)
+    }
+
+    /// Has the sound ready to play from `to`. If that isn't among what's
+    /// decoded, decoding starts again from there.
+    pub fn seek(&self, to: usize) {
+        let mut track = locked(&self.0);
+        track.playing = to;
+        if !(track.start..=track.end()).contains(&to) {
+            track.start = to;
+            track.frames.clear();
+            track.jumped = true;
+            track.finished = false;
         }
-        track.finished = true;
     }
 
-    /// The samples decoded so far, and whether that's all of them.
-    pub fn decoded(&self) -> (usize, bool) {
-        let track = self.track();
-        let whole: usize = track.pieces.iter().map(|piece| piece.len()).sum();
-        (whole + track.pending.len(), track.finished)
+    /// Copies the frames from `at` on into `out` and returns how many
+    /// there were. Fewer than asked for means the rest isn't decoded yet,
+    /// or the sound has ended.
+    fn read(&self, at: usize, out: &mut [Frame]) -> usize {
+        let mut track = locked(&self.0);
+        track.playing = at;
+        // Before what's decoded there is none: the sound starts later.
+        let silent = track.start.saturating_sub(at).min(out.len());
+        let (silence, out) = out.split_at_mut(silent);
+        silence.fill([0.0; 2]);
+        let from = (at + silent).saturating_sub(track.start);
+        let ready = track.frames.range(from.min(track.frames.len())..);
+        let mut count = silent;
+        for (out, frame) in out.iter_mut().zip(ready) {
+            *out = *frame;
+            count += 1;
+        }
+        count
     }
 }
 
-/// What a clip plays: a whole sound, or one still being decoded.
+/// What a [`SoundFeed`] is to decode next.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Wanted {
+    /// The sound from this sample on: playing has moved there.
+    From(usize),
+    /// What follows the last it pushed.
+    More,
+}
+
+/// The decoding side of a [`SoundTrack`].
+pub struct SoundFeed(Weak<Mutex<Track>>);
+
+impl SoundFeed {
+    /// Says whether the file has any sound, once it has been opened.
+    pub fn set_audible(&self, audible: bool) {
+        if let Some(track) = self.0.upgrade() {
+            locked(&track).audible = Some(audible);
+        }
+    }
+
+    /// What to decode next. This waits while enough is decoded ahead of
+    /// where the sound is playing, and after its end until playing moves
+    /// back. None once nobody holds the track any more.
+    pub fn wanted(&self) -> Option<Wanted> {
+        loop {
+            {
+                let track = self.0.upgrade()?;
+                let mut track = locked(&track);
+                if std::mem::take(&mut track.jumped) {
+                    return Some(Wanted::From(track.start));
+                }
+                let ahead = track.end().saturating_sub(track.playing);
+                if !track.finished && ahead < TRACK_AHEAD {
+                    return Some(Wanted::More);
+                }
+            }
+            std::thread::sleep(FEED_POLL);
+        }
+    }
+
+    /// Adds the frames decoded next, which start at `position` in the
+    /// sound. After [`Wanted::From`], and at the very start, that's where
+    /// they're put; the rest follow on from the ones before.
+    pub fn push(&self, position: usize, mut frames: &[Frame]) {
+        let Some(track) = self.0.upgrade() else {
+            return;
+        };
+        let mut track = locked(&track);
+        // Playing has moved since these were decoded.
+        if track.jumped {
+            return;
+        }
+        if track.frames.is_empty() {
+            // Decoding starts a little before where it was asked to.
+            let early = track.start.saturating_sub(position).min(frames.len());
+            frames = &frames[early..];
+            if frames.is_empty() {
+                return;
+            }
+            track.start = track.start.max(position);
+        }
+        track.frames.extend(frames);
+        let behind = track
+            .playing
+            .saturating_sub(TRACK_BEHIND)
+            .saturating_sub(track.start)
+            .min(track.frames.len());
+        track.frames.drain(..behind);
+        track.start += behind;
+    }
+
+    /// The sound's end has been decoded.
+    pub fn finish(&self) {
+        if let Some(track) = self.0.upgrade() {
+            let mut track = locked(&track);
+            track.finished = !track.jumped;
+        }
+    }
+}
+
+/// What a clip plays: a whole sound in mono, or a video's as it's
+/// decoded.
 enum Sound {
     Whole(Arc<[f32]>),
-    Growing {
-        track: SoundTrack,
-        /// The pieces seen so far, so the track is only locked for new ones.
-        pieces: Vec<Arc<[f32]>>,
-        finished: bool,
-    },
+    Track(SoundTrack),
 }
 
 impl Sound {
-    /// Copies the samples from `at` on into `out` and returns how many
+    /// Copies the frames from `at` on into `out` and returns how many
     /// there were. Fewer than asked for means the sound has ended, or the
     /// rest isn't decoded yet.
-    fn read(&mut self, at: usize, out: &mut [f32]) -> usize {
+    fn read(&self, at: usize, out: &mut [Frame]) -> usize {
         match self {
             Self::Whole(samples) => {
                 let rest = samples.get(at..).unwrap_or_default();
                 let count = rest.len().min(out.len());
-                out[..count].copy_from_slice(&rest[..count]);
-                count
-            }
-            Self::Growing {
-                track,
-                pieces,
-                finished,
-            } => {
-                let mut count = 0;
-                while count < out.len() {
-                    let (piece, offset) = ((at + count) / TRACK_PIECE, (at + count) % TRACK_PIECE);
-                    if piece >= pieces.len() && !*finished {
-                        let track = track.track();
-                        pieces.extend_from_slice(&track.pieces[pieces.len()..]);
-                        *finished = track.finished;
-                    }
-                    let Some(rest) = pieces.get(piece).and_then(|piece| piece.get(offset..)) else {
-                        break;
-                    };
-                    if rest.is_empty() {
-                        break;
-                    }
-                    let taken = rest.len().min(out.len() - count);
-                    out[count..count + taken].copy_from_slice(&rest[..taken]);
-                    count += taken;
+                for (out, sample) in out.iter_mut().zip(rest) {
+                    *out = [*sample; 2];
                 }
                 count
             }
+            Self::Track(track) => track.read(at, out),
         }
     }
 }
@@ -310,20 +395,16 @@ impl ClipPlayer {
         Self::play(Sound::Whole(samples), total, from, output, volume)
     }
 
-    /// Plays a sound that's still being decoded, from sample `from`.
-    /// Where it hasn't been decoded yet there's silence, and it waits.
+    /// Plays a video's sound from sample `from`. Where it isn't decoded
+    /// yet there's silence, and it waits.
     pub fn start_track(
         track: SoundTrack,
         from: usize,
         output: Option<String>,
         volume: f32,
     ) -> Result<Self, VoiceError> {
-        let sound = Sound::Growing {
-            track,
-            pieces: Vec::new(),
-            finished: false,
-        };
-        Self::play(sound, usize::MAX, from, output, volume)
+        track.seek(from);
+        Self::play(Sound::Track(track), usize::MAX, from, output, volume)
     }
 
     fn play(
@@ -390,22 +471,25 @@ fn open(
     Ok(stream)
 }
 
-/// How many 48 kHz samples a clip takes from its sound at a time.
+/// How many 48 kHz frames a clip takes from its sound at a time.
 const BLOCK: usize = 960;
 
-/// A sound as the output callback reads it: a sample at a time, at the
+/// A sound as the output callback reads it: a frame at a time, at the
 /// device's rate.
 struct Clip {
     sound: Sound,
-    /// The next 48 kHz sample to take from the sound.
+    /// The next 48 kHz frame to take from the sound.
     next: usize,
-    /// Converts to the device's rate, a block at a time.
-    resampler: Resampler,
+    /// Convert each side to the device's rate, a block at a time.
+    resamplers: [Resampler; 2],
     /// 48 kHz samples per device sample.
     ratio: f64,
-    block: [f32; BLOCK],
-    /// The last block at the device's rate, and how much of it has played.
-    ready: Vec<f32>,
+    block: [Frame; BLOCK],
+    /// One side of `block`, for its resampler.
+    side: [f32; BLOCK],
+    /// Each side of the last block at the device's rate, and how much of
+    /// it has played.
+    ready: [Vec<f32>; 2],
     ready_played: usize,
 }
 
@@ -414,35 +498,44 @@ impl Clip {
         Self {
             sound,
             next: from,
-            resampler: Resampler::new(SAMPLE_RATE, device_rate),
+            resamplers: [(); 2].map(|()| Resampler::new(SAMPLE_RATE, device_rate)),
             ratio: f64::from(SAMPLE_RATE) / f64::from(device_rate),
-            block: [0.0; BLOCK],
-            ready: Vec::new(),
+            block: [[0.0; 2]; BLOCK],
+            side: [0.0; BLOCK],
+            ready: [Vec::new(), Vec::new()],
             ready_played: 0,
         }
     }
 
-    /// The next sample to play. Silence once the sound has ended, and
+    /// The next frame to play. Silence once the sound has ended, and
     /// while what comes next isn't decoded yet.
-    fn next_sample(&mut self) -> f32 {
-        if self.ready_played == self.ready.len() {
+    fn next_frame(&mut self) -> Frame {
+        if self.ready_played == self.ready[0].len() {
             let count = self.sound.read(self.next, &mut self.block);
             self.next += count;
-            self.ready.clear();
             self.ready_played = 0;
-            self.resampler
-                .process(&self.block[..count], &mut self.ready);
+            let sides = self.ready.iter_mut().zip(&mut self.resamplers);
+            for (channel, (ready, resampler)) in sides.enumerate() {
+                for (sample, frame) in self.side.iter_mut().zip(&self.block[..count]) {
+                    *sample = frame[channel];
+                }
+                ready.clear();
+                resampler.process(&self.side[..count], ready);
+            }
         }
-        let Some(&sample) = self.ready.get(self.ready_played) else {
-            return 0.0;
+        let [left, right] = &self.ready;
+        let (Some(&left), Some(&right)) =
+            (left.get(self.ready_played), right.get(self.ready_played))
+        else {
+            return [0.0; 2];
         };
         self.ready_played += 1;
-        sample
+        [left, right]
     }
 
     /// How far it has played, in 48 kHz samples.
     fn position(&self) -> usize {
-        let unplayed = (self.ready.len() - self.ready_played) as f64 * self.ratio;
+        let unplayed = (self.ready[0].len() - self.ready_played) as f64 * self.ratio;
         self.next.saturating_sub(unplayed as usize)
     }
 }
@@ -464,7 +557,18 @@ where
             move |data: &mut [T], _| {
                 let volume = f32::from_bits(volume.load(Ordering::Relaxed));
                 for frame in data.chunks_mut(channels) {
-                    frame.fill(T::from_sample(clip.next_sample() * volume));
+                    let [left, right] = clip.next_frame().map(|sample| sample * volume);
+                    match frame {
+                        // One speaker gets both sides.
+                        [only] => *only = T::from_sample((left + right) / 2.0),
+                        // Speakers past the front pair stay silent.
+                        [first, second, rest @ ..] => {
+                            *first = T::from_sample(left);
+                            *second = T::from_sample(right);
+                            rest.fill(T::EQUILIBRIUM);
+                        }
+                        [] => {}
+                    }
                 }
                 played.store(clip.position(), Ordering::Relaxed);
             },
@@ -478,7 +582,10 @@ where
 mod tests {
     use std::sync::Arc;
 
-    use super::{Clip, SAMPLE_RATE, Sound, SoundTrack, TRACK_PIECE, decode, ogg_packets};
+    use super::{
+        Clip, FEED_POLL, Frame, SAMPLE_RATE, Sound, SoundTrack, TRACK_AHEAD, TRACK_BEHIND, Wanted,
+        decode, ogg_packets,
+    };
 
     fn page(segments: &[u8], data: &[u8]) -> Vec<u8> {
         let mut page = b"OggS".to_vec();
@@ -548,11 +655,23 @@ mod tests {
         assert!(samples.len().abs_diff(96_000) < 100);
     }
 
+    /// The left side of the next `count` frames a clip plays.
+    fn play(clip: &mut Clip, count: usize) -> Vec<f32> {
+        (0..count).map(|_| clip.next_frame()[0]).collect()
+    }
+
+    /// Frames counting up from `from`, the right side the left's negative.
+    fn counting(from: usize, count: usize) -> Vec<Frame> {
+        (from..from + count)
+            .map(|i| [i as f32, -(i as f32)])
+            .collect()
+    }
+
     #[test]
     fn a_whole_sound_plays_through_in_order() {
         let sound: Arc<[f32]> = (0..2_000).map(|i| i as f32).collect();
         let mut clip = Clip::new(Sound::Whole(sound), 500, SAMPLE_RATE);
-        let played: Vec<f32> = (0..1_600).map(|_| clip.next_sample()).collect();
+        let played = play(&mut clip, 1_600);
         let expected: Vec<f32> = (500..2_000).map(|i| i as f32).collect();
         assert_eq!(played[..1_500], expected);
         assert_eq!(played[1_500..], [0.0; 100]);
@@ -560,42 +679,124 @@ mod tests {
     }
 
     #[test]
-    fn a_clip_waits_for_sound_still_being_decoded() {
-        let track = SoundTrack::default();
-        let sound = Sound::Growing {
-            track: track.clone(),
-            pieces: Vec::new(),
-            finished: false,
-        };
-        let mut clip = Clip::new(sound, 0, SAMPLE_RATE);
-        assert_eq!(clip.next_sample(), 0.0);
-        assert_eq!(clip.position(), 0);
-
-        let decoded: Vec<f32> = (1..=TRACK_PIECE + 10).map(|i| i as f32).collect();
-        track.push(&decoded);
-        track.finish();
-        let played: Vec<f32> = (0..decoded.len()).map(|_| clip.next_sample()).collect();
-        assert_eq!(played, decoded);
-        assert_eq!(clip.next_sample(), 0.0);
+    fn a_mono_sound_plays_on_both_sides() {
+        let sound: Arc<[f32]> = vec![0.25; 10].into();
+        let mut clip = Clip::new(Sound::Whole(sound), 0, SAMPLE_RATE);
+        assert_eq!(clip.next_frame(), [0.25, 0.25]);
     }
 
     #[test]
     fn a_clip_plays_at_the_devices_rate() {
         let sound: Arc<[f32]> = vec![0.5; 4_800].into();
         let mut clip = Clip::new(Sound::Whole(sound), 0, 96_000);
-        let played = (0..20_000)
-            .map(|_| clip.next_sample())
+        let played = play(&mut clip, 20_000)
+            .into_iter()
             .filter(|s| *s != 0.0)
             .count();
         assert!(played.abs_diff(9_600) <= 2, "{played}");
     }
 
     #[test]
-    fn a_sound_track_counts_what_has_been_decoded() {
+    fn a_clip_waits_for_sound_still_being_decoded() {
         let track = SoundTrack::default();
-        track.push(&vec![0.0; TRACK_PIECE + 5]);
-        assert_eq!(track.decoded(), (TRACK_PIECE + 5, false));
-        track.finish();
-        assert_eq!(track.decoded(), (TRACK_PIECE + 5, true));
+        let feed = track.feed();
+        let mut clip = Clip::new(Sound::Track(track), 0, SAMPLE_RATE);
+        assert_eq!(clip.next_frame(), [0.0; 2]);
+        assert_eq!(clip.position(), 0);
+
+        feed.push(0, &counting(1, 2_000));
+        let played: Vec<Frame> = (0..2_000).map(|_| clip.next_frame()).collect();
+        assert_eq!(played, counting(1, 2_000), "each side on its own");
+        assert_eq!(clip.next_frame(), [0.0; 2]);
+        assert_eq!(clip.position(), 2_000);
+    }
+
+    #[test]
+    fn a_track_is_decoded_only_a_little_ahead_of_where_it_plays() {
+        let track = SoundTrack::default();
+        let feed = track.feed();
+        assert_eq!(feed.wanted(), Some(Wanted::More));
+        feed.push(0, &counting(0, TRACK_AHEAD));
+        // Enough for now: this would wait until more of it has played.
+        let waiting = std::thread::spawn(move || feed.wanted());
+        std::thread::sleep(FEED_POLL * 3);
+        assert!(!waiting.is_finished());
+
+        let mut out = [[0.0; 2]; 16];
+        assert_eq!(track.read(4_000, &mut out), 16);
+        assert_eq!(out[0], [4_000.0, -4_000.0]);
+        assert_eq!(waiting.join().unwrap(), Some(Wanted::More));
+    }
+
+    #[test]
+    fn a_track_forgets_what_has_played() {
+        let track = SoundTrack::default();
+        let feed = track.feed();
+        feed.push(0, &counting(0, 3 * TRACK_BEHIND));
+        track.read(2 * TRACK_BEHIND + 7, &mut [[0.0; 2]; 1]);
+        feed.push(3 * TRACK_BEHIND, &counting(0, 1));
+        assert!(!track.has(TRACK_BEHIND));
+        assert!(track.has(TRACK_BEHIND + 7));
+        assert!(track.has(3 * TRACK_BEHIND));
+        assert!(!track.has(3 * TRACK_BEHIND + 1));
+    }
+
+    #[test]
+    fn a_jump_has_the_sound_decoded_from_there() {
+        let track = SoundTrack::default();
+        let feed = track.feed();
+        feed.push(0, &counting(0, 1_000));
+        // A jump within what's decoded changes nothing.
+        track.seek(500);
+        assert_eq!(feed.wanted(), Some(Wanted::More));
+
+        track.seek(90_000);
+        assert!(!track.has(500));
+        // What was on its way from the old place is dropped.
+        feed.push(1_000, &counting(1_000, 10));
+        assert!(!track.has(90_000));
+        assert_eq!(feed.wanted(), Some(Wanted::From(90_000)));
+        // Decoding starts a little before; only what was asked for is kept.
+        feed.push(89_990, &counting(89_990, 20));
+        let mut out = [[0.0; 2]; 2];
+        assert_eq!(track.read(90_000, &mut out), 2);
+        assert_eq!(out, [[90_000.0, -90_000.0], [90_001.0, -90_001.0]]);
+    }
+
+    #[test]
+    fn sound_that_starts_late_is_silent_until_then() {
+        let track = SoundTrack::default();
+        let feed = track.feed();
+        feed.push(4, &counting(4, 4));
+        let mut out = [[9.0; 2]; 6];
+        assert_eq!(track.read(2, &mut out), 6);
+        assert_eq!(out[..2], [[0.0; 2]; 2]);
+        assert_eq!(out[2..], counting(4, 4));
+    }
+
+    #[test]
+    fn a_finished_track_is_decoded_again_after_a_jump_back() {
+        let track = SoundTrack::default();
+        let feed = track.feed();
+        feed.push(0, &counting(0, 3 * TRACK_BEHIND));
+        track.read(3 * TRACK_BEHIND, &mut [[0.0; 2]; 1]);
+        feed.push(3 * TRACK_BEHIND, &counting(0, 1));
+        feed.finish();
+        let waiting = std::thread::spawn(move || feed.wanted());
+        std::thread::sleep(FEED_POLL * 3);
+        assert!(!waiting.is_finished(), "there's no more to decode");
+        // Further back than is kept.
+        track.seek(0);
+        assert_eq!(waiting.join().unwrap(), Some(Wanted::From(0)));
+    }
+
+    #[test]
+    fn a_feed_stops_once_its_track_is_dropped() {
+        let track = SoundTrack::default();
+        let feed = track.feed();
+        feed.finish();
+        let waiting = std::thread::spawn(move || feed.wanted());
+        drop(track);
+        assert_eq!(waiting.join().unwrap(), None);
     }
 }

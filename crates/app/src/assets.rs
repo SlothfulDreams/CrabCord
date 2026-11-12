@@ -21,6 +21,7 @@ gpui_kit::assets::icon_assets!(
         HeadphoneOff,
         Headphones,
         Image,
+        Loader,
         LogOut,
         Maximize,
         Megaphone,
