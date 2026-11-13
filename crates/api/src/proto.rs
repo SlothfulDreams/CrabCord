@@ -117,6 +117,39 @@ pub fn encode_status_update(status: &str, custom: Option<&CustomStatus>) -> Stri
     base64::engine::general_purpose::STANDARD.encode(settings)
 }
 
+/// Encodes the order of your servers and folders, every one of them, for
+/// `PATCH /users/@me/settings-proto/1`.
+pub fn encode_folders_update(folders: &[GuildFolder]) -> String {
+    let wrapped_varint = |value: u64| {
+        let mut out = Vec::new();
+        write_varint_field(1, value, &mut out);
+        out
+    };
+    let mut list = Vec::new();
+    for folder in folders {
+        let mut message = Vec::new();
+        let packed: Vec<u8> = folder
+            .guild_ids
+            .iter()
+            .flat_map(|id| id.0.to_le_bytes())
+            .collect();
+        write_bytes(1, &packed, &mut message);
+        if let Some(id) = folder.id {
+            write_bytes(2, &wrapped_varint(id as u64), &mut message);
+        }
+        if let Some(name) = &folder.name {
+            write_bytes(3, &string_wrapper(name), &mut message);
+        }
+        if let Some(color) = folder.color {
+            write_bytes(4, &wrapped_varint(u64::from(color)), &mut message);
+        }
+        write_bytes(1, &message, &mut list);
+    }
+    let mut settings = Vec::new();
+    write_bytes(14, &list, &mut settings);
+    base64::engine::general_purpose::STANDARD.encode(settings)
+}
+
 /// Encodes a partial settings update with the Privacy & Safety choices
 /// that are set, for `PATCH /users/@me/settings-proto/1`.
 pub fn encode_privacy_update(privacy: &Privacy) -> String {
@@ -375,6 +408,29 @@ impl<'a> Iterator for Reader<'a> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn server_order_round_trips() {
+        let folders = vec![
+            GuildFolder {
+                id: None,
+                name: None,
+                color: None,
+                guild_ids: vec![Snowflake(5)],
+            },
+            GuildFolder {
+                id: Some(77),
+                name: Some("Games".into()),
+                color: Some(0x00ff00),
+                guild_ids: vec![Snowflake(1), Snowflake(2)],
+            },
+        ];
+        let encoded = encode_folders_update(&folders);
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .unwrap();
+        assert_eq!(UserSettings::decode(&bytes).unwrap().guild_folders, folders);
+    }
+
     use super::*;
 
     fn varint(mut v: u64, out: &mut Vec<u8>) {

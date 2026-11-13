@@ -1637,6 +1637,26 @@ impl Client {
         .await
     }
 
+    /// Moves channels: each gets its new position and category.
+    pub async fn arrange_channels(
+        &self,
+        guild: Snowflake,
+        arrangement: &[(Snowflake, i32, Option<Snowflake>)],
+    ) -> Result<()> {
+        let body: Vec<serde_json::Value> = arrangement
+            .iter()
+            .map(|(id, position, parent)| {
+                serde_json::json!({ "id": id, "position": position, "parent_id": parent })
+            })
+            .collect();
+        self.send_json_discard(
+            Method::PATCH,
+            &format!("/guilds/{guild}/channels"),
+            serde_json::Value::Array(body),
+        )
+        .await
+    }
+
     /// Mutes or deafens a member for everyone in the server's voice
     /// channels, or moves them to `channel` (out of voice with `None`).
     pub async fn moderate_voice(

@@ -11,6 +11,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use super::dragging::{self, Dragged};
 use super::menus::MenuFor;
 use crate::session::{Session, SessionEvent};
 use crate::theme::{hex, palette};
@@ -358,6 +359,20 @@ impl RailView {
                 }
                 cx.notify();
             }))
+            .on_drag(Dragged::Guild(id), dragging::label(item.name.clone()))
+            .drag_over::<Dragged>(|style, _, _, _| style.border_t_2().border_color(palette.accent))
+            .on_drop({
+                let session = self.session.clone();
+                move |dragged: &Dragged, _, cx| match *dragged {
+                    Dragged::Guild(guild) => {
+                        session.update(cx, |s, cx| s.move_guild(guild, id, cx));
+                    }
+                    Dragged::Folder(folder) => {
+                        session.update(cx, |s, cx| s.move_folder(folder, id, cx));
+                    }
+                    Dragged::Channel(_) => {}
+                }
+            })
             .context_menu({
                 let menu = menu.clone();
                 move |popup, window, cx| menu(popup, id, window, cx)
@@ -437,6 +452,7 @@ impl RailView {
                                     .text_xs()
                             }))
                     };
+                    let label_for_drag = label.clone();
                     // Folders are always rounded squares, like Discord's.
                     let header = rail_button(
                         ElementId::Name(format!("folder-{folder_id}").into()),
@@ -449,7 +465,26 @@ impl RailView {
                         },
                         face,
                         move |window, cx| toggle(folder_id, window, cx),
-                    );
+                    )
+                    .on_drag(Dragged::Folder(folder_id), dragging::label(label_for_drag))
+                    .drag_over::<Dragged>(|style, _, _, _| {
+                        style.border_t_2().border_color(palette.accent)
+                    })
+                    .on_drop({
+                        // Before the folder is before its first server.
+                        let (session, first) = (self.session.clone(), items[0].id);
+                        move |dragged: &Dragged, _, cx| match *dragged {
+                            Dragged::Guild(guild) => {
+                                session.update(cx, |s, cx| {
+                                    s.move_guild_before_folder(guild, folder_id, cx);
+                                });
+                            }
+                            Dragged::Folder(folder) => {
+                                session.update(cx, |s, cx| s.move_folder(folder, first, cx));
+                            }
+                            Dragged::Channel(_) => {}
+                        }
+                    });
                     if is_expanded {
                         children.push(
                             div()

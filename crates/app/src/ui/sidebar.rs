@@ -15,6 +15,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::avatar::avatar;
+use super::dragging::{self, Dragged};
 use super::menus::MenuFor;
 use crate::session::{Session, SessionEvent};
 use crate::theme::palette;
@@ -54,6 +55,30 @@ fn sidebar_header(content: impl IntoElement) -> Div {
         .child(content)
 }
 
+/// Lets a channel row (or category header) be dragged onto another, when
+/// you may arrange the server's channels.
+fn arrangeable(
+    row: Stateful<Div>,
+    id: Snowflake,
+    name: Option<String>,
+    arrange: Option<&ArrangeChannels>,
+) -> Stateful<Div> {
+    let Some(arrange) = arrange.cloned() else {
+        return row;
+    };
+    let accent = palette().accent;
+    row.on_drag(
+        Dragged::Channel(id),
+        dragging::label(name.unwrap_or_default()),
+    )
+    .drag_over::<Dragged>(move |style, _, _, _| style.border_t_2().border_color(accent))
+    .on_drop(move |dragged: &Dragged, _, cx| {
+        if let Dragged::Channel(channel) = *dragged {
+            arrange(channel, id, cx);
+        }
+    })
+}
+
 /// Callbacks for the guild channel list.
 pub struct ChannelListHandlers {
     pub on_select: SelectChannel,
@@ -63,7 +88,12 @@ pub struct ChannelListHandlers {
     pub guild_menu: MenuFor,
     /// For someone in one of the server's calls.
     pub voice_menu: MenuFor,
+    /// Moves a channel before another, when you may arrange them.
+    pub arrange: Option<ArrangeChannels>,
 }
+
+/// Moves the dragged channel before the one it's dropped on.
+pub type ArrangeChannels = std::rc::Rc<dyn Fn(Snowflake, Snowflake, &mut App)>;
 
 pub fn render_guild_sidebar(
     store: &Store,
@@ -79,6 +109,7 @@ pub fn render_guild_sidebar(
         menu,
         guild_menu,
         voice_menu,
+        arrange,
     } = handlers;
     let palette = palette();
     let Some(guild) = store.guilds.get(&guild_id) else {
@@ -136,6 +167,7 @@ pub fn render_guild_sidebar(
                     )
                     .child(category.name.clone().unwrap_or_default().to_uppercase())
                     .on_click(move |_, window, cx| toggle(id, window, cx))
+                    .map(|s| arrangeable(s, id, category.name.clone(), arrange.as_ref()))
                     .into_any_element(),
             );
             if is_collapsed {
@@ -145,15 +177,31 @@ pub fn render_guild_sidebar(
                     .iter()
                     .filter(|c| Some(c.id) == selected || store.is_unread(c.id))
                 {
-                    rows.push(channel_row(store, channel, selected, &on_select, &menu));
+                    rows.push(channel_row(
+                        store,
+                        channel,
+                        selected,
+                        &on_select,
+                        &menu,
+                        arrange.as_ref(),
+                    ));
                 }
                 continue;
             }
         }
         for channel in group.channels {
-            rows.push(channel_row(store, channel, selected, &on_select, &menu));
+            rows.push(channel_row(
+                store,
+                channel,
+                selected,
+                &on_select,
+                &menu,
+                arrange.as_ref(),
+            ));
             for thread in store.threads_of(channel.id) {
-                rows.push(channel_row(store, thread, selected, &on_select, &menu));
+                rows.push(channel_row(
+                    store, thread, selected, &on_select, &menu, None,
+                ));
             }
             if channel.kind.is_voice() {
                 for state in store.voice_members(channel.id) {
@@ -293,6 +341,15 @@ impl Render for SidebarView {
                     menu: handlers.menu.clone(),
                     guild_menu: handlers.guild_menu.clone(),
                     voice_menu: super::menus::voice_user_menu(self.session.clone(), guild),
+                    arrange: store
+                        .guild_permissions(guild)
+                        .contains(crabcord_api::Permissions::MANAGE_CHANNELS)
+                        .then(|| {
+                            let session = self.session.clone();
+                            std::rc::Rc::new(move |channel, before, cx: &mut App| {
+                                session.update(cx, |s, cx| s.move_channel(channel, before, cx));
+                            }) as ArrangeChannels
+                        }),
                 },
                 &self.speaking,
             ),
@@ -317,6 +374,7 @@ fn channel_row(
     selected: Option<Snowflake>,
     on_select: &SelectChannel,
     menu: &MenuFor,
+    arrange: Option<&ArrangeChannels>,
 ) -> AnyElement {
     let palette = palette();
     let id = channel.id;
@@ -375,6 +433,7 @@ fn channel_row(
         )
         .when(mentions > 0, |s| s.child(mention_badge(mentions)))
         .on_click(move |_, window, cx| on_select(id, window, cx))
+        .map(|s| arrangeable(s, id, channel.name.clone(), arrange))
         .context_menu({
             let menu = menu.clone();
             move |popup, window, cx| menu(popup, id, window, cx)

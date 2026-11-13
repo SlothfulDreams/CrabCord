@@ -2247,6 +2247,56 @@ impl Session {
         cx.emit(SessionEvent::OpenServerSettings(guild));
     }
 
+    /// Moves a server before `before` in the rail, and has Discord keep it.
+    pub fn move_guild(&mut self, guild: Snowflake, before: Snowflake, cx: &mut Context<Self>) {
+        if let Some(folders) = self.store.move_guild(guild, before) {
+            self.save_rail(&folders, cx);
+        }
+    }
+
+    /// Moves a server out to just before `folder` in the rail.
+    pub fn move_guild_before_folder(
+        &mut self,
+        guild: Snowflake,
+        folder: i64,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(folders) = self.store.move_guild_before_folder(guild, folder) {
+            self.save_rail(&folders, cx);
+        }
+    }
+
+    /// Moves a folder before the server `before` in the rail.
+    pub fn move_folder(&mut self, folder: i64, before: Snowflake, cx: &mut Context<Self>) {
+        if let Some(folders) = self.store.move_folder(folder, before) {
+            self.save_rail(&folders, cx);
+        }
+    }
+
+    fn save_rail(&mut self, folders: &[crabcord_api::proto::GuildFolder], cx: &mut Context<Self>) {
+        cx.emit(SessionEvent::Changed(Change::Guilds));
+        cx.notify();
+        let body = crabcord_api::proto::encode_folders_update(folders);
+        self.fire(cx, |client| async move {
+            client.patch_settings_proto(body).await
+        });
+    }
+
+    /// Moves a channel (or category) before another in the channel list.
+    pub fn move_channel(&mut self, channel: Snowflake, before: Snowflake, cx: &mut Context<Self>) {
+        let Some(guild) = self.store.channels.get(&channel).and_then(|c| c.guild_id) else {
+            return;
+        };
+        let Some(arrangement) = self.store.move_channel(channel, before) else {
+            return;
+        };
+        cx.emit(SessionEvent::Changed(Change::Channels(Some(guild))));
+        cx.notify();
+        self.fire(cx, |client| async move {
+            client.arrange_channels(guild, &arrangement).await
+        });
+    }
+
     /// Sends `user` an invite to `guild` in a DM.
     pub fn invite_user(&mut self, guild: Snowflake, user: Snowflake, cx: &mut Context<Self>) {
         let channel = self

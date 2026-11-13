@@ -463,3 +463,106 @@ fn send_targets_list_dms_then_channels_you_can_post_in() {
     let targets: Vec<Snowflake> = store.send_targets().iter().map(|c| c.id).collect();
     assert_eq!(targets, [Snowflake(20), Snowflake(12), Snowflake(11)]);
 }
+
+#[test]
+fn servers_move_before_one_another_and_into_folders() {
+    use crabcord_api::proto::{GuildFolder, UserSettings};
+    let mut store = ready_store();
+    for id in ["30", "40"] {
+        store.apply(event(
+            "GUILD_CREATE",
+            &format!(
+                r#"{{"id": "{id}", "properties": {{"id": "{id}", "name": "G", "owner_id": "1"}}}}"#
+            ),
+        ));
+    }
+    store.settings = UserSettings {
+        guild_folders: vec![GuildFolder {
+            id: Some(5),
+            name: None,
+            color: None,
+            guild_ids: vec![Snowflake(10), Snowflake(30)],
+        }],
+        ..Default::default()
+    };
+    store.apply_guild_order();
+    // 40 alone, then the folder of 10 and 30.
+    assert_eq!(
+        store.guild_order,
+        [Snowflake(40), Snowflake(10), Snowflake(30)]
+    );
+
+    // Onto a server in the folder: it joins the folder.
+    store.move_guild(Snowflake(40), Snowflake(30)).unwrap();
+    assert_eq!(
+        store.guild_order,
+        [Snowflake(10), Snowflake(40), Snowflake(30)]
+    );
+    assert_eq!(store.settings.guild_folders.len(), 1);
+
+    // Within the folder.
+    let folders = store.move_guild(Snowflake(40), Snowflake(10)).unwrap();
+    assert_eq!(folders.len(), 1, "still the one folder");
+    // Onto a loose server: it leaves the folder.
+    store.apply(event(
+        "GUILD_CREATE",
+        r#"{"id": "50", "properties": {"id": "50", "name": "G", "owner_id": "1"}}"#,
+    ));
+    let folders = store.move_guild(Snowflake(30), Snowflake(50)).unwrap();
+    assert_eq!(folders[0].guild_ids, [Snowflake(30)]);
+    assert_eq!(folders[0].id, None);
+    assert_eq!(folders[1].guild_ids, [Snowflake(50)]);
+    assert_eq!(folders[2].guild_ids, [Snowflake(40), Snowflake(10)]);
+}
+
+#[test]
+fn a_folder_moves_as_a_whole() {
+    use crabcord_api::proto::{GuildFolder, UserSettings};
+    let mut store = ready_store();
+    store.apply(event(
+        "GUILD_CREATE",
+        r#"{"id": "30", "properties": {"id": "30", "name": "G", "owner_id": "1"}}"#,
+    ));
+    store.settings = UserSettings {
+        guild_folders: vec![
+            GuildFolder {
+                guild_ids: vec![Snowflake(30)],
+                ..Default::default()
+            },
+            GuildFolder {
+                id: Some(5),
+                guild_ids: vec![Snowflake(10)],
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    store.apply_guild_order();
+    store.guild_order = vec![Snowflake(30), Snowflake(10)];
+    let folders = store.move_folder(5, Snowflake(30)).unwrap();
+    assert_eq!(folders[0].id, Some(5));
+    assert_eq!(store.guild_order, [Snowflake(10), Snowflake(30)]);
+
+    // A server dropped on the folder goes before it, not into it.
+    let folders = store.move_guild_before_folder(Snowflake(30), 5).unwrap();
+    assert_eq!(folders[0].guild_ids, [Snowflake(30)]);
+    assert_eq!(folders[1].id, Some(5));
+}
+
+#[test]
+fn a_channel_moves_before_another_in_its_category() {
+    let mut store = ready_store();
+    // Text channels in category 15: rules (0), general (1); secret is hidden.
+    let moved = store.move_channel(Snowflake(11), Snowflake(12)).unwrap();
+    let order: Vec<Snowflake> = moved.iter().map(|(id, _, _)| *id).collect();
+    assert_eq!(order[..2], [Snowflake(11), Snowflake(12)]);
+    assert!(
+        moved
+            .iter()
+            .all(|(_, _, parent)| *parent == Some(Snowflake(15)))
+    );
+    assert_eq!(store.channels[&Snowflake(11)].position, 0);
+    assert_eq!(store.channels[&Snowflake(12)].position, 1);
+    // A channel can't go among the categories.
+    assert!(store.move_channel(Snowflake(11), Snowflake(15)).is_none());
+}

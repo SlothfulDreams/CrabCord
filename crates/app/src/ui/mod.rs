@@ -8,6 +8,7 @@ mod channel_permissions;
 mod chat;
 mod components;
 mod discovery;
+mod dragging;
 mod embeds;
 mod emoji_picker;
 mod forum;
