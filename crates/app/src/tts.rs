@@ -1,38 +1,59 @@
-//! Reads text-to-speech messages aloud with the system's own voice:
+//! Reads messages aloud with the system's own voice, one at a time:
 //! speech-dispatcher or eSpeak on Linux, `say` on macOS and the speech
 //! synthesizer on Windows.
 
 use std::io::{ErrorKind, Write as _};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
+use std::sync::mpsc::{SyncSender, TrySendError};
 
 /// The longest message read out, like Discord's own cut-off.
 const MAX_CHARS: usize = 300;
 
-/// Speaks `text` in the background; if no speech program is installed it's
-/// skipped with a warning.
+/// How many messages wait their turn to be read; more than that, while
+/// a busy channel outpaces the voice, are skipped.
+const MAX_WAITING: usize = 5;
+
+/// Speaks `text` in the background, after whatever is being read already;
+/// if no speech program is installed it's skipped with a warning.
 pub fn speak(text: &str) {
+    static READER: OnceLock<Option<SyncSender<String>>> = OnceLock::new();
+    let reader = READER.get_or_init(|| {
+        let (sender, texts) = std::sync::mpsc::sync_channel::<String>(MAX_WAITING);
+        std::thread::Builder::new()
+            .name("crabcord-tts".into())
+            .spawn(move || texts.into_iter().for_each(|text| say(&text)))
+            .inspect_err(|err| tracing::warn!("couldn't start text-to-speech: {err}"))
+            .ok()
+            .map(|_| sender)
+    });
     let text: String = text.chars().take(MAX_CHARS).collect();
-    std::thread::spawn(move || {
-        for mut command in commands(&text) {
-            let program = command.get_program().to_string_lossy().into_owned();
-            match command.stdin(Stdio::piped()).stdout(Stdio::null()).spawn() {
-                Ok(mut child) => {
-                    // Windows reads the text from standard input.
-                    if let Some(mut stdin) = child.stdin.take() {
-                        stdin.write_all(text.as_bytes()).ok();
-                    }
-                    child.wait().ok();
-                    return;
+    if let Some(Err(TrySendError::Full(_))) = reader.as_ref().map(|r| r.try_send(text)) {
+        tracing::debug!("too many messages to read aloud; skipping one");
+    }
+}
+
+/// Reads `text` aloud and returns once it has been.
+fn say(text: &str) {
+    for mut command in commands(text) {
+        let program = command.get_program().to_string_lossy().into_owned();
+        match command.stdin(Stdio::piped()).stdout(Stdio::null()).spawn() {
+            Ok(mut child) => {
+                // Windows reads the text from standard input.
+                if let Some(mut stdin) = child.stdin.take() {
+                    stdin.write_all(text.as_bytes()).ok();
                 }
-                Err(err) if err.kind() == ErrorKind::NotFound => continue,
-                Err(err) => {
-                    tracing::warn!("couldn't run {program}: {err}");
-                    return;
-                }
+                child.wait().ok();
+                return;
+            }
+            Err(err) if err.kind() == ErrorKind::NotFound => continue,
+            Err(err) => {
+                tracing::warn!("couldn't run {program}: {err}");
+                return;
             }
         }
-        tracing::warn!("no text-to-speech program found");
-    });
+    }
+    tracing::warn!("no text-to-speech program found");
 }
 
 /// The speech programs to try, best first. The text is passed as one

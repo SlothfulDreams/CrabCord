@@ -25,7 +25,7 @@ use crabcord_voice::audio::{AudioConfig, AudioSource};
 use crabcord_voice::sounds::Sound;
 use crabcord_voice::{VideoSource, VoiceConnection, VoiceEvent, VoiceInfo};
 
-use crate::settings::AppSettings;
+use crate::settings::{AppSettings, TtsNotifications};
 use crate::voice::{VoiceCall, VoiceSettings};
 
 mod activity;
@@ -101,10 +101,15 @@ pub enum SessionEvent {
     RecordingTick,
     /// The token stopped working; the user must log in again.
     LoggedOut,
-    /// A text-to-speech message arrived; it's read if its channel is open.
+    /// A message arrived that may be read aloud: if it's a /tts one in
+    /// the open channel, or text-to-speech notifications are on for it.
     Speak {
         channel: Snowflake,
         text: String,
+        /// Sent with /tts.
+        tts: bool,
+        /// It would show a notification.
+        notifies: bool,
     },
     /// An activity asks to access your account; the window asks you, then
     /// answers with [`Session::answer_activity_authorize`].
@@ -471,16 +476,20 @@ impl Session {
                 cx.notify();
             }
             Event::Unknown { name, .. } => tracing::trace!("unhandled event {name}"),
-            Event::MessageCreate(message)
-                if message.tts && message.author.id != self.store.my_id() =>
-            {
-                let author = self.store.author_name(message);
-                let text = crabcord_markdown::plain_text(&message.content);
-                cx.emit(SessionEvent::Speak {
-                    channel: message.channel_id,
-                    text: crate::tts::utterance(&author, &text),
-                });
-                if self.store.should_notify(message) {
+            Event::MessageCreate(message) if message.author.id != self.store.my_id() => {
+                let notifies = self.store.should_notify(message);
+                let reading = AppSettings::get(cx).tts_notifications != TtsNotifications::Never;
+                if message.tts || reading {
+                    let author = self.store.author_name(message);
+                    let text = crabcord_markdown::plain_text(&message.content);
+                    cx.emit(SessionEvent::Speak {
+                        channel: message.channel_id,
+                        text: crate::tts::utterance(&author, &text),
+                        tts: message.tts,
+                        notifies,
+                    });
+                }
+                if notifies {
                     cx.emit(self.describe_notification(message));
                     self.play_ui_sound(Sound::Message, cx);
                 }

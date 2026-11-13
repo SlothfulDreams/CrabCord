@@ -11,7 +11,7 @@ use gpui_kit::*;
 use super::avatar::avatar;
 use crate::actions;
 use crate::session::Session;
-use crate::settings::{AppSettings, ThemeChoice};
+use crate::settings::{AppSettings, ThemeChoice, TtsNotifications};
 use crate::theme::palette;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,6 +182,61 @@ impl SettingsView {
                         let value = *value;
                         AppSettings::update(cx, |settings| on_change(settings, value));
                     }),
+            )
+    }
+
+    /// Which arriving messages are read aloud, as Discord offers.
+    fn tts_notifications_row(&self, cx: &Context<Self>) -> impl IntoElement {
+        let palette = palette();
+        let chosen = AppSettings::get(cx).tts_notifications;
+        let choice = |id: &'static str, label: &'static str, value: TtsNotifications| {
+            Button::new(id)
+                .label(label)
+                .small()
+                .map(|b| {
+                    if chosen == value {
+                        b.primary()
+                    } else {
+                        b.secondary()
+                    }
+                })
+                .on_click(move |_, _, cx| {
+                    AppSettings::update(cx, |s| s.tts_notifications = value);
+                })
+        };
+        div()
+            .py_4()
+            .border_b_1()
+            .border_color(palette.divider)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child("Text-to-speech notifications"),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(palette.text_muted)
+                    .child("Read new messages aloud as they arrive."),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(choice(
+                        "tts-all",
+                        "For all channels",
+                        TtsNotifications::AllChannels,
+                    ))
+                    .child(choice(
+                        "tts-open",
+                        "For the open channel",
+                        TtsNotifications::OpenChannel,
+                    ))
+                    .child(choice("tts-never", "Never", TtsNotifications::Never)),
             )
     }
 
@@ -421,6 +476,7 @@ impl SettingsView {
                 AppSettings::get(cx).tts,
                 |s, v| s.tts = v,
             ))
+            .child(self.tts_notifications_row(cx))
             .child(self.toggle_row(
                 "spellcheck",
                 "Spellcheck",

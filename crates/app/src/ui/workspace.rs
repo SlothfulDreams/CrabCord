@@ -372,12 +372,18 @@ impl Workspace {
             SessionEvent::OpenActivityLink(url) => {
                 super::links::open_masked(url.to_string(), window, cx);
             }
-            SessionEvent::Speak { channel, text } => {
+            SessionEvent::Speak {
+                channel,
+                text,
+                tts,
+                notifies,
+            } => {
                 let settings = AppSettings::get(cx);
                 let open = self
                     .shown_chat()
                     .is_some_and(|chat| chat.read(cx).channel() == *channel);
-                if open && settings.tts && settings.sounds_enabled() {
+                let read = settings.tts_notifications.reads(open, *notifies);
+                if settings.sounds_enabled() && (read || *tts && settings.tts && open) {
                     crate::tts::speak(text);
                 }
             }

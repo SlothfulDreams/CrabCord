@@ -151,6 +151,32 @@ pub enum InputMode {
     PushToTalk,
 }
 
+/// Which messages are read aloud as they arrive, besides /tts ones: like
+/// Discord's text-to-speech notifications.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TtsNotifications {
+    #[default]
+    Never,
+    /// Every message in the channel you have open.
+    OpenChannel,
+    /// Every message you'd be notified about, wherever it is, and every
+    /// message in the channel you have open.
+    AllChannels,
+}
+
+impl TtsNotifications {
+    /// Whether a message is read: one in the open channel if `open`, and
+    /// one that would show a notification if `notifies`.
+    pub fn reads(self, open: bool, notifies: bool) -> bool {
+        match self {
+            Self::Never => false,
+            Self::OpenChannel => open,
+            Self::AllChannels => open || notifies,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
@@ -185,6 +211,7 @@ pub struct AppSettings {
     pub spellcheck: bool,
     /// Read /tts messages aloud in the open channel, and allow sending them.
     pub tts: bool,
+    pub tts_notifications: TtsNotifications,
     pub stream_quality: StreamQuality,
     /// Send what the computer is playing along with a Go Live stream.
     pub stream_audio: bool,
@@ -293,6 +320,7 @@ impl Default for AppSettings {
             streamer: StreamerOptions::default(),
             spellcheck: true,
             tts: true,
+            tts_notifications: TtsNotifications::Never,
             stream_quality: StreamQuality::default(),
             stream_audio: true,
             background_blur: false,
@@ -389,7 +417,18 @@ impl AppSettings {
 
 #[cfg(test)]
 mod tests {
-    use super::AppSettings;
+    use super::{AppSettings, TtsNotifications};
+
+    #[test]
+    fn tts_notifications_read_what_each_choice_says() {
+        let read = |choice: TtsNotifications| {
+            [(true, false), (false, true), (false, false)]
+                .map(|(open, notifies)| choice.reads(open, notifies))
+        };
+        assert_eq!(read(TtsNotifications::Never), [false, false, false]);
+        assert_eq!(read(TtsNotifications::OpenChannel), [true, false, false]);
+        assert_eq!(read(TtsNotifications::AllChannels), [true, true, false]);
+    }
 
     #[test]
     fn missing_fields_use_defaults() {
