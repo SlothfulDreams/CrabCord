@@ -1306,6 +1306,27 @@ impl Client {
         .await
     }
 
+    /// Publishes a message in an announcement channel to the servers
+    /// following it.
+    pub async fn crosspost(&self, channel: Snowflake, message: Snowflake) -> Result<()> {
+        self.send_json_discard(
+            Method::POST,
+            &format!("/channels/{channel}/messages/{message}/crosspost"),
+            serde_json::json!({}),
+        )
+        .await
+    }
+
+    /// Has an announcement channel's published messages posted in `target`.
+    pub async fn follow_channel(&self, channel: Snowflake, target: Snowflake) -> Result<()> {
+        self.send_json_discard(
+            Method::POST,
+            &format!("/channels/{channel}/followers"),
+            serde_json::json!({ "webhook_channel_id": target }),
+        )
+        .await
+    }
+
     pub async fn trigger_typing(&self, channel: Snowflake) -> Result<()> {
         self.send_empty(Method::POST, &format!("/channels/{channel}/typing"))
             .await

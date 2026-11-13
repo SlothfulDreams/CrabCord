@@ -2247,6 +2247,44 @@ impl Session {
         cx.emit(SessionEvent::OpenServerSettings(guild));
     }
 
+    /// Publishes an announcement to the servers following its channel.
+    pub fn publish(&mut self, channel: Snowflake, message: Snowflake, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        cx.spawn(async move |this, cx| {
+            let published = on_tokio(async move { client.crosspost(channel, message).await }).await;
+            this.update(cx, |_, cx| {
+                if Self::report(published, cx).is_some() {
+                    cx.emit(SessionEvent::Notice("Published".into()));
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Has an announcement channel's posts appear in `target` too.
+    pub fn follow_channel(
+        &mut self,
+        channel: Snowflake,
+        target: Snowflake,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        cx.spawn(async move |this, cx| {
+            let followed =
+                on_tokio(async move { client.follow_channel(channel, target).await }).await;
+            this.update(cx, |_, cx| {
+                if Self::report(followed, cx).is_some() {
+                    cx.emit(SessionEvent::Notice(
+                        "Following; new posts will show up there".into(),
+                    ));
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Moves a server before `before` in the rail, and has Discord keep it.
     pub fn move_guild(&mut self, guild: Snowflake, before: Snowflake, cx: &mut Context<Self>) {
         if let Some(folders) = self.store.move_guild(guild, before) {

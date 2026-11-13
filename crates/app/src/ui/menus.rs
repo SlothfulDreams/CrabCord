@@ -88,6 +88,12 @@ pub fn channel_menu(session: Entity<Session>) -> MenuFor {
                     }),
                 );
         }
+        if channel.kind == ChannelType::GuildAnnouncement {
+            let session = session.clone();
+            menu = menu.item(PopupMenuItem::new("Follow").on_click(move |_, window, cx| {
+                super::user_actions::open_follow(session.clone(), channel_id, window, cx);
+            }));
+        }
         if let Some(guild) = guild.filter(|_| {
             channel.kind == ChannelType::GuildCategory
                 && permissions.contains(Permissions::MANAGE_CHANNELS)

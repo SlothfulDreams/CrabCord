@@ -2388,6 +2388,19 @@ impl ChatView {
                     view.start_edit(id, window, cx);
                 }));
             }
+            let announcement = store
+                .channels
+                .get(&channel)
+                .is_some_and(|c| c.kind == ChannelType::GuildAnnouncement);
+            let published = message.flags & Message::FLAG_CROSSPOSTED != 0;
+            let may_publish = (own && permissions.contains(Permissions::SEND_MESSAGES))
+                || permissions.contains(Permissions::MANAGE_MESSAGES);
+            if announcement && !published && message.kind.is_regular() && may_publish {
+                menu = menu.item(action("Publish", |view, _, cx, id| {
+                    let channel = view.channel;
+                    view.session.update(cx, |s, cx| s.publish(channel, id, cx));
+                }));
+            }
             if can_pin {
                 let label = if pinned {
                     "Unpin Message"

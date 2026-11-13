@@ -266,3 +266,63 @@ pub fn open_move(
         )
     });
 }
+
+/// Your servers' text channels that can take an announcement channel's
+/// posts (where you may manage webhooks), to follow it into one.
+pub fn open_follow(
+    session: Entity<Session>,
+    channel: Snowflake,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let store = &session.read(cx).store;
+        let rows = store
+            .guilds_in_order()
+            .flat_map(|guild| {
+                store
+                    .channel_groups(guild.id())
+                    .into_iter()
+                    .flat_map(|group| group.channels)
+                    .filter(|c| c.kind == crabcord_api::models::ChannelType::GuildText)
+                    .filter(|c| {
+                        store
+                            .permissions_in(c.id)
+                            .contains(Permissions::MANAGE_WEBHOOKS)
+                    })
+                    .map(move |c| (guild.properties.name.clone(), c))
+            })
+            .map(|(server, target)| {
+                let (session, target_id) = (session.clone(), target.id);
+                Button::new(SharedString::from(format!("follow-{target_id}")))
+                    .ghost()
+                    .w_full()
+                    .label(format!(
+                        "{server} — #{}",
+                        target.name.clone().unwrap_or_default()
+                    ))
+                    .on_click(move |_, window, cx| {
+                        session.update(cx, |s, cx| s.follow_channel(channel, target_id, cx));
+                        window.close_dialog(cx);
+                    })
+            })
+            .collect::<Vec<_>>();
+        let empty = rows.is_empty().then(|| {
+            div()
+                .text_sm()
+                .text_color(palette().text_muted)
+                .child("None of your servers has a channel you can follow it into.")
+        });
+        dialog.w(px(420.)).title("Follow").child(
+            div()
+                .id("follow-targets")
+                .max_h(px(420.))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .children(rows)
+                .children(empty),
+        )
+    });
+}
