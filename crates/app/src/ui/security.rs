@@ -21,7 +21,7 @@ use gpui_kit::*;
 use crate::session::{Session, SessionEvent, on_tokio};
 use crate::theme::palette;
 
-type Request<T> = Arc<
+pub(super) type Request<T> = Arc<
     dyn Fn(Client, Option<String>) -> Pin<Box<dyn Future<Output = crabcord_api::Result<T>> + Send>>
         + Send
         + Sync,

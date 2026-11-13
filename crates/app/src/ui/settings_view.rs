@@ -19,26 +19,34 @@ pub enum Section {
     Account,
     Profiles,
     Privacy,
+    Devices,
+    AuthorizedApps,
     Connections,
+    ActivityPrivacy,
     StreamerMode,
     Appearance,
     Notifications,
     Voice,
     Keybinds,
+    Language,
     Advanced,
 }
 
 impl Section {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 14] = [
         Self::Account,
         Self::Profiles,
         Self::Privacy,
+        Self::Devices,
+        Self::AuthorizedApps,
         Self::Connections,
+        Self::ActivityPrivacy,
         Self::StreamerMode,
         Self::Appearance,
         Self::Notifications,
         Self::Voice,
         Self::Keybinds,
+        Self::Language,
         Self::Advanced,
     ];
 
@@ -47,7 +55,11 @@ impl Section {
             Self::Account => "My Account",
             Self::Profiles => "Profiles",
             Self::Privacy => "Privacy & Safety",
+            Self::Devices => "Devices",
+            Self::AuthorizedApps => "Authorized Apps",
             Self::Connections => "Connections",
+            Self::ActivityPrivacy => "Activity Privacy",
+            Self::Language => "Language",
             Self::StreamerMode => "Streamer Mode",
             Self::Appearance => "Appearance",
             Self::Notifications => "Notifications",
@@ -71,6 +83,10 @@ pub struct SettingsView {
     profile_editor: Option<Entity<super::profile_editor::ProfileEditor>>,
     /// Made the first time the Connections page opens.
     connections: Option<Entity<super::account_pages::ConnectionsView>>,
+    /// Made each time the Devices page opens, so the list is fresh.
+    devices: Option<Entity<super::account_access::DevicesView>>,
+    /// Made each time the Authorized Apps page opens.
+    authorized_apps: Option<Entity<super::account_access::AuthorizedAppsView>>,
     /// The shortcut being recorded: its action, and the key catcher that
     /// stops the keys from doing anything else meanwhile.
     recording: Option<(Box<dyn Action>, Subscription)>,
@@ -102,6 +118,8 @@ impl SettingsView {
             voice_panel,
             profile_editor: None,
             connections: None,
+            devices: None,
+            authorized_apps: None,
             recording: None,
         }
     }
@@ -959,6 +977,15 @@ impl Render for SettingsView {
             self.connections =
                 Some(cx.new(|cx| super::account_pages::ConnectionsView::new(session, cx)));
         }
+        if self.section == Section::Devices && self.devices.is_none() {
+            let session = self.session.clone();
+            self.devices = Some(cx.new(|cx| super::account_access::DevicesView::new(session, cx)));
+        }
+        if self.section == Section::AuthorizedApps && self.authorized_apps.is_none() {
+            let session = self.session.clone();
+            self.authorized_apps =
+                Some(cx.new(|cx| super::account_access::AuthorizedAppsView::new(session, cx)));
+        }
         if self.section == Section::Profiles && self.profile_editor.is_none() {
             let session = self.session.clone();
             self.profile_editor =
@@ -983,6 +1010,8 @@ impl Render for SettingsView {
                 .child(section.label())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.section = section;
+                    this.devices = None;
+                    this.authorized_apps = None;
                     cx.notify();
                 }))
         });
@@ -992,6 +1021,16 @@ impl Render for SettingsView {
                 &self.session,
                 self.session.read(cx).store.settings.privacy,
             ),
+            Section::Devices => match &self.devices {
+                Some(view) => view.clone().into_any_element(),
+                None => div().into_any_element(),
+            },
+            Section::AuthorizedApps => match &self.authorized_apps {
+                Some(view) => view.clone().into_any_element(),
+                None => div().into_any_element(),
+            },
+            Section::ActivityPrivacy => super::account_access::activity_privacy(&self.session, cx),
+            Section::Language => super::account_access::language(&self.session, cx),
             Section::Connections => match &self.connections {
                 Some(view) => view.clone().into_any_element(),
                 None => div().into_any_element(),

@@ -14,6 +14,12 @@ pub struct UserSettings {
     pub status: Option<String>,
     pub custom_status: Option<CustomStatus>,
     pub privacy: Privacy,
+    /// Whether the game you're playing shows on your profile; None is
+    /// Discord's default, yes.
+    pub show_current_game: Option<bool>,
+    /// The language Discord speaks to you in: emails, Discovery and app
+    /// commands.
+    pub locale: Option<String>,
 }
 
 /// The Privacy & Safety choices kept in the settings protobuf. Each is
@@ -82,6 +88,15 @@ impl UserSettings {
                 (6, Value::Bytes(text)) => decode_text_and_images(text, &mut settings.privacy)?,
                 (8, Value::Bytes(privacy)) => decode_privacy(privacy, &mut settings.privacy)?,
                 (11, Value::Bytes(status)) => decode_status(status, &mut settings)?,
+                (12, Value::Bytes(localization)) => {
+                    settings.locale =
+                        Reader(localization)
+                            .flatten()
+                            .find_map(|f| match (f.number, f.value) {
+                                (1, Value::Bytes(wrapper)) => wrapped_string(wrapper),
+                                _ => None,
+                            });
+                }
                 (14, Value::Bytes(folders)) => settings.guild_folders = decode_folders(folders)?,
                 _ => {}
             }
@@ -114,6 +129,28 @@ pub fn encode_status_update(status: &str, custom: Option<&CustomStatus>) -> Stri
     }
     let mut settings = Vec::new();
     write_bytes(11, &status_settings, &mut settings);
+    base64::engine::general_purpose::STANDARD.encode(settings)
+}
+
+/// Encodes whether your current game shows on your profile, for
+/// `PATCH /users/@me/settings-proto/1`.
+pub fn encode_activity_update(show_current_game: bool) -> String {
+    let mut wrapper = Vec::new();
+    write_varint_field(1, u64::from(show_current_game), &mut wrapper);
+    let mut status = Vec::new();
+    write_bytes(3, &wrapper, &mut status);
+    let mut settings = Vec::new();
+    write_bytes(11, &status, &mut settings);
+    base64::engine::general_purpose::STANDARD.encode(settings)
+}
+
+/// Encodes the language Discord speaks to you in, for
+/// `PATCH /users/@me/settings-proto/1`.
+pub fn encode_locale_update(locale: &str) -> String {
+    let mut localization = Vec::new();
+    write_bytes(1, &string_wrapper(locale), &mut localization);
+    let mut settings = Vec::new();
+    write_bytes(12, &localization, &mut settings);
     base64::engine::general_purpose::STANDARD.encode(settings)
 }
 
@@ -253,6 +290,9 @@ fn decode_status(bytes: &[u8], settings: &mut UserSettings) -> Option<()> {
             (1, Value::Bytes(wrapper)) => settings.status = wrapped_string(wrapper),
             (2, Value::Bytes(custom)) => {
                 settings.custom_status = Some(decode_custom_status(custom)?);
+            }
+            (3, Value::Bytes(wrapper)) => {
+                settings.show_current_game = wrapped_varint(wrapper).map(|v| v != 0);
             }
             _ => {}
         }
@@ -408,6 +448,28 @@ impl<'a> Iterator for Reader<'a> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn activity_and_language_round_trip() {
+        let decode = |encoded: String| {
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(encoded)
+                .unwrap();
+            UserSettings::decode(&bytes).unwrap()
+        };
+        assert_eq!(
+            decode(encode_activity_update(false)).show_current_game,
+            Some(false)
+        );
+        assert_eq!(
+            decode(encode_activity_update(true)).show_current_game,
+            Some(true)
+        );
+        assert_eq!(
+            decode(encode_locale_update("de")).locale.as_deref(),
+            Some("de")
+        );
+    }
+
     #[test]
     fn server_order_round_trips() {
         let folders = vec![

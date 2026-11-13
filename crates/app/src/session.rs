@@ -3189,6 +3189,27 @@ impl Session {
 
     /// Sends the current status, custom status and game activity to the
     /// gateway and mirrors it locally.
+    /// Shows or hides the game you're playing on your profile.
+    pub fn set_show_current_game(&mut self, show: bool, cx: &mut Context<Self>) {
+        self.store.settings.show_current_game = Some(show);
+        self.push_presence(cx);
+        cx.notify();
+        let body = crabcord_api::proto::encode_activity_update(show);
+        self.fire(cx, |client| async move {
+            client.patch_settings_proto(body).await
+        });
+    }
+
+    /// The language Discord speaks to you in.
+    pub fn set_locale(&mut self, locale: String, cx: &mut Context<Self>) {
+        let body = crabcord_api::proto::encode_locale_update(&locale);
+        self.store.settings.locale = Some(locale);
+        cx.notify();
+        self.fire(cx, |client| async move {
+            client.patch_settings_proto(body).await
+        });
+    }
+
     fn push_presence(&mut self, cx: &mut Context<Self>) {
         let status = self.chosen_status();
         let mut activities: Vec<Activity> = self
@@ -3214,7 +3235,9 @@ impl Session {
             .iter()
             .filter_map(|a| serde_json::to_value(a).ok())
             .collect();
-        if let Some((_, game)) = &self.game_activity {
+        // Unless you've chosen not to show what you're playing.
+        let sharing = self.store.settings.show_current_game != Some(false);
+        if let Some((_, game)) = self.game_activity.as_ref().filter(|_| sharing) {
             raw.push(game.clone());
             if let Ok(typed) = serde_json::from_value::<Activity>(game.clone()) {
                 activities.push(typed);

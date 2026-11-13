@@ -669,6 +669,41 @@ impl Client {
         Ok(reply["token"].as_str().unwrap_or_default().to_owned())
     }
 
+    /// The devices signed in to your account.
+    pub async fn auth_sessions(&self) -> Result<Vec<serde_json::Value>> {
+        let reply: serde_json::Value = self.get("/auth/sessions").await?;
+        Ok(reply["user_sessions"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    /// Signs devices out, by their session ID hashes.
+    pub async fn logout_sessions(&self, hashes: &[String], mfa: Option<&str>) -> Result<()> {
+        self.send_with_mfa(
+            Method::POST,
+            "/auth/sessions/logout",
+            serde_json::json!({ "session_id_hashes": hashes }),
+            mfa,
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// The apps you've let into your account.
+    pub async fn authorized_apps(&self) -> Result<Vec<serde_json::Value>> {
+        self.get("/oauth2/tokens").await
+    }
+
+    /// Takes an app's access away.
+    pub async fn deauthorize_app(&self, token: &str) -> Result<()> {
+        self.send_empty(
+            Method::DELETE,
+            &format!("/oauth2/tokens/{}", encode_path(token)),
+        )
+        .await
+    }
+
     /// Texts a two-factor code to your phone for an MFA challenge's
     /// `ticket`; returns the number it went to, mostly hidden.
     pub async fn send_mfa_sms(&self, ticket: &str) -> Result<String> {

@@ -448,6 +448,12 @@ impl Store {
                     if settings.custom_status.is_some() {
                         self.settings.custom_status = settings.custom_status;
                     }
+                    if settings.show_current_game.is_some() {
+                        self.settings.show_current_game = settings.show_current_game;
+                    }
+                    if settings.locale.is_some() {
+                        self.settings.locale = settings.locale;
+                    }
                     self.settings.privacy.merge(settings.privacy);
                 } else {
                     self.settings = settings;
