@@ -2796,6 +2796,11 @@ impl Session {
         self.fire(cx, |client| async move { client.leave_guild(guild).await });
     }
 
+    /// The server's own soundboard sounds, as far as they've arrived.
+    pub fn guild_sounds(&self, guild: Snowflake) -> &[SoundboardSound] {
+        self.guild_sounds.get(&guild).map_or(&[], Vec::as_slice)
+    }
+
     /// Previews a server from Discovery: it's shown once it arrives.
     pub fn preview_guild(&mut self, guild: Snowflake, cx: &mut Context<Self>) {
         let Some(session_id) = self.store.session_id.clone() else {

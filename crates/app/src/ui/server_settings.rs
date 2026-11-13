@@ -18,6 +18,8 @@ use std::rc::Rc;
 use serde_json::Value;
 
 use super::server_pages::{self, EventDraft, OnAction, PageAction};
+
+mod more;
 use crate::session::{Session, on_tokio};
 use crate::settings::AppSettings;
 use crate::theme::{hex, palette};
@@ -39,6 +41,13 @@ enum Section {
     Integrations,
     Events,
     WelcomeScreen,
+    Members,
+    Stickers,
+    Soundboard,
+    Onboarding,
+    Safety,
+    Boost,
+    Vanity,
 }
 
 impl Section {
@@ -55,6 +64,13 @@ impl Section {
             Self::Integrations => "Integrations",
             Self::Events => "Events",
             Self::WelcomeScreen => "Welcome Screen",
+            Self::Members => "Members",
+            Self::Stickers => "Stickers",
+            Self::Soundboard => "Soundboard",
+            Self::Onboarding => "Onboarding",
+            Self::Safety => "Safety Setup",
+            Self::Boost => "Server Boost",
+            Self::Vanity => "Vanity URL",
         }
     }
 
@@ -69,14 +85,26 @@ impl Section {
             Self::AutoMod | Self::Integrations | Self::WelcomeScreen => Permissions::MANAGE_GUILD,
             Self::Webhooks => Permissions::MANAGE_WEBHOOKS,
             Self::Events => Permissions::MANAGE_EVENTS,
+            Self::Members => Permissions::KICK_MEMBERS,
+            Self::Stickers | Self::Soundboard => Permissions::MANAGE_EXPRESSIONS,
+            Self::Onboarding | Self::Safety | Self::Boost | Self::Vanity => {
+                Permissions::MANAGE_GUILD
+            }
         }
     }
 }
 
-const SECTIONS: [Section; 11] = [
+const SECTIONS: [Section; 18] = [
     Section::Overview,
     Section::Roles,
     Section::Emoji,
+    Section::Stickers,
+    Section::Soundboard,
+    Section::Members,
+    Section::Safety,
+    Section::Onboarding,
+    Section::Boost,
+    Section::Vanity,
     Section::WelcomeScreen,
     Section::Integrations,
     Section::Webhooks,
@@ -118,6 +146,10 @@ pub struct ServerSettingsView {
     welcome_description: Entity<InputState>,
     /// Whether the welcome description has been filled in from Discord.
     welcome_filled: bool,
+    member_search: Entity<InputState>,
+    vanity_code: Entity<InputState>,
+    /// Whether the vanity code has been filled in from Discord.
+    vanity_filled: bool,
     focus_handle: FocusHandle,
     _session: Subscription,
 }
@@ -157,6 +189,9 @@ impl ServerSettingsView {
             event_draft,
             welcome_description,
             welcome_filled: false,
+            member_search: cx.new(|cx| InputState::new(window, cx).placeholder("Search members")),
+            vanity_code: cx.new(|cx| InputState::new(window, cx).placeholder("your-server")),
+            vanity_filled: false,
             focus_handle,
         };
         // Through `open`, so a first page that loads its data (Invites or
@@ -170,9 +205,20 @@ impl ServerSettingsView {
     fn sections(&self, cx: &App) -> Vec<Section> {
         let store = &self.session.read(cx).store;
         let permissions = store.guild_permissions(self.guild);
+        let features = store
+            .guilds
+            .get(&self.guild)
+            .map(|g| g.properties.features.clone())
+            .unwrap_or_default();
+        let has = |feature: &str| features.iter().any(|f| f == feature);
         SECTIONS
             .into_iter()
             .filter(|s| permissions.contains(s.permission()))
+            .filter(|s| match s {
+                Section::Onboarding => has("COMMUNITY"),
+                Section::Vanity => has("VANITY_URL"),
+                _ => true,
+            })
             .collect()
     }
 
@@ -185,7 +231,12 @@ impl ServerSettingsView {
             | Section::Roles
             | Section::Emoji
             | Section::Invites
-            | Section::Bans => {}
+            | Section::Bans
+            | Section::Members
+            | Section::Stickers
+            | Section::Soundboard
+            | Section::Safety
+            | Section::Boost => {}
             page if !self.pages.contains_key(&page) => self.load_page(page, cx),
             _ => {}
         }
@@ -205,6 +256,8 @@ impl ServerSettingsView {
                     Section::Webhooks => client.guild_webhooks(guild).await.map(list),
                     Section::Integrations => client.guild_integrations(guild).await.map(list),
                     Section::Events => client.scheduled_events(guild).await.map(list),
+                    Section::Onboarding => client.onboarding(guild).await,
+                    Section::Vanity => client.vanity_url(guild).await,
                     _ => client.welcome_screen(guild).await,
                 }
             })
@@ -314,6 +367,8 @@ impl ServerSettingsView {
             }
             Section::Integrations => server_pages::integrations(&page, &on_action),
             Section::Events => server_pages::events(&page, &self.event_draft, &on_action, cx),
+            Section::Onboarding => self.render_onboarding(&page, cx),
+            Section::Vanity => self.render_vanity(&page, window, cx),
             _ => {
                 if !self.welcome_filled {
                     self.welcome_filled = true;
@@ -378,6 +433,10 @@ impl ServerSettingsView {
                     Ok(()) => match this.section {
                         Section::Invites => this.load_invites(cx),
                         Section::Bans => this.load_bans(cx),
+                        // Pages fetched when opened show what was changed.
+                        section if this.pages.contains_key(&section) => {
+                            this.load_page(section, cx);
+                        }
                         _ => {}
                     },
                     Err(err) => session.update(cx, |_, cx| {
@@ -995,6 +1054,11 @@ impl Render for ServerSettingsView {
             Section::Emoji => self.render_emoji(cx),
             Section::Invites => self.render_invites(cx),
             Section::Bans => self.render_bans(cx),
+            Section::Members => self.render_members(cx),
+            Section::Stickers => self.render_stickers(cx),
+            Section::Soundboard => self.render_soundboard(cx),
+            Section::Safety => self.render_safety(cx),
+            Section::Boost => self.render_boost(cx),
             _ => self.render_page(window, cx),
         };
         div()

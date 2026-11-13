@@ -315,6 +315,26 @@ fn forget_account(account: Snowflake) {
     }
 }
 
+/// Asks for a file; resolves to its bytes and file name, or None if none
+/// was picked.
+pub fn pick_file(
+    prompt: &'static str,
+    cx: &mut App,
+) -> impl std::future::Future<Output = Option<(Vec<u8>, String)>> + use<> {
+    let paths = cx.prompt_for_paths(PathPromptOptions {
+        files: true,
+        directories: false,
+        multiple: false,
+        prompt: Some(prompt.into()),
+    });
+    async move {
+        let path = paths.await.ok()?.ok()??.into_iter().next()?;
+        let bytes = std::fs::read(&path).ok()?;
+        let name = path.file_name()?.to_str()?.to_owned();
+        Some((bytes, name))
+    }
+}
+
 /// Asks for an image file; resolves to it as a data URI, with the file's
 /// name, or None if none was picked.
 pub fn pick_image(

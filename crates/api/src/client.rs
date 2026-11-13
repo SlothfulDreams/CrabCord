@@ -1540,6 +1540,93 @@ impl Client {
     // Server settings, as the web client's Server Settings pages send them.
 
     /// Changes server fields: `name`, `icon` (a data URI) and the like.
+    /// Uploads a sticker: a PNG, APNG, GIF or Lottie file of at most
+    /// 512 KB, with the emoji that describes it as `tags`.
+    pub async fn create_sticker(
+        &self,
+        guild: Snowflake,
+        name: &str,
+        tags: &str,
+        file: Vec<u8>,
+        filename: &str,
+    ) -> Result<()> {
+        let (name, tags, filename) = (name.to_owned(), tags.to_owned(), filename.to_owned());
+        let file = bytes::Bytes::from(file);
+        let form = move || {
+            wreq::multipart::Form::new()
+                .text("name", name.clone())
+                .text("tags", tags.clone())
+                .text("description", String::new())
+                .part(
+                    "file",
+                    wreq::multipart::Part::stream(file.clone()).file_name(filename.clone()),
+                )
+        };
+        self.request_raw(
+            Method::POST,
+            &format!("/guilds/{guild}/stickers"),
+            Body::Multipart(Box::new(form)),
+        )
+        .await
+        .map(drop)
+    }
+
+    pub async fn delete_sticker(&self, guild: Snowflake, sticker: Snowflake) -> Result<()> {
+        self.send_empty(
+            Method::DELETE,
+            &format!("/guilds/{guild}/stickers/{sticker}"),
+        )
+        .await
+    }
+
+    /// Adds a sound to the server's soundboard: an MP3 or Ogg file as a
+    /// data URI, at most 5 seconds and 512 KB.
+    pub async fn create_guild_sound(
+        &self,
+        guild: Snowflake,
+        name: &str,
+        sound: &str,
+    ) -> Result<()> {
+        self.send_json_discard(
+            Method::POST,
+            &format!("/guilds/{guild}/soundboard-sounds"),
+            serde_json::json!({ "name": name, "sound": sound, "volume": 1.0 }),
+        )
+        .await
+    }
+
+    pub async fn delete_guild_sound(&self, guild: Snowflake, sound: Snowflake) -> Result<()> {
+        self.send_empty(
+            Method::DELETE,
+            &format!("/guilds/{guild}/soundboard-sounds/{sound}"),
+        )
+        .await
+    }
+
+    /// Turns a server's onboarding on or off.
+    pub async fn set_onboarding_enabled(&self, guild: Snowflake, on: bool) -> Result<()> {
+        self.send_json_discard(
+            Method::PUT,
+            &format!("/guilds/{guild}/onboarding"),
+            serde_json::json!({ "enabled": on }),
+        )
+        .await
+    }
+
+    /// The server's custom invite link, and how often it's been used.
+    pub async fn vanity_url(&self, guild: Snowflake) -> Result<serde_json::Value> {
+        self.get(&format!("/guilds/{guild}/vanity-url")).await
+    }
+
+    pub async fn set_vanity_url(&self, guild: Snowflake, code: &str) -> Result<()> {
+        self.send_json_discard(
+            Method::PATCH,
+            &format!("/guilds/{guild}/vanity-url"),
+            serde_json::json!({ "code": code }),
+        )
+        .await
+    }
+
     pub async fn update_guild(&self, guild: Snowflake, fields: serde_json::Value) -> Result<()> {
         self.send_json_discard(Method::PATCH, &format!("/guilds/{guild}"), fields)
             .await
