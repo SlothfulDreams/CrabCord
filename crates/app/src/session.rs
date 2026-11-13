@@ -2681,16 +2681,19 @@ impl Session {
         });
     }
 
+    /// Creates a channel of `kind` (0 text, 2 voice, 4 category), in the
+    /// category `parent` if given.
     pub fn create_channel(
         &mut self,
         guild: Snowflake,
         name: String,
-        voice: bool,
+        kind: u8,
+        parent: Option<Snowflake>,
         cx: &mut Context<Self>,
     ) {
         self.fire(cx, move |client| async move {
             client
-                .create_channel(guild, &name, if voice { 2 } else { 0 }, None)
+                .create_channel(guild, &name, kind, parent)
                 .await
                 .map(drop)
         });

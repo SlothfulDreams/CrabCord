@@ -168,6 +168,10 @@ pub fn render_guild_sidebar(
                     .child(category.name.clone().unwrap_or_default().to_uppercase())
                     .on_click(move |_, window, cx| toggle(id, window, cx))
                     .map(|s| arrangeable(s, id, category.name.clone(), arrange.as_ref()))
+                    .context_menu({
+                        let menu = menu.clone();
+                        move |popup, window, cx| menu(popup, id, window, cx)
+                    })
                     .into_any_element(),
             );
             if is_collapsed {

@@ -88,6 +88,25 @@ pub fn channel_menu(session: Entity<Session>) -> MenuFor {
                     }),
                 );
         }
+        if let Some(guild) = guild.filter(|_| {
+            channel.kind == ChannelType::GuildCategory
+                && permissions.contains(Permissions::MANAGE_CHANNELS)
+        }) {
+            let session = session.clone();
+            menu = menu
+                .separator()
+                .item(
+                    PopupMenuItem::new("Create Channel").on_click(move |_, window, cx| {
+                        super::channel_dialogs::open_create_channel(
+                            session.clone(),
+                            guild,
+                            super::channel_dialogs::Creating::Channel(Some(channel_id)),
+                            window,
+                            cx,
+                        );
+                    }),
+                );
+        }
         if guild.is_some() && permissions.contains(Permissions::MANAGE_CHANNELS) {
             let (edit, delete) = (session.clone(), session.clone());
             let name = channel.name.clone().unwrap_or_default();
@@ -268,17 +287,16 @@ pub fn guild_menu(session: Entity<Session>) -> MenuFor {
             );
         }
         if permissions.contains(Permissions::MANAGE_CHANNELS) {
-            let session = session.clone();
-            menu = menu.item(PopupMenuItem::new("Create Channel").on_click(
-                move |_, window, cx| {
-                    super::channel_dialogs::open_create_channel(
-                        session.clone(),
-                        guild_id,
-                        window,
-                        cx,
-                    );
-                },
-            ));
+            use super::channel_dialogs::{Creating, open_create_channel};
+            let create = |label: &'static str, creating: Creating| {
+                let session = session.clone();
+                PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                    open_create_channel(session.clone(), guild_id, creating, window, cx);
+                })
+            };
+            menu = menu
+                .item(create("Create Channel", Creating::Channel(None)))
+                .item(create("Create Category", Creating::Category));
         }
         if developer {
             menu = menu
