@@ -95,7 +95,16 @@ pub fn render_guild_sidebar(
     );
 
     let mut rows: Vec<AnyElement> = Vec::new();
-    for group in store.channel_groups(guild_id) {
+    // With "Hide muted channels" on, only the open one of those shows.
+    let hide_muted = store
+        .guild_settings
+        .get(&Some(guild_id))
+        .is_some_and(|s| s.hide_muted_channels);
+    let hidden = |channel: &Channel| {
+        hide_muted && Some(channel.id) != selected && store.is_channel_muted(channel)
+    };
+    for mut group in store.channel_groups(guild_id) {
+        group.channels.retain(|channel| !hidden(channel));
         if let Some(category) = group.category {
             let id = category.id;
             let is_collapsed = collapsed.contains(&id);

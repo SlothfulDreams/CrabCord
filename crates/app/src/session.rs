@@ -175,6 +175,17 @@ struct PendingInteraction {
     custom_id: String,
 }
 
+/// One change to your notification settings for a server.
+#[derive(Debug, Clone, Copy)]
+pub enum NotificationChange {
+    Level(crabcord_api::models::NotificationLevel),
+    SuppressEveryone(bool),
+    SuppressRoles(bool),
+    HideMutedChannels(bool),
+    /// A channel's own level; `Inherit` follows its category or server.
+    Channel(Snowflake, crabcord_api::models::NotificationLevel),
+}
+
 #[derive(Debug, Clone)]
 pub enum ModerationAction {
     Kick {
@@ -2002,6 +2013,65 @@ impl Session {
             client
                 .update_guild_settings(Some(guild), serde_json::json!({ "muted": muted }))
                 .await
+        });
+    }
+
+    /// Changes your notification settings in `guild` (None for DMs): here
+    /// at once, then on Discord.
+    pub fn change_notifications(
+        &mut self,
+        guild: Option<Snowflake>,
+        change: NotificationChange,
+        cx: &mut Context<Self>,
+    ) {
+        use crabcord_api::models::{ChannelOverride, UserGuildSettings};
+        let settings =
+            self.store
+                .guild_settings
+                .entry(guild)
+                .or_insert_with(|| UserGuildSettings {
+                    guild_id: guild,
+                    ..Default::default()
+                });
+        let body = match change {
+            NotificationChange::Level(level) => {
+                settings.message_notifications = level;
+                serde_json::json!({ "message_notifications": u8::from(level) })
+            }
+            NotificationChange::SuppressEveryone(on) => {
+                settings.suppress_everyone = on;
+                serde_json::json!({ "suppress_everyone": on })
+            }
+            NotificationChange::SuppressRoles(on) => {
+                settings.suppress_roles = on;
+                serde_json::json!({ "suppress_roles": on })
+            }
+            NotificationChange::HideMutedChannels(on) => {
+                settings.hide_muted_channels = on;
+                serde_json::json!({ "hide_muted_channels": on })
+            }
+            NotificationChange::Channel(channel, level) => {
+                match settings
+                    .channel_overrides
+                    .iter_mut()
+                    .find(|o| o.channel_id == channel)
+                {
+                    Some(found) => found.message_notifications = level,
+                    None => settings.channel_overrides.push(ChannelOverride {
+                        channel_id: channel,
+                        message_notifications: level,
+                        ..Default::default()
+                    }),
+                }
+                serde_json::json!({ "channel_overrides": {
+                    channel.to_string(): { "message_notifications": u8::from(level) }
+                } })
+            }
+        };
+        cx.emit(SessionEvent::Changed(Change::Channels(guild)));
+        cx.notify();
+        self.fire(cx, |client| async move {
+            client.update_guild_settings(guild, body).await
         });
     }
 

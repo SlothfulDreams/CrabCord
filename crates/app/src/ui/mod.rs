@@ -26,6 +26,7 @@ mod members;
 mod menus;
 mod modal;
 mod moderation;
+mod notifications;
 mod panel;
 mod poll;
 mod profile;

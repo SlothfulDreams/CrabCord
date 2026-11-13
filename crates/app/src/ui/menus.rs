@@ -58,6 +58,22 @@ pub fn channel_menu(session: Entity<Session>) -> MenuFor {
             )
             .separator()
             .item(copy_item("Copy Link", link));
+        if let Some(guild) = guild.filter(|_| !channel.kind.is_thread()) {
+            let session = session.clone();
+            menu = menu.item(PopupMenuItem::new("Notification Settings").on_click(
+                move |_, window, cx| {
+                    super::notifications::open_notification_settings(
+                        session.clone(),
+                        super::notifications::Notifying::Channel {
+                            guild,
+                            channel: channel_id,
+                        },
+                        window,
+                        cx,
+                    );
+                },
+            ));
+        }
         if developer {
             menu = menu.item(copy_item("Copy Channel ID", channel_id.to_string()));
         }
@@ -189,7 +205,18 @@ pub fn guild_menu(session: Entity<Session>) -> MenuFor {
                 .on_click(move |_, _, cx| {
                     mute_session.update(cx, |s, cx| s.set_guild_muted(guild_id, !muted, cx));
                 }),
-            );
+            )
+            .item({
+                let session = session.clone();
+                PopupMenuItem::new("Notification Settings").on_click(move |_, window, cx| {
+                    super::notifications::open_notification_settings(
+                        session.clone(),
+                        super::notifications::Notifying::Server(guild_id),
+                        window,
+                        cx,
+                    );
+                })
+            });
         if store
             .guild_permissions(guild_id)
             .contains(Permissions::CHANGE_NICKNAME)
