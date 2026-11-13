@@ -2802,6 +2802,7 @@ pub(super) fn image_tile(
     let full = attachment.url.clone();
     let full_width = attachment.width.unwrap_or(800);
     let full_height = attachment.height.unwrap_or(600);
+    let (menu_url, filename) = (attachment.url.clone(), attachment.filename.clone());
     div()
         .id(ElementId::Name(
             format!("attachment-{}", attachment.id).into(),
@@ -2820,6 +2821,7 @@ pub(super) fn image_tile(
                 cx,
             );
         })
+        .context_menu(move |menu, _, _| super::media::image_menu(menu, &menu_url, &filename))
         .into_any_element()
 }
 

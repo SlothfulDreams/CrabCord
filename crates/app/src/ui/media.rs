@@ -278,3 +278,112 @@ mod tests {
         );
     }
 }
+
+/// Save, copy and open for a picture at `url`, named `filename`.
+pub fn image_menu(
+    menu: gpui_kit::component::menu::PopupMenu,
+    url: &str,
+    filename: &str,
+) -> gpui_kit::component::menu::PopupMenu {
+    use gpui_kit::component::menu::PopupMenuItem;
+    let (save_url, copy_url, link, open) = (
+        url.to_owned(),
+        url.to_owned(),
+        url.to_owned(),
+        url.to_owned(),
+    );
+    let filename = filename.to_owned();
+    menu.item(PopupMenuItem::new("Save Image").on_click(move |_, _, cx| {
+        save_image(save_url.clone(), filename.clone(), cx);
+    }))
+    .item(PopupMenuItem::new("Copy Image").on_click(move |_, _, cx| {
+        copy_image(copy_url.clone(), cx);
+    }))
+    .separator()
+    .item(super::menus::copy_item("Copy Link", link))
+    .item(PopupMenuItem::new("Open Link").on_click(move |_, _, cx| cx.open_url(&open)))
+}
+
+/// Downloads a picture and asks where to keep it.
+fn save_image(url: String, filename: String, cx: &mut App) {
+    let directory = dirs::download_dir().unwrap_or_else(std::env::temp_dir);
+    let chosen = cx.prompt_for_new_path(&directory, Some(&filename));
+    cx.spawn(async move |_| {
+        let Ok(Ok(Some(path))) = chosen.await else {
+            return;
+        };
+        let fetched =
+            crate::session::on_tokio(async move { crabcord_api::http::fetch_media(&url).await })
+                .await;
+        let saved = fetched
+            .map_err(|err| err.to_string())
+            .and_then(|bytes| std::fs::write(&path, bytes).map_err(|err| err.to_string()));
+        if let Err(err) = saved {
+            tracing::warn!("couldn't save the picture: {err}");
+        }
+    })
+    .detach();
+}
+
+/// Downloads a picture onto the clipboard.
+fn copy_image(url: String, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let fetched =
+            crate::session::on_tokio(async move { crabcord_api::http::fetch_media(&url).await })
+                .await;
+        let Ok(bytes) = fetched else {
+            return;
+        };
+        let Some(format) = image_format(&bytes) else {
+            return;
+        };
+        let image = Image::from_bytes(format, bytes);
+        cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_image(&image)));
+    })
+    .detach();
+}
+
+/// What kind of picture `bytes` hold, from their first few bytes.
+fn image_format(bytes: &[u8]) -> Option<ImageFormat> {
+    Some(match bytes {
+        [0x89, b'P', b'N', b'G', ..] => ImageFormat::Png,
+        [0xFF, 0xD8, 0xFF, ..] => ImageFormat::Jpeg,
+        [b'G', b'I', b'F', ..] => ImageFormat::Gif,
+        [
+            b'R',
+            b'I',
+            b'F',
+            b'F',
+            _,
+            _,
+            _,
+            _,
+            b'W',
+            b'E',
+            b'B',
+            b'P',
+            ..,
+        ] => ImageFormat::Webp,
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod format_tests {
+    use super::{ImageFormat, image_format};
+
+    #[test]
+    fn a_picture_is_known_by_its_first_bytes() {
+        assert_eq!(image_format(b"\x89PNG\r\n"), Some(ImageFormat::Png));
+        assert_eq!(
+            image_format(&[0xFF, 0xD8, 0xFF, 0xE0]),
+            Some(ImageFormat::Jpeg)
+        );
+        assert_eq!(image_format(b"GIF89a"), Some(ImageFormat::Gif));
+        assert_eq!(
+            image_format(b"RIFF\0\0\0\0WEBPVP8 "),
+            Some(ImageFormat::Webp)
+        );
+        assert_eq!(image_format(b"hello"), None);
+    }
+}
