@@ -1475,6 +1475,15 @@ impl Store {
         }
     }
 
+    /// Mentions waiting everywhere, DMs included: the app's badge.
+    pub fn total_mentions(&self) -> u32 {
+        self.read_states
+            .iter()
+            .filter(|(id, _)| self.channels.contains_key(id))
+            .map(|(_, state)| state.mention_count)
+            .sum()
+    }
+
     pub fn mention_count(&self, channel: Snowflake) -> u32 {
         self.read_states
             .get(&channel)

@@ -945,6 +945,15 @@ impl SettingsView {
                 AppSettings::get(cx).start_minimized,
                 |s, v| s.start_minimized = v,
             ))
+            .when(cfg!(target_os = "linux"), |s| {
+                s.child(self.toggle_row(
+                    "close-to-tray",
+                    "Close to tray",
+                    "Closing the window keeps CrabCord running in the tray, where clicking its icon brings it back.",
+                    AppSettings::get(cx).close_to_tray,
+                    |s, v| s.close_to_tray = v,
+                ))
+            })
             .into_any_element()
     }
 }

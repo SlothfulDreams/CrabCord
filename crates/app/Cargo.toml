@@ -39,6 +39,10 @@ qrcode = { version = "0.14.1", default-features = false }
 # Wayland has no global key grabs; push-to-talk goes through the portal.
 ashpd = { version = "0.13.13", default-features = false, features = ["async-io", "global_shortcuts"] }
 futures-util = "0.3.34"
+# The tray icon, over D-Bus.
+ksni = { version = "0.3.7", default-features = false, features = ["async-io"] }
+resvg = { version = "0.46.0", default-features = false }
+zbus = { version = "5.19.0", default-features = false, features = ["async-io"] }
 
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
 libc = "0.2.191"

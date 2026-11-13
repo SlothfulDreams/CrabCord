@@ -68,6 +68,8 @@ enum Screen {
 /// The root view: shows the login screen until a session exists.
 pub struct CrabCordApp {
     screen: Screen,
+    /// The running session and its account, once there is one.
+    current: Option<(Entity<Session>, Snowflake)>,
     /// Every image in the window loads through this bounded cache.
     images: Entity<image_cache::LruImageCache>,
     _subscriptions: Vec<Subscription>,
@@ -77,6 +79,7 @@ impl CrabCordApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
             screen: Screen::Starting,
+            current: None,
             images: {
                 let images = image_cache::LruImageCache::new(cx);
                 cx.set_global(image_cache::SharedImageCache(images.clone()));
@@ -84,6 +87,11 @@ impl CrabCordApp {
             },
             _subscriptions: Vec::new(),
         };
+        if cx.has_global::<Backgrounded>() {
+            let kept = cx.remove_global::<Backgrounded>();
+            this.show_session(kept.session, kept.account, window, cx);
+            return this;
+        }
         let accounts = Accounts::load();
         match accounts.active.zip(accounts.active_token()) {
             Some((account, token)) => match crate::build_number::load() {
@@ -123,6 +131,7 @@ impl CrabCordApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.current = None;
         let login = cx.new(|cx| LoginView::new(error, window, cx));
         self._subscriptions =
             vec![
@@ -226,22 +235,160 @@ impl CrabCordApp {
         cx: &mut Context<Self>,
     ) {
         let session = cx.new(|cx| Session::new(client, cx));
+        self.show_session(session, account, window, cx);
+    }
+
+    fn show_session(
+        &mut self,
+        session: Entity<Session>,
+        account: Snowflake,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.current = Some((session.clone(), account));
         let workspace = cx.new(|cx| Workspace::new(session.clone(), window, cx));
-        self._subscriptions = vec![cx.subscribe_in(
-            &session,
-            window,
-            move |this, _, event: &SessionEvent, window, cx| match event {
-                SessionEvent::LoggedOut => {
-                    forget_account(account);
-                    this.show_login(Some("You have been logged out.".into()), window, cx);
-                }
-                SessionEvent::SwitchAccount(Some(other)) => this.switch_to(*other, window, cx),
-                SessionEvent::SwitchAccount(None) => this.show_login(None, window, cx),
-                _ => {}
-            },
-        )];
+        #[cfg(target_os = "linux")]
+        crate::tray::set_unread(session.read(cx).store.total_mentions());
+        self._subscriptions = vec![
+            #[cfg(target_os = "linux")]
+            cx.observe(&session, |_, session, cx| {
+                crate::tray::set_unread(session.read(cx).store.total_mentions());
+            }),
+            cx.subscribe_in(
+                &session,
+                window,
+                move |this, _, event: &SessionEvent, window, cx| match event {
+                    SessionEvent::LoggedOut => {
+                        forget_account(account);
+                        this.show_login(Some("You have been logged out.".into()), window, cx);
+                    }
+                    SessionEvent::SwitchAccount(Some(other)) => this.switch_to(*other, window, cx),
+                    SessionEvent::SwitchAccount(None) => this.show_login(None, window, cx),
+                    _ => {}
+                },
+            ),
+        ];
         self.screen = Screen::Main(workspace);
         cx.notify();
+    }
+}
+
+/// The session kept running while the window is closed into the tray.
+struct Backgrounded {
+    session: Entity<Session>,
+    account: Snowflake,
+    _subscriptions: [Subscription; 2],
+}
+
+impl Global for Backgrounded {}
+
+impl CrabCordApp {
+    /// Hands the session to the app, to keep running (calls and all)
+    /// once the window is gone, still notifying and keeping the tray's
+    /// count. The next window picks it up.
+    #[cfg(target_os = "linux")]
+    fn keep_in_background(&mut self, cx: &mut App) {
+        let Some((session, account)) = self.current.take() else {
+            return;
+        };
+        let events = cx.subscribe(&session, move |_, event: &SessionEvent, cx| match event {
+            SessionEvent::Notify {
+                channel,
+                title,
+                body,
+            } if crate::settings::AppSettings::get(cx).notifications_enabled() => {
+                cx.show_system_notification(SystemNotification {
+                    tag: format!("channel-{channel}").into(),
+                    title: title.clone(),
+                    body: body.clone(),
+                    actions: Vec::new(),
+                });
+            }
+            SessionEvent::LoggedOut => {
+                forget_account(account);
+                cx.defer(|cx| {
+                    if cx.has_global::<Backgrounded>() {
+                        cx.remove_global::<Backgrounded>();
+                    }
+                });
+            }
+            _ => {}
+        });
+        let unread = cx.observe(&session, |session, cx| {
+            crate::tray::set_unread(session.read(cx).store.total_mentions());
+        });
+        cx.set_global(Backgrounded {
+            session,
+            account,
+            _subscriptions: [events, unread],
+        });
+    }
+}
+
+/// The main window, to bring back rather than open twice.
+struct MainWindow(WeakEntity<CrabCordApp>, AnyWindowHandle);
+
+impl Global for MainWindow {}
+
+/// Opens the main window, or brings it forward if it's open.
+pub fn open_main_window(cx: &mut App) {
+    if let Some(MainWindow(app, window)) = cx.try_global::<MainWindow>()
+        && app.upgrade().is_some()
+    {
+        window
+            .update(cx, |_, window, _| window.activate_window())
+            .ok();
+        return;
+    }
+    let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
+    // CrabCord draws its own title bar, as Discord does.
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_min_size: Some(size(px(940.), px(500.))),
+        // Matches the desktop entry, which portals look the app up by.
+        app_id: Some("io.github.slothfuldreams.crabcord".into()),
+        window_decorations: Some(WindowDecorations::Client),
+        ..gpui_kit::component::TitleBar::window_options()
+    };
+    let opened = gpui_kit::open_window(options, cx, |window, cx| {
+        cx.new(|cx| CrabCordApp::new(window, cx))
+    });
+    let (window, app) = match opened {
+        Ok(opened) => opened,
+        Err(err) => {
+            tracing::error!("couldn't open the window: {err:#}");
+            return;
+        }
+    };
+    cx.set_global(MainWindow(app.downgrade(), window));
+    window
+        .update(cx, |_, window, cx| {
+            // On the root so menus, tooltips and dialogs get them too.
+            gpui_kit::base::Root::update(window, cx, |root, _, _| {
+                root.text_style().font_fallbacks = Some(crate::theme::font_fallbacks());
+            });
+            #[cfg(target_os = "linux")]
+            window.on_window_should_close(cx, |_, cx| {
+                closing_main_window(cx);
+                true
+            });
+        })
+        .ok();
+}
+
+/// The main window is closing: into the tray if there is one and that's
+/// chosen, leaving the session running; otherwise CrabCord quits.
+#[cfg(target_os = "linux")]
+pub fn closing_main_window(cx: &mut App) {
+    let into_tray = crate::settings::AppSettings::get(cx).close_to_tray && crate::tray::shown();
+    if !into_tray {
+        cx.quit();
+        return;
+    }
+    if let Some(MainWindow(app, _)) = cx.try_global::<MainWindow>()
+        && let Some(app) = app.upgrade()
+    {
+        app.update(cx, |app, cx| app.keep_in_background(cx));
     }
 }
 

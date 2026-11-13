@@ -790,6 +790,11 @@ impl Workspace {
         let palette = palette();
         TitleBar::new()
             .h(px(32.))
+            .on_close_window(|_, window, cx| {
+                #[cfg(target_os = "linux")]
+                super::closing_main_window(cx);
+                window.remove_window();
+            })
             .child(div().flex_1())
             .child(
                 div()

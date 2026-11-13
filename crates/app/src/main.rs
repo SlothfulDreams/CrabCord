@@ -12,6 +12,8 @@ mod session;
 mod settings;
 mod spell;
 mod theme;
+#[cfg(target_os = "linux")]
+mod tray;
 mod tts;
 mod ui;
 mod voice;
@@ -81,31 +83,20 @@ fn main() {
             cx.set_http_client(Arc::new(media_http::MediaHttpClient::new()));
             theme::prewarm_fonts(cx);
 
-            let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
-            // CrabCord draws its own title bar, as Discord does.
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(940.), px(500.))),
-                // Matches the desktop entry, which portals look the app up by.
-                app_id: Some("io.github.slothfuldreams.crabcord".into()),
-                window_decorations: Some(WindowDecorations::Client),
-                ..gpui_kit::component::TitleBar::window_options()
-            };
-            let (window, _) = gpui_kit::open_window(options, cx, |window, cx| {
-                cx.new(|cx| ui::CrabCordApp::new(window, cx))
-            })
-            .expect("failed to open main window");
-            let start_minimized = settings::AppSettings::get(cx).start_minimized;
-            window
-                .update(cx, |_, window, cx| {
-                    // On the root so menus, tooltips and dialogs get them too.
-                    gpui_kit::base::Root::update(window, cx, |root, _, _| {
-                        root.text_style().font_fallbacks = Some(theme::font_fallbacks());
-                    });
-                    if start_minimized {
-                        window.minimize_window();
-                    }
-                })
-                .ok();
+            // The window may close into the tray; quitting is
+            // `ui::closing_main_window`'s call.
+            #[cfg(target_os = "linux")]
+            {
+                cx.set_quit_mode(QuitMode::Explicit);
+                tray::start(ui::open_main_window, cx);
+            }
+            ui::open_main_window(cx);
+            if settings::AppSettings::get(cx).start_minimized
+                && let Some(window) = cx.active_window().or_else(|| cx.windows().first().copied())
+            {
+                window
+                    .update(cx, |_, window, _| window.minimize_window())
+                    .ok();
+            }
         });
 }

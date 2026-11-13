@@ -253,6 +253,8 @@ pub struct AppSettings {
     pub developer_mode: bool,
     pub show_member_list: bool,
     pub start_minimized: bool,
+    /// Closing the window leaves CrabCord running in the tray.
+    pub close_to_tray: bool,
     pub input_device: Option<String>,
     pub output_device: Option<String>,
     /// 0.0..=2.0
@@ -396,6 +398,7 @@ impl Default for AppSettings {
             developer_mode: false,
             show_member_list: true,
             start_minimized: false,
+            close_to_tray: true,
             input_device: None,
             output_device: None,
             input_volume: 1.0,
