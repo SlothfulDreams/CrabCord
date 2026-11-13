@@ -18,6 +18,8 @@ pub struct Upload {
     pub name: String,
     pub data: Vec<u8>,
     pub spoiler: bool,
+    /// Alt text, sent with pictures.
+    pub description: String,
 }
 
 impl Upload {
@@ -28,6 +30,7 @@ impl Upload {
                 .map_or_else(|| "file".to_owned(), |n| n.to_string_lossy().into_owned()),
             data: std::fs::read(path)?,
             spoiler: false,
+            description: String::new(),
         })
     }
 
@@ -46,6 +49,7 @@ impl Upload {
             name: format!("image.{extension}"),
             data: image.bytes.clone(),
             spoiler: false,
+            description: String::new(),
         }
     }
 }
@@ -55,6 +59,7 @@ pub fn upload_chip(
     upload: &Upload,
     on_remove: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_toggle_spoiler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_describe: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let palette = palette();
     let is_image = ["png", "jpg", "jpeg", "gif", "webp"]
@@ -109,6 +114,25 @@ pub fn upload_chip(
                         })
                         .on_click(on_toggle_spoiler),
                 )
+                .when(is_image, |s| {
+                    s.child(
+                        div()
+                            .id(ElementId::Name(format!("upload-alt-{index}").into()))
+                            .cursor_pointer()
+                            .text_color(if upload.description.is_empty() {
+                                palette.text_faint
+                            } else {
+                                palette.accent
+                            })
+                            .hover(|s| s.text_color(palette.text))
+                            .child(if upload.description.is_empty() {
+                                "Alt"
+                            } else {
+                                "Alt ✓"
+                            })
+                            .on_click(on_describe),
+                    )
+                })
                 .child(
                     div()
                         .id(ElementId::Name(format!("upload-remove-{index}").into()))

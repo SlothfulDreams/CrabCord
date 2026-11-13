@@ -2061,6 +2061,16 @@ impl CreateMessage {
         }
     }
 
+    /// Gives the file attached last its alt text.
+    pub fn described(mut self, description: &str) -> Self {
+        if let Some(meta) = self.attachments.last_mut()
+            && !description.trim().is_empty()
+        {
+            meta.description = Some(description.trim().to_owned());
+        }
+        self
+    }
+
     pub fn attach(mut self, filename: String, data: Vec<u8>, spoiler: bool) -> Self {
         let filename = if spoiler && !filename.starts_with("SPOILER_") {
             format!("SPOILER_{filename}")
@@ -2131,6 +2141,7 @@ impl CreateMessage {
                 filename: filename.clone(),
                 duration_secs: Some(duration_secs),
                 waveform: Some(base64::engine::general_purpose::STANDARD.encode(waveform)),
+                description: None,
             }],
             files: vec![UploadFile {
                 filename,
@@ -2223,6 +2234,9 @@ pub struct AllowedMentions {
 pub struct AttachmentMeta {
     pub id: u32,
     pub filename: String,
+    /// Alt text: what the picture shows, for those who can't see it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duration_secs: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2273,7 +2287,14 @@ mod tests {
         let json = serde_json::to_value(&msg).unwrap();
         assert_eq!(json["content"], "hi");
         assert_eq!(json["attachments"][0]["filename"], "SPOILER_a.png");
+        assert!(json["attachments"][0].get("description").is_none());
         assert!(json.get("files").is_none());
+
+        let msg = CreateMessage::text("hi")
+            .attach("cat.png".into(), vec![1], false)
+            .described("  a cat asleep ");
+        let json = serde_json::to_value(&msg).unwrap();
+        assert_eq!(json["attachments"][0]["description"], "a cat asleep");
     }
 
     #[test]

@@ -577,7 +577,9 @@ impl ChatView {
         let mut request = CreateMessage::text(content);
         request.tts = tts;
         for upload in self.uploads.drain(..) {
-            request = request.attach(upload.name, upload.data, upload.spoiler);
+            request = request
+                .attach(upload.name, upload.data, upload.spoiler)
+                .described(&upload.description);
         }
         if let Some(reply) = self.reply_to.take() {
             request.message_reference = Some(MessageReference {
@@ -2040,6 +2042,43 @@ impl ChatView {
         Some(suggestions)
     }
 
+    /// Asks for an upload's alt text.
+    fn describe_upload(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(upload) = self.uploads.get(index) else {
+            return;
+        };
+        let current = upload.description.clone();
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Describe the picture for people who can't see it")
+                .default_value(current)
+        });
+        input.read(cx).focus_handle(cx).focus(window, cx);
+        let this = cx.weak_entity();
+        window.open_dialog(cx, move |dialog, _, _| {
+            let (input, this) = (input.clone(), this.clone());
+            dialog
+                .w(px(420.))
+                .title("Alt Text")
+                .child(Input::new(&input))
+                .footer(DialogFooter::new().child(
+                    Button::new("alt-save").primary().label("Save").on_click(
+                        move |_, window, cx| {
+                            let text = input.read(cx).value().trim().to_owned();
+                            this.update(cx, |this, cx| {
+                                if let Some(upload) = this.uploads.get_mut(index) {
+                                    upload.description = text;
+                                }
+                                cx.notify();
+                            })
+                            .ok();
+                            window.close_dialog(cx);
+                        },
+                    ),
+                ))
+        });
+    }
+
     /// Types `text` into the composer where the cursor is.
     pub fn insert_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let text = text.to_owned();
@@ -2816,6 +2855,7 @@ pub(super) fn image_tile(
     let full_width = attachment.width.unwrap_or(800);
     let full_height = attachment.height.unwrap_or(600);
     let (menu_url, filename) = (attachment.url.clone(), attachment.filename.clone());
+    let alt = attachment.description.clone().filter(|d| !d.is_empty());
     div()
         .id(ElementId::Name(
             format!("attachment-{}", attachment.id).into(),
@@ -2833,6 +2873,11 @@ pub(super) fn image_tile(
                 window,
                 cx,
             );
+        })
+        .when_some(alt, |s, alt| {
+            s.tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(alt.clone()).build(window, cx)
+            })
         })
         .context_menu(move |menu, _, _| super::media::image_menu(menu, &menu_url, &filename))
         .into_any_element()
@@ -3368,6 +3413,7 @@ impl ChatView {
                     }
                     cx.notify();
                 }),
+                cx.listener(move |this, _, window, cx| this.describe_upload(index, window, cx)),
             )
         });
         let textarea = Textarea::new(&self.composer)
