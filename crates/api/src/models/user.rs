@@ -91,11 +91,29 @@ pub struct CurrentUser {
     pub phone: Option<String>,
     pub verified: bool,
     pub mfa_enabled: bool,
+    /// The two-factor methods on: 1 security keys, 2 an authenticator
+    /// app, 3 texted codes.
+    pub authenticator_types: Vec<u8>,
     pub premium_type: Option<u8>,
     pub flags: u64,
     pub bio: Option<String>,
     pub locale: Option<String>,
     pub nsfw_allowed: Option<bool>,
+}
+
+impl CurrentUser {
+    /// Whether texted codes can confirm it's you.
+    pub fn sms_mfa(&self) -> bool {
+        self.authenticator_types.contains(&3)
+    }
+}
+
+/// A security key on your account.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SecurityKey {
+    pub id: String,
+    pub name: String,
 }
 
 /// `GET /users/{id}/profile`.
@@ -274,5 +292,17 @@ mod effect_tests {
             (effect.effects[0].width, effect.effects[0].z_index),
             (450, 100)
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CurrentUser;
+
+    #[test]
+    fn texted_codes_are_one_of_the_two_factor_methods() {
+        let parse = |json: &str| serde_json::from_str::<CurrentUser>(json).unwrap();
+        assert!(parse(r#"{"id": "1", "username": "a", "authenticator_types": [2, 3]}"#).sms_mfa());
+        assert!(!parse(r#"{"id": "1", "username": "a"}"#).sms_mfa());
     }
 }

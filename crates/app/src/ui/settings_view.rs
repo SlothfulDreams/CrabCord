@@ -325,6 +325,7 @@ impl SettingsView {
                     self.session.clone(),
                 );
                 let mfa_on = me.mfa_enabled;
+                let (sms_on, has_phone) = (me.sms_mfa(), me.phone.is_some());
                 div()
                     .flex()
                     .flex_wrap()
@@ -349,6 +350,41 @@ impl SettingsView {
                                 super::security::open_change_email(email.clone(), window, cx);
                             }),
                     )
+                    .when(mfa_on && (sms_on || has_phone), |s| {
+                        let session = self.session.clone();
+                        s.child(
+                            Button::new("toggle-sms")
+                                .secondary()
+                                .label(if sms_on {
+                                    "Remove SMS Backup"
+                                } else {
+                                    "Add SMS Backup"
+                                })
+                                .on_click(move |_, window, cx| {
+                                    super::security::open_sms_backup(
+                                        session.clone(),
+                                        !sms_on,
+                                        window,
+                                        cx,
+                                    );
+                                }),
+                        )
+                    })
+                    .when(mfa_on, |s| {
+                        let session = self.session.clone();
+                        s.child(
+                            Button::new("security-keys")
+                                .secondary()
+                                .label("Security Keys")
+                                .on_click(move |_, window, cx| {
+                                    super::security::open_security_keys(
+                                        session.clone(),
+                                        window,
+                                        cx,
+                                    );
+                                }),
+                        )
+                    })
                     .child(
                         Button::new("toggle-totp")
                             .map(|b| if mfa_on { b.danger() } else { b.secondary() })

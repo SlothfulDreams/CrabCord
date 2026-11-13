@@ -1,12 +1,16 @@
 //! Changing your email and turning two-factor authentication on or off,
 //! with Discord's "confirm it's you" step when it asks for one.
 
+use std::cell::RefCell;
 use std::future::Future;
 use std::pin::Pin;
+use std::rc::Rc;
 use std::sync::Arc;
 
+use crabcord_api::models::SecurityKey;
 use crabcord_api::{Client, Error as ApiError, MfaChallenge};
 use gpui_kit::component::Disableable as _;
+use gpui_kit::component::Sizable as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
@@ -64,21 +68,20 @@ fn confirm_identity<T: Send + 'static>(
         done(Err(ApiError::MfaRequired(challenge)), window, cx);
         return;
     };
-    let (label, placeholder) = if method == "password" {
-        ("Enter your password to continue.", "Password")
-    } else {
-        (
-            "Enter a code from your authenticator app (or a backup code) to continue.",
-            "6-digit code",
-        )
-    };
     let input = cx.new(|cx| {
         InputState::new(window, cx)
-            .placeholder(placeholder)
+            .placeholder(if method == "password" {
+                "Password"
+            } else {
+                "Code"
+            })
             .masked(method == "password")
     });
     input.read(cx).focus_handle(cx).focus(window, cx);
     let done = Arc::new(std::sync::Mutex::new(Some(done)));
+    // Switched to "sms", with the number it went to, once a code is texted.
+    let method = Rc::new(RefCell::new((method, None::<String>)));
+    let can_text = challenge.methods.iter().any(|offered| offered == "sms");
     window.open_dialog(cx, move |dialog, _, _| {
         let (input, client, challenge, request, done) = (
             input.clone(),
@@ -87,6 +90,42 @@ fn confirm_identity<T: Send + 'static>(
             request.clone(),
             done.clone(),
         );
+        let (current, texted_to) = method.borrow().clone();
+        let label = match (current, &texted_to) {
+            ("password", _) => "Enter your password to continue.".to_owned(),
+            ("sms", Some(phone)) => format!("Enter the code texted to {phone}."),
+            _ => "Enter a code from your authenticator app (or a backup code) to continue."
+                .to_owned(),
+        };
+        let text_me = (can_text && current == "totp").then(|| {
+            let (method, client, ticket) =
+                (method.clone(), client.clone(), challenge.ticket.clone());
+            Button::new("mfa-sms")
+                .ghost()
+                .label("Text me a code instead")
+                .on_click(move |_, window, cx| {
+                    let (method, client, ticket) = (method.clone(), client.clone(), ticket.clone());
+                    window
+                        .spawn(cx, async move |cx| {
+                            let sent =
+                                on_tokio(async move { client.send_mfa_sms(&ticket).await }).await;
+                            cx.update(|window, cx| match sent {
+                                Ok(phone) => {
+                                    *method.borrow_mut() = ("sms", Some(phone));
+                                    window.refresh();
+                                }
+                                Err(err) => {
+                                    window.push_notification(
+                                        format!("Couldn't text a code: {err}"),
+                                        cx,
+                                    );
+                                }
+                            })
+                            .ok();
+                        })
+                        .detach();
+                })
+        });
         dialog
             .w(px(400.))
             .title("Confirm it's you")
@@ -96,7 +135,8 @@ fn confirm_identity<T: Send + 'static>(
                     .flex_col()
                     .gap_2()
                     .child(div().text_sm().child(label))
-                    .child(Input::new(&input)),
+                    .child(Input::new(&input))
+                    .children(text_me),
             )
             .footer(
                 DialogFooter::new()
@@ -119,10 +159,9 @@ fn confirm_identity<T: Send + 'static>(
                                 let (client, ticket, request) =
                                     (client.clone(), challenge.ticket.clone(), request.clone());
                                 // Backup codes are 8 characters; app codes 6.
-                                let method = if method != "password" && data.len() == 8 {
-                                    "backup"
-                                } else {
-                                    method
+                                let method = match current {
+                                    "totp" if data.len() == 8 => "backup",
+                                    method => method,
                                 };
                                 let done = done.clone();
                                 window
@@ -610,6 +649,207 @@ pub fn disable_totp(session: Entity<Session>, window: &mut Window, cx: &mut App)
         window,
         cx,
     );
+}
+
+/// Turns texted codes on or off as a backup to the authenticator app,
+/// after asking for your password (which Discord wants for it).
+pub fn open_sms_backup(session: Entity<Session>, enable: bool, window: &mut Window, cx: &mut App) {
+    let password = cx.new(|cx| {
+        InputState::new(window, cx)
+            .placeholder("Password")
+            .masked(true)
+    });
+    password.read(cx).focus_handle(cx).focus(window, cx);
+    window.open_dialog(cx, move |dialog, _, _| {
+        let (session, password) = (session.clone(), password.clone());
+        dialog
+            .w(px(400.))
+            .title(if enable {
+                "Add SMS backup"
+            } else {
+                "Remove SMS backup"
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(div().text_sm().child(if enable {
+                        "Codes texted to your phone will also confirm it's you. Enter your password to continue."
+                    } else {
+                        "Codes will no longer be texted to your phone. Enter your password to continue."
+                    }))
+                    .child(Input::new(&password)),
+            )
+            .footer(
+                DialogFooter::new()
+                    .child(
+                        Button::new("sms-cancel")
+                            .ghost()
+                            .label("Cancel")
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        Button::new("sms-confirm")
+                            .primary()
+                            .label("Continue")
+                            .on_click(move |_, window, cx| {
+                                let typed = password.read(cx).value().to_string();
+                                if typed.is_empty() {
+                                    return;
+                                }
+                                window.close_dialog(cx);
+                                let request: Request<()> = Arc::new(move |client, mfa| {
+                                    let typed = typed.clone();
+                                    Box::pin(async move {
+                                        client.set_sms_mfa(enable, &typed, mfa.as_deref()).await
+                                    })
+                                });
+                                let session = session.clone();
+                                with_mfa(
+                                    session.read(cx).client.clone(),
+                                    request,
+                                    move |result, _, cx| {
+                                        let outcome = result
+                                            .map(|()| {
+                                                if enable {
+                                                    "Texted codes are on"
+                                                } else {
+                                                    "Texted codes are off"
+                                                }
+                                            })
+                                            .map_err(|err| format!("Couldn't change SMS backup: {err}"));
+                                        finish(&session, outcome, cx);
+                                    },
+                                    window,
+                                    cx,
+                                );
+                            }),
+                    ),
+            )
+    });
+}
+
+/// The security keys on your account, to remove any. Adding one needs the
+/// browser's WebAuthn support, so that's done on discord.com.
+pub fn open_security_keys(session: Entity<Session>, window: &mut Window, cx: &mut App) {
+    let view = cx.new(|cx| SecurityKeys::new(session, cx));
+    window.open_dialog(cx, move |dialog, _, _| {
+        dialog
+            .w(px(420.))
+            .title("Security keys")
+            .child(view.clone())
+    });
+}
+
+struct SecurityKeys {
+    session: Entity<Session>,
+    /// None while loading.
+    keys: Option<Result<Vec<SecurityKey>, String>>,
+}
+
+impl SecurityKeys {
+    fn new(session: Entity<Session>, cx: &mut Context<Self>) -> Self {
+        let mut this = Self {
+            session,
+            keys: None,
+        };
+        this.load(cx);
+        this
+    }
+
+    fn load(&mut self, cx: &mut Context<Self>) {
+        let client = self.session.read(cx).client.clone();
+        cx.spawn(async move |this, cx| {
+            let keys = on_tokio(async move { client.security_keys().await }).await;
+            this.update(cx, |this, cx| {
+                this.keys = Some(keys.map_err(|err| err.to_string()));
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn remove(&mut self, key: SecurityKey, window: &mut Window, cx: &mut Context<Self>) {
+        let id = key.id.clone();
+        let request: Request<()> = Arc::new(move |client, mfa| {
+            let id = id.clone();
+            Box::pin(async move { client.remove_security_key(&id, mfa.as_deref()).await })
+        });
+        let (session, this) = (self.session.clone(), cx.weak_entity());
+        with_mfa(
+            session.read(cx).client.clone(),
+            request,
+            move |result, _, cx| {
+                let outcome = result
+                    .map(|()| "Security key removed")
+                    .map_err(|err| format!("Couldn't remove {}: {err}", key.name));
+                finish(&session, outcome, cx);
+                this.update(cx, |this, cx| this.load(cx)).ok();
+            },
+            window,
+            cx,
+        );
+    }
+}
+
+impl Render for SecurityKeys {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = palette();
+        let list = match &self.keys {
+            None => div().text_sm().child("Loading…").into_any_element(),
+            Some(Err(err)) => div()
+                .text_sm()
+                .text_color(palette.danger)
+                .child(format!("Couldn't load them: {err}"))
+                .into_any_element(),
+            Some(Ok(keys)) if keys.is_empty() => div()
+                .text_sm()
+                .text_color(palette.text_muted)
+                .child("You haven't added any.")
+                .into_any_element(),
+            Some(Ok(keys)) => div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .children(keys.iter().map(|key| {
+                    let removing = key.clone();
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(key.name.clone())
+                        .child(
+                            Button::new(SharedString::from(format!("remove-key-{}", key.id)))
+                                .small()
+                                .danger()
+                                .label("Remove")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.remove(removing.clone(), window, cx);
+                                })),
+                        )
+                }))
+                .into_any_element(),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(list)
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(palette.text_faint)
+                    .child("Adding a key opens Discord in your browser, which can talk to it."),
+            )
+            .child(
+                Button::new("add-key-web")
+                    .secondary()
+                    .label("Add a security key on discord.com")
+                    .on_click(|_, _, cx| cx.open_url("https://discord.com/settings/account")),
+            )
+    }
 }
 
 #[cfg(test)]

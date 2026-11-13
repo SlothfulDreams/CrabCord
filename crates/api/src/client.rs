@@ -607,6 +607,58 @@ impl Client {
         Ok(reply["token"].as_str().unwrap_or_default().to_owned())
     }
 
+    /// Texts a two-factor code to your phone for an MFA challenge's
+    /// `ticket`; returns the number it went to, mostly hidden.
+    pub async fn send_mfa_sms(&self, ticket: &str) -> Result<String> {
+        let reply: serde_json::Value = self
+            .send_json(
+                Method::POST,
+                "/auth/mfa/sms/send",
+                serde_json::json!({ "ticket": ticket }),
+            )
+            .await?;
+        Ok(reply["phone"].as_str().unwrap_or_default().to_owned())
+    }
+
+    /// Turns texted codes on or off as a backup to the authenticator app.
+    /// They need two-factor on and a verified phone number.
+    pub async fn set_sms_mfa(
+        &self,
+        enabled: bool,
+        password: &str,
+        mfa: Option<&str>,
+    ) -> Result<()> {
+        let path = if enabled {
+            "/users/@me/mfa/sms/enable"
+        } else {
+            "/users/@me/mfa/sms/disable"
+        };
+        self.send_with_mfa(
+            Method::POST,
+            path,
+            serde_json::json!({ "password": password }),
+            mfa,
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// The security keys that can confirm it's you.
+    pub async fn security_keys(&self) -> Result<Vec<SecurityKey>> {
+        self.get("/users/@me/mfa/webauthn/credentials").await
+    }
+
+    pub async fn remove_security_key(&self, id: &str, mfa: Option<&str>) -> Result<()> {
+        self.send_with_mfa(
+            Method::DELETE,
+            &format!("/users/@me/mfa/webauthn/credentials/{}", encode_path(id)),
+            serde_json::json!({}),
+            mfa,
+        )
+        .await?;
+        Ok(())
+    }
+
     /// Emails a code to your current address, the first step of changing it.
     pub async fn send_email_code(&self) -> Result<()> {
         self.send_empty(Method::PUT, "/users/@me/email").await
