@@ -209,6 +209,9 @@ pub struct AppSettings {
     pub streamer: StreamerOptions,
     /// Underline misspelled words in the composer.
     pub spellcheck: bool,
+    /// The languages spelling is checked in, by [`crate::spell::LANGUAGES`]
+    /// code.
+    pub spellcheck_languages: Vec<String>,
     /// Read /tts messages aloud in the open channel, and allow sending them.
     pub tts: bool,
     pub tts_notifications: TtsNotifications,
@@ -319,6 +322,7 @@ impl Default for AppSettings {
             streamer_mode: false,
             streamer: StreamerOptions::default(),
             spellcheck: true,
+            spellcheck_languages: vec![crate::spell::US_ENGLISH.to_owned()],
             tts: true,
             tts_notifications: TtsNotifications::Never,
             stream_quality: StreamQuality::default(),

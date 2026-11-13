@@ -74,7 +74,7 @@ fn main() {
             let app_settings = settings::AppSettings::load();
             actions::bind_keys(&app_settings.keybinds, cx);
             if app_settings.spellcheck {
-                spell::preload();
+                spell::load_in_background(app_settings.spellcheck_languages.clone());
             }
             app_settings.theme.apply(cx);
             cx.set_global(app_settings);

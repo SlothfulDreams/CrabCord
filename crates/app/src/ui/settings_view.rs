@@ -485,11 +485,70 @@ impl SettingsView {
                 |s, v| {
                     s.spellcheck = v;
                     if v {
-                        crate::spell::preload();
+                        crate::spell::load_in_background(s.spellcheck_languages.clone());
                     }
                 },
             ))
+            .when(AppSettings::get(cx).spellcheck, |s| {
+                s.child(self.spellcheck_languages_row(cx))
+            })
             .into_any_element()
+    }
+
+    /// The languages spelling is checked in; any of them may be on.
+    fn spellcheck_languages_row(&self, cx: &Context<Self>) -> impl IntoElement {
+        let palette = palette();
+        let chosen = &AppSettings::get(cx).spellcheck_languages;
+        let chips = crate::spell::LANGUAGES.iter().map(|language| {
+            let on = chosen.iter().any(|code| code == language.code);
+            let note = match crate::spell::status(language.code).filter(|_| on) {
+                Some(crate::spell::Status::Loading) => " (downloading…)",
+                Some(crate::spell::Status::Failed(_)) => " (couldn't load)",
+                _ => "",
+            };
+            let code = language.code;
+            Button::new(SharedString::from(format!("spell-{code}")))
+                .label(format!("{}{note}", language.name))
+                .small()
+                .map(|b| if on { b.primary() } else { b.secondary() })
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    let mut codes = Vec::new();
+                    AppSettings::update(cx, |s| {
+                        let languages = &mut s.spellcheck_languages;
+                        if languages.iter().any(|chosen| chosen == code) {
+                            languages.retain(|chosen| chosen != code);
+                        } else {
+                            languages.push(code.to_owned());
+                        }
+                        codes.clone_from(languages);
+                    });
+                    cx.spawn(async move |this, cx| {
+                        let loading = cx
+                            .background_executor()
+                            .spawn(async move { crate::spell::load(&codes) });
+                        // Shows it downloading meanwhile.
+                        this.update(cx, |_, cx| cx.notify()).ok();
+                        loading.await;
+                        this.update(cx, |_, cx| cx.notify()).ok();
+                    })
+                    .detach();
+                }))
+        });
+        div()
+            .py_4()
+            .border_b_1()
+            .border_color(palette.divider)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().font_weight(FontWeight::MEDIUM).child("Spellcheck languages"))
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(palette.text_muted)
+                    .child("A word is fine if it's right in any of them. US English is built in; the others download the first time."),
+            )
+            .child(div().flex().flex_wrap().gap_2().children(chips))
     }
 
     fn render_streamer_mode(&self, cx: &Context<Self>) -> AnyElement {
