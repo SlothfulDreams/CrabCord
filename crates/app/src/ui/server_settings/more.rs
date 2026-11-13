@@ -315,7 +315,6 @@ impl ServerSettingsView {
                             this.change(cx, move |client| async move {
                                 client.set_onboarding_enabled(guild, on).await
                             });
-                            this.load_page(super::Section::Onboarding, cx);
                         }),
                     )),
             )
