@@ -11,6 +11,7 @@ mod discovery;
 mod dragging;
 mod embeds;
 mod emoji_picker;
+mod events;
 mod forum;
 mod forward;
 mod friends;

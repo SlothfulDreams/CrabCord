@@ -10,6 +10,7 @@ gpui_kit::assets::icon_assets!(
         Inbox,
         ExternalLink,
         Bell,
+        Calendar,
         CirclePlus,
         Compass,
         Copy,

@@ -23,7 +23,9 @@ use crabcord_store::Change;
 use gpui_kit::component::menu::ContextMenuExt as _;
 
 pub type SelectChannel = std::rc::Rc<dyn Fn(Snowflake, &mut Window, &mut App)>;
-pub type OnFriends = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
+/// Something a click in the sidebar does.
+pub type OnClick = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
+pub type OnFriends = OnClick;
 
 pub fn channel_icon(kind: ChannelType) -> IconName {
     match kind {
@@ -90,6 +92,8 @@ pub struct ChannelListHandlers {
     pub voice_menu: MenuFor,
     /// Moves a channel before another, when you may arrange them.
     pub arrange: Option<ArrangeChannels>,
+    /// Shows the server's events.
+    pub on_events: OnClick,
 }
 
 /// Moves the dragged channel before the one it's dropped on.
@@ -110,6 +114,7 @@ pub fn render_guild_sidebar(
         guild_menu,
         voice_menu,
         arrange,
+        on_events,
     } = handlers;
     let palette = palette();
     let Some(guild) = store.guilds.get(&guild_id) else {
@@ -129,6 +134,30 @@ pub fn render_guild_sidebar(
     );
 
     let mut rows: Vec<AnyElement> = Vec::new();
+    if guild.events > 0 {
+        rows.push(
+            div()
+                .id("server-events")
+                .h(px(32.))
+                .px_2()
+                .mt_2()
+                .rounded_md()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_color(palette.text_muted)
+                .hover(|s| s.bg(palette.hover).text_color(palette.text))
+                .cursor_pointer()
+                .child(Icon::new(IconName::Calendar).size_4())
+                .child(if guild.events == 1 {
+                    "1 Event".to_owned()
+                } else {
+                    format!("{} Events", guild.events)
+                })
+                .on_click(move |_, window, cx| on_events(window, cx))
+                .into_any_element(),
+        );
+    }
     // With "Hide muted channels" on, only the open one of those shows.
     let hide_muted = store
         .guild_settings
@@ -345,6 +374,12 @@ impl Render for SidebarView {
                     menu: handlers.menu.clone(),
                     guild_menu: handlers.guild_menu.clone(),
                     voice_menu: super::menus::voice_user_menu(self.session.clone(), guild),
+                    on_events: {
+                        let session = self.session.clone();
+                        std::rc::Rc::new(move |window, cx| {
+                            super::events::open_events(session.clone(), guild, window, cx);
+                        })
+                    },
                     arrange: store
                         .guild_permissions(guild)
                         .contains(crabcord_api::Permissions::MANAGE_CHANNELS)

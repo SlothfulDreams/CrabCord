@@ -466,6 +466,33 @@ impl Client {
         .await
     }
 
+    /// The events in `guild` you've said you're interested in.
+    pub async fn interesting_events(&self, guild: Snowflake) -> Result<Vec<Snowflake>> {
+        let rsvps: Vec<serde_json::Value> = self
+            .get(&format!("/users/@me/scheduled-events?guild_ids={guild}"))
+            .await?;
+        Ok(rsvps
+            .iter()
+            .filter_map(|r| r["guild_scheduled_event_id"].as_str()?.parse().ok())
+            .map(Snowflake)
+            .collect())
+    }
+
+    /// Says you're interested in an event, or no longer.
+    pub async fn set_event_interest(
+        &self,
+        guild: Snowflake,
+        event: Snowflake,
+        on: bool,
+    ) -> Result<()> {
+        let path = format!("/guilds/{guild}/scheduled-events/{event}/users/@me");
+        if on {
+            self.send_empty(Method::PUT, &path).await
+        } else {
+            self.send_empty(Method::DELETE, &path).await
+        }
+    }
+
     pub async fn delete_scheduled_event(&self, guild: Snowflake, event: Snowflake) -> Result<()> {
         self.send_empty(
             Method::DELETE,

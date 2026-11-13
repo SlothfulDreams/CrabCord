@@ -36,6 +36,8 @@ pub struct Guild {
     pub threads: Vec<Snowflake>,
     pub members: HashMap<Snowflake, Member>,
     pub voice_states: HashMap<Snowflake, VoiceState>,
+    /// How many events are scheduled or under way, as last heard.
+    pub events: usize,
 }
 
 impl Guild {
@@ -761,6 +763,7 @@ impl Store {
                 .collect(),
             emojis: guild.emojis,
             stickers: guild.stickers,
+            events: guild.guild_scheduled_events.len(),
             ..Default::default()
         };
         // Unavailable guilds only carry an ID.
