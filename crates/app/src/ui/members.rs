@@ -71,6 +71,7 @@ fn member_row(
     let status = store.status(user);
     let offline = matches!(status, Status::Offline | Status::Invisible);
     let name_color = guild
+        .filter(|_| crate::settings::role_colors())
         .and_then(|g| store.member_color(g, user))
         .map_or(palette.text_muted, hex);
     // Animated avatars play while hovered, as in Discord.

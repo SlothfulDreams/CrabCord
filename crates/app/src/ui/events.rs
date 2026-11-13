@@ -99,9 +99,8 @@ fn starts(event: &Value) -> String {
         .as_str()
         .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
         .map(|t| {
-            t.with_timezone(&Local)
-                .format("%a %b %-d, %-I:%M %p")
-                .to_string()
+            let format = format!("%a %b %-d, {}", crate::settings::time_format(false));
+            t.with_timezone(&Local).format(&format).to_string()
         })
         .unwrap_or_default()
 }

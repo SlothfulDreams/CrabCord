@@ -76,7 +76,7 @@ fn main() {
             if app_settings.spellcheck {
                 spell::load_in_background(app_settings.spellcheck_languages.clone());
             }
-            app_settings.theme.apply(cx);
+            app_settings.apply(cx);
             cx.set_global(app_settings);
             cx.set_http_client(Arc::new(media_http::MediaHttpClient::new()));
             theme::prewarm_fonts(cx);

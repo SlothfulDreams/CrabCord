@@ -185,6 +185,84 @@ impl SettingsView {
             )
     }
 
+    /// How messages are laid out and how large things are drawn.
+    fn display_rows(&self, cx: &Context<Self>) -> impl IntoElement {
+        let palette = palette();
+        let settings = AppSettings::get(cx);
+        let choice_row = |title: &'static str, buttons: Vec<Button>| {
+            div()
+                .py_4()
+                .border_b_1()
+                .border_color(palette.divider)
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(div().font_weight(FontWeight::MEDIUM).child(title))
+                .child(div().flex().flex_wrap().gap_2().children(buttons))
+        };
+        let pick = |id: String, label: String, on: bool, change: Box<dyn Fn(&mut AppSettings)>| {
+            Button::new(SharedString::from(id))
+                .small()
+                .label(label)
+                .map(|b| if on { b.primary() } else { b.secondary() })
+                .on_click(move |_, _, cx| AppSettings::update(cx, |s| change(s)))
+        };
+        let layout = vec![
+            pick(
+                "display-cozy".into(),
+                "Cozy".into(),
+                !settings.compact,
+                Box::new(|s| s.compact = false),
+            ),
+            pick(
+                "display-compact".into(),
+                "Compact".into(),
+                settings.compact,
+                Box::new(|s| s.compact = true),
+            ),
+        ];
+        let sizes = [12.0, 14.0, 15.0, 16.0, 18.0, 20.0, 24.0]
+            .into_iter()
+            .map(|size: f32| {
+                pick(
+                    format!("font-{size}"),
+                    format!("{size}px"),
+                    (settings.chat_font_size - size).abs() < 0.1,
+                    Box::new(move |s| s.chat_font_size = size),
+                )
+            })
+            .collect();
+        let zooms = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5]
+            .into_iter()
+            .map(|zoom: f32| {
+                pick(
+                    format!("zoom-{zoom}"),
+                    format!("{:.0}%", zoom * 100.0),
+                    (settings.zoom - zoom).abs() < 0.01,
+                    Box::new(move |s| s.zoom = zoom),
+                )
+            })
+            .collect();
+        div()
+            .child(choice_row("Message display", layout))
+            .child(choice_row("Chat font size", sizes))
+            .child(choice_row("Zoom", zooms))
+            .child(self.toggle_row(
+                "clock-24h",
+                "24-hour clock",
+                "Show times as 18:30 rather than 6:30 PM.",
+                settings.clock_24h,
+                |s, v| s.clock_24h = v,
+            ))
+            .child(self.toggle_row(
+                "role-colors",
+                "Show role colours in names",
+                "Names in chat and the member list take their highest coloured role's colour.",
+                settings.role_colors,
+                |s, v| s.role_colors = v,
+            ))
+    }
+
     /// Which arriving messages are read aloud, as Discord offers.
     fn tts_notifications_row(&self, cx: &Context<Self>) -> impl IntoElement {
         let palette = palette();
@@ -512,6 +590,7 @@ impl SettingsView {
                 AppSettings::get(cx).tts,
                 |s, v| s.tts = v,
             ))
+            .child(self.display_rows(cx))
             .child(self.tts_notifications_row(cx))
             .child(self.toggle_row(
                 "spellcheck",

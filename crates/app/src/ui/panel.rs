@@ -300,6 +300,7 @@ impl MessagePanel {
                 None => store.private_channel_name(c),
             });
         let name_color = guild
+            .filter(|_| crate::settings::role_colors())
             .and_then(|g| store.member_color(g, message.author.id))
             .map_or(palette.text, hex);
         let pictures: Vec<&Attachment> = message

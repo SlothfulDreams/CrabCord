@@ -698,13 +698,25 @@ pub fn format_timestamp_tag(unix: i64, style: Option<char>) -> String {
     };
     let local = time.with_timezone(&Local);
     match style.unwrap_or('f') {
-        't' => local.format("%-I:%M %p").to_string(),
-        'T' => local.format("%-I:%M:%S %p").to_string(),
+        't' => local
+            .format(crate::settings::time_format(false))
+            .to_string(),
+        'T' => local.format(crate::settings::time_format(true)).to_string(),
         'd' => local.format("%m/%d/%Y").to_string(),
         'D' => local.format("%B %-d, %Y").to_string(),
-        'F' => local.format("%A, %B %-d, %Y %-I:%M %p").to_string(),
+        'F' => local
+            .format(&format!(
+                "%A, %B %-d, %Y {}",
+                crate::settings::time_format(false)
+            ))
+            .to_string(),
         'R' => relative(time, Utc::now()),
-        _ => local.format("%B %-d, %Y %-I:%M %p").to_string(),
+        _ => local
+            .format(&format!(
+                "%B %-d, %Y {}",
+                crate::settings::time_format(false)
+            ))
+            .to_string(),
     }
 }
 

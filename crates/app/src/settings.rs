@@ -165,6 +165,35 @@ pub enum TtsNotifications {
     AllChannels,
 }
 
+/// Message text size unless you pick another.
+pub const DEFAULT_CHAT_FONT_SIZE: f32 = 16.0;
+
+/// The clock setting, where code that formats times can see it without
+/// the app at hand.
+static CLOCK_24H: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The role-colour setting, likewise.
+static ROLE_COLORS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Whether names show in their role's colour.
+pub fn role_colors() -> bool {
+    ROLE_COLORS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// How to write a time of day, as `strftime` takes it, in the clock you
+/// chose; with seconds if `seconds`.
+pub fn time_format(seconds: bool) -> &'static str {
+    match (
+        CLOCK_24H.load(std::sync::atomic::Ordering::Relaxed),
+        seconds,
+    ) {
+        (true, false) => "%H:%M",
+        (true, true) => "%H:%M:%S",
+        (false, false) => "%-I:%M %p",
+        (false, true) => "%-I:%M:%S %p",
+    }
+}
+
 impl AppSettings {
     /// How loud `user` plays in calls, mute included.
     pub fn user_volume(&self, user: Snowflake) -> f32 {
@@ -240,6 +269,16 @@ pub struct AppSettings {
     pub user_volumes: BTreeMap<String, f32>,
     /// People muted in calls for you alone.
     pub muted_users: Vec<Snowflake>,
+    /// Messages without avatars, a line each.
+    pub compact: bool,
+    /// The size of message text, in pixels.
+    pub chat_font_size: f32,
+    /// How large everything is drawn: 1 is as designed.
+    pub zoom: f32,
+    /// Times as 18:30 rather than 6:30 PM.
+    pub clock_24h: bool,
+    /// Names in the colour of their highest coloured role.
+    pub role_colors: bool,
 }
 
 /// The resolution and frame rate a Go Live stream is sent at.
@@ -349,6 +388,11 @@ impl Default for AppSettings {
             dictionary: Vec::new(),
             user_volumes: BTreeMap::new(),
             muted_users: Vec::new(),
+            compact: false,
+            chat_font_size: DEFAULT_CHAT_FONT_SIZE,
+            zoom: 1.0,
+            clock_24h: false,
+            role_colors: true,
         }
     }
 }
@@ -391,10 +435,22 @@ impl AppSettings {
     }
 
     pub fn load() -> Self {
-        Self::path()
+        let settings: Self = Self::path()
             .and_then(|path| std::fs::read(path).ok())
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        settings
+    }
+
+    /// Puts the look settings in effect: theme, zoom, clock and role
+    /// colours.
+    pub fn apply(&self, cx: &mut App) {
+        CLOCK_24H.store(self.clock_24h, std::sync::atomic::Ordering::Relaxed);
+        ROLE_COLORS.store(self.role_colors, std::sync::atomic::Ordering::Relaxed);
+        self.theme.apply(cx);
+        // Everything is sized in rems, which follow the theme's font size.
+        let zoom = self.zoom.clamp(0.5, 2.0);
+        gpui_kit::component::Theme::global_mut(cx).font_size = gpui_kit::px(16.0 * zoom);
     }
 
     pub fn save(&self) {
@@ -434,7 +490,7 @@ impl AppSettings {
         let settings = cx.global_mut::<Self>();
         change(settings);
         settings.save();
-        settings.theme.apply(cx);
+        settings.clone().apply(cx);
         cx.refresh_windows();
     }
 }
@@ -442,6 +498,26 @@ impl AppSettings {
 #[cfg(test)]
 mod tests {
     use super::{AppSettings, TtsNotifications};
+
+    #[test]
+    fn times_follow_the_clock_setting() {
+        use chrono::NaiveTime;
+        let evening = NaiveTime::from_hms_opt(18, 30, 5).unwrap();
+        super::CLOCK_24H.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(
+            evening.format(super::time_format(false)).to_string(),
+            "18:30"
+        );
+        assert_eq!(
+            evening.format(super::time_format(true)).to_string(),
+            "18:30:05"
+        );
+        super::CLOCK_24H.store(false, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(
+            evening.format(super::time_format(false)).to_string(),
+            "6:30 PM"
+        );
+    }
 
     #[test]
     fn a_muted_user_plays_silently_whatever_their_volume() {

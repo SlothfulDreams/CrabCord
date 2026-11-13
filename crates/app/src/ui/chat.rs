@@ -216,6 +216,8 @@ impl ChatView {
         });
 
         let subscriptions = vec![
+            // The rows are cached; display settings change how they look.
+            cx.observe_global::<AppSettings>(|this, cx| this.invalidate_rows(cx)),
             cx.subscribe_in(&composer, window, Self::on_composer_event),
             cx.subscribe(&search, |_, search, event: &InputEvent, cx| {
                 if let InputEvent::PressEnter { .. } = event {
@@ -822,6 +824,7 @@ fn interaction_line(store: &Store, guild: Option<Snowflake>, message: &Message) 
         .and_then(|m| m.nick.clone())
         .unwrap_or_else(|| user.display_name().to_owned());
     let name_color = guild
+        .filter(|_| crate::settings::role_colors())
         .and_then(|g| store.member_color(g, user.id))
         .map_or(palette.text, crate::theme::hex);
     let command = interaction
@@ -1035,11 +1038,21 @@ pub fn format_timestamp(timestamp: DateTime<Utc>) -> String {
     let today = Local::now().date_naive();
     let date = local.date_naive();
     if date == today {
-        format!("Today at {}", local.format("%-I:%M %p"))
+        format!(
+            "Today at {}",
+            local.format(crate::settings::time_format(false))
+        )
     } else if today.pred_opt() == Some(date) {
-        format!("Yesterday at {}", local.format("%-I:%M %p"))
+        format!(
+            "Yesterday at {}",
+            local.format(crate::settings::time_format(false))
+        )
     } else {
-        local.format("%-m/%-d/%y, %-I:%M %p").to_string()
+        let date = local.format("%-m/%-d/%y");
+        format!(
+            "{date}, {}",
+            local.format(crate::settings::time_format(false))
+        )
     }
 }
 
@@ -1064,6 +1077,10 @@ impl ChatView {
         let hovered = !pending && self.hovered == Some(message.id);
 
         let body = self.render_message_body(store, message, guild, pending, failed, cx);
+        let settings = AppSettings::get(cx);
+        // Compact messages each carry their time and author on one line.
+        let compact = settings.compact;
+        let grouped = grouped && !compact;
         let row = div()
             .relative()
             .w_full()
@@ -1071,7 +1088,9 @@ impl ChatView {
             .py(px(2.))
             .flex()
             .gap_4()
-            .when(!grouped, |s| s.mt_4())
+            .text_size(rems(settings.chat_font_size / 16.0))
+            .when(!grouped && !compact, |s| s.mt_4())
+            .when(compact, |s| s.gap_2())
             .when(mentioned, |s| {
                 s.bg(palette.highlight_bg)
                     .border_l_2()
@@ -1089,7 +1108,7 @@ impl ChatView {
                 message
                     .timestamp
                     .with_timezone(&Local)
-                    .format("%-I:%M %p")
+                    .format(crate::settings::time_format(false))
                     .to_string()
             });
             return row
@@ -1119,6 +1138,33 @@ impl ChatView {
             ),
             None => interaction_line(store, guild, message).map(IntoElement::into_any_element),
         };
+        if compact {
+            let time = message
+                .timestamp
+                .with_timezone(&Local)
+                .format(crate::settings::time_format(false))
+                .to_string();
+            let header = self.render_author_header(store, message, guild, cx);
+            return div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .when_some(reply, |s, reply| s.child(reply))
+                .child(
+                    row.child(
+                        div()
+                            .w(px(56.))
+                            .flex_none()
+                            .pt(px(3.))
+                            .text_xs()
+                            .text_color(palette.text_faint)
+                            .whitespace_nowrap()
+                            .child(time),
+                    )
+                    .child(div().flex_none().child(header))
+                    .child(div().flex_1().min_w_0().child(body)),
+                );
+        }
         let avatar_button = div()
             .id(ElementId::Name(format!("avatar-{}", message.id).into()))
             .flex_none()
@@ -1199,6 +1245,7 @@ impl ChatView {
         let palette = palette();
         let author_id = message.author.id;
         let name_color = guild
+            .filter(|_| crate::settings::role_colors())
             .and_then(|g| store.member_color(g, author_id))
             .map_or(palette.text, crate::theme::hex);
         let name = store.author_name(message);
@@ -1220,20 +1267,26 @@ impl ChatView {
                     .context_menu(self.author_menu(author_id, guild, cx)),
             )
             .children(author_tag(&message.author))
-            .child({
-                let full = message
-                    .timestamp
-                    .with_timezone(&Local)
-                    .format("%A, %B %-d, %Y at %-I:%M %p")
-                    .to_string();
-                div()
-                    .id(ElementId::Name(format!("time-{}", message.id).into()))
-                    .text_xs()
-                    .text_color(palette.text_faint)
-                    .tooltip(move |window, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new(full.clone()).build(window, cx)
-                    })
-                    .child(format_timestamp(message.timestamp))
+            .when(!AppSettings::get(cx).compact, |s| {
+                s.child({
+                    let full = message
+                        .timestamp
+                        .with_timezone(&Local)
+                        .format(&format!(
+                            "%A, %B %-d, %Y at {}",
+                            crate::settings::time_format(false)
+                        ))
+                        .to_string();
+                    div()
+                        .id(ElementId::Name(format!("time-{}", message.id).into()))
+                        .text_xs()
+                        .text_color(palette.text_faint)
+                        .tooltip(move |window, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new(full.clone())
+                                .build(window, cx)
+                        })
+                        .child(format_timestamp(message.timestamp))
+                })
             })
     }
 
@@ -1854,6 +1907,7 @@ impl ChatView {
                 .child("Blocked message");
         }
         let name_color = guild
+            .filter(|_| crate::settings::role_colors())
             .and_then(|g| store.member_color(g, reply.author.id))
             .map_or(palette.text, crate::theme::hex);
         let text = crabcord_markdown::plain_text(&reply.content);
