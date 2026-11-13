@@ -141,6 +141,8 @@ pub enum SessionEvent {
     OpenModal(Arc<crabcord_gateway::InteractionModal>),
     /// A server being previewed has arrived, to be shown.
     ShowPreview(Snowflake),
+    /// Someone is to be @mentioned in the message being written.
+    Mention(Snowflake),
 }
 
 /// Things to do on a stage.
@@ -215,6 +217,13 @@ pub enum ModerationAction {
     ServerAvatar {
         guild: Snowflake,
         avatar: Option<String>,
+    },
+    /// Gives a member a role, or takes it away.
+    Role {
+        guild: Snowflake,
+        user: Snowflake,
+        role: Snowflake,
+        on: bool,
     },
 }
 
@@ -2121,6 +2130,29 @@ impl Session {
                 .fire(cx, |client| async move {
                     client.set_server_avatar(guild, avatar.as_deref()).await
                 }),
+            ModerationAction::Role {
+                guild,
+                user,
+                role,
+                on,
+            } => {
+                // Shown at once; the member update that follows confirms it.
+                if let Some(member) = self
+                    .store
+                    .guilds
+                    .get_mut(&guild)
+                    .and_then(|g| g.members.get_mut(&user))
+                {
+                    member.roles.retain(|r| *r != role);
+                    if on {
+                        member.roles.push(role);
+                    }
+                }
+                cx.notify();
+                self.fire(cx, |client| async move {
+                    client.set_member_role(guild, user, role, on).await
+                });
+            }
         }
     }
 
@@ -2140,6 +2172,56 @@ impl Session {
 
     pub fn open_server_settings(&mut self, guild: Snowflake, cx: &mut Context<Self>) {
         cx.emit(SessionEvent::OpenServerSettings(guild));
+    }
+
+    /// Sends `user` an invite to `guild` in a DM.
+    pub fn invite_user(&mut self, guild: Snowflake, user: Snowflake, cx: &mut Context<Self>) {
+        let channel = self
+            .store
+            .channel_groups(guild)
+            .iter()
+            .flat_map(|group| group.channels.iter())
+            .find(|c| {
+                self.store
+                    .permissions_in(c.id)
+                    .contains(crabcord_api::Permissions::CREATE_INSTANT_INVITE)
+            })
+            .map(|c| c.id);
+        let Some(channel) = channel else {
+            return;
+        };
+        let client = self.client.clone();
+        cx.spawn(async move |this, cx| {
+            let invite = on_tokio(async move { client.create_invite(channel).await }).await;
+            this.update(cx, |this, cx| {
+                let Some(invite) = Self::report(invite, cx) else {
+                    return;
+                };
+                let link = format!("https://discord.gg/{}", invite.code);
+                let session = cx.entity();
+                this.open_dm(user, cx, move |dm, cx| {
+                    session.update(cx, |this, cx| {
+                        let request = CreateMessage {
+                            content: link,
+                            nonce: Some(Snowflake::nonce().to_string()),
+                            ..Default::default()
+                        };
+                        this.send_message(dm, request, cx);
+                        cx.emit(SessionEvent::Notice("Invite sent".into()));
+                    });
+                });
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Opens a DM with `user` and rings them.
+    pub fn call_user(&mut self, user: Snowflake, cx: &mut Context<Self>) {
+        let session = cx.entity();
+        self.open_dm(user, cx, move |dm, cx| {
+            session.update(cx, |this, cx| this.start_call(dm, cx));
+        });
     }
 
     /// Creates a week-long invite to `channel` and copies its link.

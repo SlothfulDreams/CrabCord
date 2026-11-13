@@ -10,7 +10,7 @@ use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
 
 use super::members::OnUser;
-use crate::session::Session;
+use crate::session::{RelationshipAction, Session, SessionEvent};
 use crate::settings::AppSettings;
 
 /// Fills a context menu for the item with the given ID.
@@ -308,6 +308,51 @@ pub fn guild_menu(session: Entity<Session>) -> MenuFor {
     })
 }
 
+/// Add, accept or remove a friend, and block or unblock.
+fn relationship_items(
+    mut menu: PopupMenu,
+    session: &Entity<Session>,
+    user: Snowflake,
+    bot: bool,
+    cx: &App,
+) -> PopupMenu {
+    use crabcord_api::models::RelationshipType;
+    let kind = session
+        .read(cx)
+        .store
+        .relationships
+        .get(&user)
+        .map_or(RelationshipType::None, |r| r.kind);
+    let item = |label: &'static str, action: RelationshipAction| {
+        let session = session.clone();
+        PopupMenuItem::new(label).on_click(move |_, _, cx| {
+            session.update(cx, |s, cx| s.relationship_action(action, cx));
+        })
+    };
+    let friend = match kind {
+        _ if bot => None,
+        RelationshipType::Friend => Some(item("Remove Friend", RelationshipAction::Remove(user))),
+        RelationshipType::IncomingRequest => Some(item(
+            "Accept Friend Request",
+            RelationshipAction::Accept(user),
+        )),
+        RelationshipType::OutgoingRequest => Some(item(
+            "Cancel Friend Request",
+            RelationshipAction::Remove(user),
+        )),
+        RelationshipType::Blocked => None,
+        _ => Some(item("Add Friend", RelationshipAction::Accept(user))),
+    };
+    if let Some(friend) = friend {
+        menu = menu.item(friend);
+    }
+    menu.item(if kind == RelationshipType::Blocked {
+        item("Unblock", RelationshipAction::Remove(user))
+    } else {
+        item("Block", RelationshipAction::Block(user))
+    })
+}
+
 /// Actions on a user, with moderation entries when the current user has the
 /// permissions for them in `guild`.
 pub fn user_menu(
@@ -338,16 +383,49 @@ pub fn user_menu(
             PopupMenuItem::new("Profile")
                 .on_click(move |_, window, cx| on_profile(user_id, window, cx)),
         );
+        let bot = store.user(user_id).is_some_and(|u| u.bot);
         if user_id != me {
-            let on_message = on_message.clone();
+            let (on_message, mention, call) =
+                (on_message.clone(), session.clone(), session.clone());
+            menu = menu
+                .item(PopupMenuItem::new("Mention").on_click(move |_, _, cx| {
+                    mention.update(cx, |_, cx| cx.emit(SessionEvent::Mention(user_id)));
+                }))
+                .item(
+                    PopupMenuItem::new("Message")
+                        .on_click(move |_, window, cx| on_message(user_id, window, cx)),
+                );
+            if !bot {
+                menu = menu.item(PopupMenuItem::new("Call").on_click(move |_, _, cx| {
+                    call.update(cx, |s, cx| s.call_user(user_id, cx));
+                }));
+            }
+            let note = session.clone();
             menu = menu.item(
-                PopupMenuItem::new("Message")
-                    .on_click(move |_, window, cx| on_message(user_id, window, cx)),
+                PopupMenuItem::new("Add Note").on_click(move |_, window, cx| {
+                    super::user_actions::open_note(note.clone(), user_id, window, cx);
+                }),
             );
         }
         menu = menu.separator().item(copy_item("Copy Username", username));
         if developer {
             menu = menu.item(copy_item("Copy User ID", user_id.to_string()));
+        }
+        if user_id != me {
+            menu = relationship_items(menu.separator(), &session, user_id, bot, cx);
+            let invite = session.clone();
+            menu = menu.item(PopupMenuItem::new("Invite to Server").on_click(
+                move |_, window, cx| {
+                    super::user_actions::open_invite(invite.clone(), user_id, window, cx);
+                },
+            ));
+        }
+        if let Some(guild) = guild.filter(|_| guild_permissions.contains(Permissions::MANAGE_ROLES))
+        {
+            let roles = session.clone();
+            menu = menu.item(PopupMenuItem::new("Roles").on_click(move |_, window, cx| {
+                super::user_actions::open_roles(roles.clone(), guild, user_id, window, cx);
+            }));
         }
         if let Some(guild) = guild {
             let own = user_id == me;

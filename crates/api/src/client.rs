@@ -1620,6 +1620,22 @@ impl Client {
         .await
     }
 
+    /// Gives a member a role, or takes it away.
+    pub async fn set_member_role(
+        &self,
+        guild: Snowflake,
+        user: Snowflake,
+        role: Snowflake,
+        on: bool,
+    ) -> Result<()> {
+        let path = format!("/guilds/{guild}/members/{user}/roles/{role}");
+        if on {
+            self.send_empty(Method::PUT, &path).await
+        } else {
+            self.send_empty(Method::DELETE, &path).await
+        }
+    }
+
     /// Times a member out until `until`, or removes the timeout with `None`.
     pub async fn timeout_member(
         &self,

@@ -1133,7 +1133,8 @@ impl ChatView {
                 palette.chat,
                 message.author.avatar_decoration_data.as_ref(),
             ))
-            .on_click(cx.listener(move |_, _, _, cx| cx.emit(ChatEvent::OpenProfile(author_id))));
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(ChatEvent::OpenProfile(author_id))))
+            .context_menu(self.author_menu(author_id, guild, cx));
         let header = self.render_author_header(store, message, guild, cx);
 
         div()
@@ -1152,6 +1153,37 @@ impl ChatView {
                         .child(body),
                 ),
             )
+    }
+
+    /// The menu for a message's author: the same one the member list has.
+    fn author_menu(
+        &self,
+        author: Snowflake,
+        guild: Option<Snowflake>,
+        cx: &Context<Self>,
+    ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+        let this = cx.weak_entity();
+        let on_profile: super::members::OnUser = Rc::new({
+            let this = this.clone();
+            move |user, _, cx| {
+                this.update(cx, |_, cx| cx.emit(ChatEvent::OpenProfile(user)))
+                    .ok();
+            }
+        });
+        let on_message: super::members::OnUser = Rc::new({
+            let session = self.session.clone();
+            move |user, _, cx| {
+                let this = this.clone();
+                session.update(cx, |s, cx| {
+                    s.open_dm(user, cx, move |dm, cx| {
+                        this.update(cx, |_, cx| cx.emit(ChatEvent::OpenChannel(dm)))
+                            .ok();
+                    });
+                });
+            }
+        });
+        let menu = super::menus::user_menu(self.session.clone(), guild, on_profile, on_message);
+        move |popup, window, cx| menu(popup, author, window, cx)
     }
 
     /// The author name, bot badge and timestamp above an ungrouped message.
@@ -1182,7 +1214,8 @@ impl ChatView {
                     .child(name)
                     .on_click(
                         cx.listener(move |_, _, _, cx| cx.emit(ChatEvent::OpenProfile(author_id))),
-                    ),
+                    )
+                    .context_menu(self.author_menu(author_id, guild, cx)),
             )
             .children(author_tag(&message.author))
             .child({
@@ -1986,6 +2019,14 @@ impl ChatView {
         let suggestions = crate::spell::suggestions(&word);
         self.spelling = Some((range, suggestions.clone()));
         Some(suggestions)
+    }
+
+    /// Types `text` into the composer where the cursor is.
+    pub fn insert_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = text.to_owned();
+        self.composer
+            .update(cx, |state, cx| state.replace(text, window, cx));
+        self.focus_composer(window, cx);
     }
 
     fn use_suggestion(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {

@@ -38,6 +38,7 @@ mod settings_view;
 mod sidebar;
 mod switcher;
 mod uploads;
+mod user_actions;
 mod user_panel;
 mod voice_message;
 mod voice_settings;

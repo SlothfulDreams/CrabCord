@@ -410,6 +410,12 @@ impl Workspace {
             SessionEvent::Error(message) | SessionEvent::Notice(message) => {
                 window.push_notification(message.clone(), cx);
             }
+            SessionEvent::Mention(user) => {
+                if let Some(chat) = self.shown_chat().cloned() {
+                    let mention = format!("<@{user}> ");
+                    chat.update(cx, |chat, cx| chat.insert_text(&mention, window, cx));
+                }
+            }
             SessionEvent::ShowPreview(guild) => {
                 // Discovery, where it was asked for, makes way for it.
                 window.close_dialog(cx);
