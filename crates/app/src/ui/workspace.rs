@@ -410,6 +410,9 @@ impl Workspace {
             SessionEvent::Error(message) | SessionEvent::Notice(message) => {
                 window.push_notification(message.clone(), cx);
             }
+            SessionEvent::OpenChannel(channel) => {
+                self.open_channel_anywhere(*channel, window, cx);
+            }
             SessionEvent::Mention(user) => {
                 if let Some(chat) = self.shown_chat().cloned() {
                     let mention = format!("<@{user}> ");

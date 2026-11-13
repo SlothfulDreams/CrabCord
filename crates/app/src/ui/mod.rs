@@ -6,6 +6,7 @@ mod call;
 mod channel_dialogs;
 mod channel_permissions;
 mod chat;
+mod community;
 mod components;
 mod discovery;
 mod dragging;

@@ -254,6 +254,36 @@ pub fn guild_menu(session: Entity<Session>) -> MenuFor {
                 true,
             ));
         }
+        if guild.properties.features.iter().any(|f| f == "COMMUNITY") {
+            use super::community::{
+                open_browse_channels, open_channels_and_roles, open_server_guide,
+            };
+            let (roles, browse, guide) = (session.clone(), session.clone(), session.clone());
+            menu = menu
+                .separator()
+                .item(
+                    PopupMenuItem::new("Channels & Roles").on_click(move |_, window, cx| {
+                        open_channels_and_roles(roles.clone(), guild_id, window, cx);
+                    }),
+                )
+                .item(
+                    PopupMenuItem::new("Browse Channels").on_click(move |_, window, cx| {
+                        open_browse_channels(browse.clone(), guild_id, window, cx);
+                    }),
+                )
+                .item(
+                    PopupMenuItem::new("Server Guide").on_click(move |_, window, cx| {
+                        let session = guide.clone();
+                        let open: super::sidebar::SelectChannel =
+                            std::rc::Rc::new(move |channel, _, cx| {
+                                session.update(cx, |_, cx| {
+                                    cx.emit(SessionEvent::OpenChannel(channel));
+                                });
+                            });
+                        open_server_guide(guide.clone(), guild_id, open, window, cx);
+                    }),
+                );
+        }
         // Invites go to the first channel you can invite people into.
         let invite_channel = store
             .channel_groups(guild_id)

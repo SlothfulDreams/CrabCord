@@ -466,6 +466,41 @@ impl Client {
         .await
     }
 
+    /// A server's onboarding questions, with the answers you've given.
+    pub async fn onboarding(&self, guild: Snowflake) -> Result<serde_json::Value> {
+        self.get(&format!("/guilds/{guild}/onboarding")).await
+    }
+
+    /// Your answers to a server's onboarding questions, which give you
+    /// their roles and channels.
+    pub async fn set_onboarding_responses(
+        &self,
+        guild: Snowflake,
+        options: &[Snowflake],
+    ) -> Result<()> {
+        self.send_json_discard(
+            Method::PUT,
+            &format!("/guilds/{guild}/onboarding-responses"),
+            serde_json::json!({ "onboarding_responses": options }),
+        )
+        .await
+    }
+
+    /// A server's guide for new members, if it has one.
+    pub async fn server_guide(&self, guild: Snowflake) -> Result<Option<serde_json::Value>> {
+        let bytes = self
+            .request_raw(
+                Method::GET,
+                &format!("/guilds/{guild}/new-member-welcome"),
+                Body::None,
+            )
+            .await?;
+        if bytes.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(serde_json::from_slice(&bytes)?))
+    }
+
     /// The events in `guild` you've said you're interested in.
     pub async fn interesting_events(&self, guild: Snowflake) -> Result<Vec<Snowflake>> {
         let rsvps: Vec<serde_json::Value> = self

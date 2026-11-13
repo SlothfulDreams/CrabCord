@@ -163,8 +163,24 @@ pub fn render_guild_sidebar(
         .guild_settings
         .get(&Some(guild_id))
         .is_some_and(|s| s.hide_muted_channels);
+    // With only picked channels shown (Browse Channels), the others hide
+    // unless they're open or mention you.
+    let settings = store.guild_settings.get(&Some(guild_id));
+    let picked_only = settings.is_some_and(|s| s.flags & crate::session::OPT_IN_CHANNELS_ON != 0);
+    let picked = |id: Snowflake| {
+        settings.is_some_and(|s| {
+            s.channel_overrides
+                .iter()
+                .any(|o| o.channel_id == id && o.flags & crate::session::OPT_IN_ENABLED != 0)
+        })
+    };
     let hidden = |channel: &Channel| {
-        hide_muted && Some(channel.id) != selected && store.is_channel_muted(channel)
+        let open = Some(channel.id) == selected;
+        let unpicked = picked_only
+            && !picked(channel.id)
+            && !channel.parent_id.is_some_and(picked)
+            && store.mention_count(channel.id) == 0;
+        !open && (unpicked || hide_muted && store.is_channel_muted(channel))
     };
     for mut group in store.channel_groups(guild_id) {
         group.channels.retain(|channel| !hidden(channel));

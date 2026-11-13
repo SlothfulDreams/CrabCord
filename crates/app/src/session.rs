@@ -143,6 +143,8 @@ pub enum SessionEvent {
     ShowPreview(Snowflake),
     /// Someone is to be @mentioned in the message being written.
     Mention(Snowflake),
+    /// A channel is to be opened, wherever it is.
+    OpenChannel(Snowflake),
 }
 
 /// Things to do on a stage.
@@ -195,7 +197,16 @@ pub enum NotificationChange {
     HideMutedChannels(bool),
     /// A channel's own level; `Inherit` follows its category or server.
     Channel(Snowflake, crabcord_api::models::NotificationLevel),
+    /// Whether a channel is one you've picked in Browse Channels.
+    OptIn(Snowflake, bool),
+    /// Whether the channel list shows only the channels you've picked.
+    PickedChannelsOnly(bool),
 }
+
+/// Your guild settings flag: the channel list shows only picked channels.
+pub const OPT_IN_CHANNELS_ON: u64 = 1 << 14;
+/// The flag a channel you've picked carries.
+pub const OPT_IN_ENABLED: u64 = 1 << 12;
 
 #[derive(Debug, Clone)]
 pub enum ModerationAction {
@@ -2131,6 +2142,44 @@ impl Session {
             NotificationChange::HideMutedChannels(on) => {
                 settings.hide_muted_channels = on;
                 serde_json::json!({ "hide_muted_channels": on })
+            }
+            NotificationChange::OptIn(channel, on) => {
+                let flags = match settings
+                    .channel_overrides
+                    .iter_mut()
+                    .find(|o| o.channel_id == channel)
+                {
+                    Some(found) => {
+                        found.flags = if on {
+                            found.flags | OPT_IN_ENABLED
+                        } else {
+                            found.flags & !OPT_IN_ENABLED
+                        };
+                        found.flags
+                    }
+                    None => {
+                        let flags = if on { OPT_IN_ENABLED } else { 0 };
+                        settings.channel_overrides.push(ChannelOverride {
+                            channel_id: channel,
+                            flags,
+                            message_notifications: crabcord_api::models::NotificationLevel::Inherit,
+                            ..Default::default()
+                        });
+                        flags
+                    }
+                };
+                serde_json::json!({ "channel_overrides": { channel.to_string(): { "flags": flags } } })
+            }
+            NotificationChange::PickedChannelsOnly(on) => {
+                // Exactly one of the pair is set once you've chosen.
+                const OPT_IN_CHANNELS_OFF: u64 = 1 << 13;
+                settings.flags &= !(OPT_IN_CHANNELS_ON | OPT_IN_CHANNELS_OFF);
+                settings.flags |= if on {
+                    OPT_IN_CHANNELS_ON
+                } else {
+                    OPT_IN_CHANNELS_OFF
+                };
+                serde_json::json!({ "flags": settings.flags })
             }
             NotificationChange::Channel(channel, level) => {
                 match settings
