@@ -30,19 +30,24 @@ pub fn activity_text(store: &Store, user: Snowflake) -> Option<String> {
     if custom.is_some() {
         return custom;
     }
-    let activity = presence
+    presence
         .activities
         .iter()
-        .find(|a| a.kind != ActivityType::Custom)?;
+        .find(|a| a.kind != ActivityType::Custom)
+        .map(activity_line)
+}
+
+/// "Playing Minecraft", "Listening to Spotify".
+pub fn activity_line(activity: &crabcord_api::models::Activity) -> String {
     let verb = match activity.kind {
         ActivityType::Playing => "Playing",
         ActivityType::Streaming => "Streaming",
         ActivityType::Listening => "Listening to",
         ActivityType::Watching => "Watching",
         ActivityType::Competing => "Competing in",
-        _ => return Some(activity.name.clone()),
+        _ => return activity.name.clone(),
     };
-    Some(format!("{verb} {}", activity.name))
+    format!("{verb} {}", activity.name)
 }
 
 fn group_label(store: &Store, guild: Snowflake, id: &str, count: u32) -> String {

@@ -536,6 +536,23 @@ pub fn user_menu(
                     super::user_actions::open_note(note.clone(), user_id, window, cx);
                 }),
             );
+            let friend = store
+                .relationships
+                .get(&user_id)
+                .is_some_and(|r| r.kind == crabcord_api::models::RelationshipType::Friend);
+            if friend {
+                let nickname = session.clone();
+                menu = menu.item(PopupMenuItem::new("Edit Friend Nickname").on_click(
+                    move |_, window, cx| {
+                        super::user_actions::open_friend_nickname(
+                            nickname.clone(),
+                            user_id,
+                            window,
+                            cx,
+                        );
+                    },
+                ));
+            }
         }
         menu = menu.separator().item(copy_item("Copy Username", username));
         if developer {

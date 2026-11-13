@@ -57,6 +57,57 @@ pub fn open_note(session: Entity<Session>, user: Snowflake, window: &mut Window,
     });
 }
 
+/// The name you know a friend by, which only you see.
+pub fn open_friend_nickname(
+    session: Entity<Session>,
+    user: Snowflake,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let current = session
+        .read(cx)
+        .store
+        .relationships
+        .get(&user)
+        .and_then(|r| r.nickname.clone())
+        .unwrap_or_default();
+    let input = cx.new(|cx| {
+        InputState::new(window, cx)
+            .placeholder("Their name, as you know them")
+            .default_value(current)
+    });
+    input.read(cx).focus_handle(cx).focus(window, cx);
+    window.open_dialog(cx, move |dialog, _, _| {
+        let (session, input) = (session.clone(), input.clone());
+        dialog
+            .w(px(400.))
+            .title("Edit Friend Nickname")
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_sm()
+                            .child("Only you see it, everywhere outside servers. Leave it empty to use their own name."),
+                    )
+                    .child(Input::new(&input)),
+            )
+            .footer(
+                DialogFooter::new().child(
+                    Button::new("friend-nickname-save").primary().label("Save").on_click(
+                        move |_, window, cx| {
+                            let nickname = input.read(cx).value().trim().to_owned();
+                            session.update(cx, |s, cx| s.set_friend_nickname(user, nickname, cx));
+                            window.close_dialog(cx);
+                        },
+                    ),
+                ),
+            )
+    });
+}
+
 /// The roles you may give `user` in `guild`, each with a switch: those
 /// below your own highest, unless you own the server.
 pub fn open_roles(

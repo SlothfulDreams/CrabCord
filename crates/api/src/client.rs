@@ -970,6 +970,16 @@ impl Client {
         .await
     }
 
+    /// The name you know a friend by, which only you see; None clears it.
+    pub async fn set_friend_nickname(&self, user: Snowflake, nickname: Option<&str>) -> Result<()> {
+        self.send_json_discard(
+            Method::PATCH,
+            &format!("/users/@me/relationships/{user}"),
+            serde_json::json!({ "nickname": nickname }),
+        )
+        .await
+    }
+
     /// Removes a friend, cancels or declines a request, or unblocks.
     pub async fn remove_relationship(&self, user: Snowflake) -> Result<()> {
         self.send_empty(Method::DELETE, &format!("/users/@me/relationships/{user}"))

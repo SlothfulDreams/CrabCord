@@ -2736,6 +2736,23 @@ impl Session {
         .detach();
     }
 
+    /// Names a friend for you alone; empty goes back to their own name.
+    pub fn set_friend_nickname(
+        &mut self,
+        user: Snowflake,
+        nickname: String,
+        cx: &mut Context<Self>,
+    ) {
+        let nickname = (!nickname.is_empty()).then_some(nickname);
+        if let Some(relationship) = self.store.relationships.get_mut(&user) {
+            relationship.nickname.clone_from(&nickname);
+        }
+        cx.notify();
+        self.fire(cx, move |client| async move {
+            client.set_friend_nickname(user, nickname.as_deref()).await
+        });
+    }
+
     pub fn set_note(&mut self, user: Snowflake, note: String, cx: &mut Context<Self>) {
         if self.store.user_notes.get(&user) == Some(&note) {
             return;

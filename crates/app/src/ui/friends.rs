@@ -6,9 +6,11 @@ use crabcord_api::models::{RelationshipType, Status};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::{Disableable as _, Icon, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use std::rc::Rc;
 
 use super::avatar::avatar_on;
 use super::members::activity_text;
@@ -36,6 +38,8 @@ pub struct FriendsView {
     username: Entity<InputState>,
     request_result: Option<Result<String, String>>,
     sending: bool,
+    /// Each friend's right-click menu.
+    menu: super::menus::MenuFor,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -56,8 +60,22 @@ impl FriendsView {
                 _ => {}
             }),
         ];
+        let this = cx.weak_entity();
+        let on_profile: super::members::OnUser = Rc::new({
+            let this = this.clone();
+            move |user, _, cx| {
+                this.update(cx, |_, cx| cx.emit(FriendsEvent::OpenProfile(user)))
+                    .ok();
+            }
+        });
+        let on_message: super::members::OnUser = Rc::new(move |user, _, cx| {
+            this.update(cx, |_, cx| cx.emit(FriendsEvent::OpenDm(user)))
+                .ok();
+        });
+        let menu = super::menus::user_menu(session.clone(), None, on_profile, on_message);
         Self {
             session,
+            menu,
             tab: Tab::Online,
             username,
             request_result: None,
@@ -308,6 +326,10 @@ impl FriendsView {
             )
             .child(div().flex().gap_2().children(actions))
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(FriendsEvent::OpenProfile(user))))
+            .context_menu({
+                let menu = self.menu.clone();
+                move |popup, window, cx| menu(popup, user, window, cx)
+            })
     }
 
     fn render_add(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -470,6 +492,152 @@ impl Render for FriendsView {
             .flex_col()
             .bg(palette.chat)
             .child(header)
-            .child(body)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(div().flex_1().min_w_0().flex().flex_col().child(body))
+                    .child(self.render_active_now(cx)),
+            )
+    }
+}
+
+/// What a friend is up to, for Active Now: in a voice channel, or doing
+/// something other than just a custom status.
+struct Doing {
+    user: Snowflake,
+    name: String,
+    avatar: String,
+    what: String,
+    detail: Option<String>,
+    since: Option<u64>,
+}
+
+fn friends_doing(store: &crabcord_store::Store) -> Vec<Doing> {
+    let mut doing: Vec<Doing> = store
+        .relationships
+        .values()
+        .filter(|r| r.kind == RelationshipType::Friend)
+        .filter_map(|r| {
+            let user = r.user_id.unwrap_or(r.id);
+            let voice = store.guilds.values().find_map(|guild| {
+                let channel = guild.voice_states.get(&user)?.channel_id?;
+                let name = store.channels.get(&channel)?.name.clone()?;
+                Some((format!("In {name}"), guild.properties.name.clone()))
+            });
+            let activity = store.presences.get(&user).and_then(|p| {
+                p.activities
+                    .iter()
+                    .find(|a| a.kind != crabcord_api::models::ActivityType::Custom)
+            });
+            let (what, detail, since) = match (voice, activity) {
+                (Some((what, server)), _) => (what, Some(server), None),
+                (None, Some(activity)) => (
+                    super::members::activity_line(activity),
+                    activity.details.clone().or_else(|| activity.state.clone()),
+                    activity.timestamps.as_ref().and_then(|t| t.start),
+                ),
+                (None, None) => return None,
+            };
+            Some(Doing {
+                user,
+                name: store.display_name(None, user),
+                avatar: store
+                    .user(user)
+                    .map(|u| u.avatar_url(80))
+                    .unwrap_or_default(),
+                what,
+                detail,
+                since,
+            })
+        })
+        .collect();
+    doing.sort_by_key(|d| d.name.to_lowercase());
+    doing
+}
+
+impl FriendsView {
+    /// The column of friends who are playing something or in a call.
+    fn render_active_now(&self, cx: &Context<Self>) -> impl IntoElement {
+        let palette = palette();
+        let doing = friends_doing(&self.session.read(cx).store);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        div()
+            .id("active-now")
+            .w(px(340.))
+            .flex_none()
+            .h_full()
+            .overflow_y_scroll()
+            .border_l_1()
+            .border_color(palette.divider)
+            .p_4()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(div().text_lg().font_weight(FontWeight::BOLD).child("Active Now"))
+            .when(doing.is_empty(), |s| {
+                s.child(
+                    div()
+                        .pt_4()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_1()
+                        .text_center()
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child("It's quiet for now..."))
+                        .child(div().text_sm().text_color(palette.text_muted).child(
+                            "When a friend starts an activity, like playing a game or hanging out in voice, it shows here.",
+                        )),
+                )
+            })
+            .children(doing.into_iter().map(|d| {
+                let user = d.user;
+                let elapsed = d.since.filter(|s| *s <= now).map(|since| {
+                    let minutes = (now - since) / 60_000;
+                    if minutes >= 60 {
+                        format!("for {}h {}m", minutes / 60, minutes % 60)
+                    } else {
+                        format!("for {minutes}m")
+                    }
+                });
+                div()
+                    .id(ElementId::Name(format!("active-{user}").into()))
+                    .p_3()
+                    .rounded_lg()
+                    .bg(palette.panel)
+                    .border_1()
+                    .border_color(palette.divider)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(palette.hover))
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(FriendsEvent::OpenProfile(user))))
+                    .context_menu({
+                        let menu = self.menu.clone();
+                        move |popup, window, cx| menu(popup, user, window, cx)
+                    })
+                    .flex()
+                    .gap_3()
+                    .child(
+                        img(d.avatar)
+                            .size(px(40.))
+                            .rounded_full()
+                            .flex_none(),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(d.name))
+                            .child(div().text_sm().text_color(palette.text_muted).truncate().child(d.what))
+                            .children(d.detail.map(|detail| {
+                                div().text_xs().text_color(palette.text_faint).truncate().child(detail)
+                            }))
+                            .children(elapsed.map(|elapsed| {
+                                div().text_xs().text_color(palette.text_faint).child(elapsed)
+                            })),
+                    )
+            }))
     }
 }
