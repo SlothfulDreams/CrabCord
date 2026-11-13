@@ -180,6 +180,31 @@ pub fn role_colors() -> bool {
     ROLE_COLORS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+static SHOW_EMBEDS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+static INLINE_MEDIA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+static ANIMATE_EMOJI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+static ANIMATE_AVATARS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Whether embeds and link previews show under messages.
+pub fn show_embeds() -> bool {
+    SHOW_EMBEDS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether pictures and videos show in chat rather than as files.
+pub fn inline_media() -> bool {
+    INLINE_MEDIA.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether animated emoji move.
+pub fn animate_emoji() -> bool {
+    ANIMATE_EMOJI.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether avatars play when hovered.
+pub fn animate_avatars() -> bool {
+    ANIMATE_AVATARS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// How to write a time of day, as `strftime` takes it, in the clock you
 /// chose; with seconds if `seconds`.
 pub fn time_format(seconds: bool) -> &'static str {
@@ -279,6 +304,14 @@ pub struct AppSettings {
     pub clock_24h: bool,
     /// Names in the colour of their highest coloured role.
     pub role_colors: bool,
+    /// Link previews and embeds under messages.
+    pub show_embeds: bool,
+    /// Pictures and videos shown in chat, rather than as files to open.
+    pub inline_media: bool,
+    /// Animated emoji move; otherwise they show still.
+    pub animate_emoji: bool,
+    /// Less movement: still emoji, and avatars that don't play on hover.
+    pub reduced_motion: bool,
 }
 
 /// The resolution and frame rate a Go Live stream is sent at.
@@ -393,6 +426,10 @@ impl Default for AppSettings {
             zoom: 1.0,
             clock_24h: false,
             role_colors: true,
+            show_embeds: true,
+            inline_media: true,
+            animate_emoji: true,
+            reduced_motion: false,
         }
     }
 }
@@ -447,6 +484,15 @@ impl AppSettings {
     pub fn apply(&self, cx: &mut App) {
         CLOCK_24H.store(self.clock_24h, std::sync::atomic::Ordering::Relaxed);
         ROLE_COLORS.store(self.role_colors, std::sync::atomic::Ordering::Relaxed);
+        let display = [
+            (&SHOW_EMBEDS, self.show_embeds),
+            (&INLINE_MEDIA, self.inline_media),
+            (&ANIMATE_EMOJI, self.animate_emoji && !self.reduced_motion),
+            (&ANIMATE_AVATARS, !self.reduced_motion),
+        ];
+        for (flag, on) in display {
+            flag.store(on, std::sync::atomic::Ordering::Relaxed);
+        }
         self.theme.apply(cx);
         // Everything is sized in rems, which follow the theme's font size.
         let zoom = self.zoom.clamp(0.5, 2.0);

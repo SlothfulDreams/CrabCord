@@ -1171,7 +1171,7 @@ impl ChatView {
             .cursor_pointer()
             .child(super::avatar::decorated_avatar(
                 // Animated avatars play while the message is hovered.
-                if hovered {
+                if hovered && crate::settings::animate_avatars() {
                     message.author.animated_avatar_url(80)
                 } else {
                     message.author.avatar_url(80)
@@ -1756,24 +1756,30 @@ impl ChatView {
                         .iter()
                         .cloned()
                         .partition(Attachment::is_audio);
-                    let (videos, other): (Vec<Attachment>, Vec<Attachment>) = other
-                        .into_iter()
-                        .partition(|a| a.is_playable_video() && video_poster(a).is_some());
+                    let inline = crate::settings::inline_media();
+                    let (videos, other): (Vec<Attachment>, Vec<Attachment>) =
+                        other.into_iter().partition(|a| {
+                            inline && a.is_playable_video() && video_poster(a).is_some()
+                        });
                     s.children(render_attachments(&other))
                         .children(videos.iter().map(|a| self.video_player(a, cx)))
                         .children(audio.into_iter().map(|a| self.audio_player(a, cx)))
                 }
             })
             .children(message.sticker_items.iter().map(render_sticker))
-            .when(message.flags & Message::FLAG_SUPPRESS_EMBEDS == 0, |s| {
-                s.children(
-                    message
-                        .embeds
-                        .iter()
-                        .enumerate()
-                        .map(|(index, embed)| render_embed(embed, index, &markdown, cx)),
-                )
-            })
+            .when(
+                message.flags & Message::FLAG_SUPPRESS_EMBEDS == 0
+                    && crate::settings::show_embeds(),
+                |s| {
+                    s.children(
+                        message
+                            .embeds
+                            .iter()
+                            .enumerate()
+                            .map(|(index, embed)| render_embed(embed, index, &markdown, cx)),
+                    )
+                },
+            )
             .children(render_components(
                 &message.components,
                 &markdown,
@@ -2855,7 +2861,8 @@ pub(super) fn render_forward(
 /// Several pictures in one message share a grid, like Discord's mosaic;
 /// everything else is listed on its own.
 fn render_attachments(attachments: &[Attachment]) -> Vec<AnyElement> {
-    let is_tile = |a: &&Attachment| a.is_image() && !a.is_spoiler();
+    let is_tile =
+        |a: &&Attachment| a.is_image() && !a.is_spoiler() && crate::settings::inline_media();
     let tiles: Vec<&Attachment> = attachments.iter().filter(is_tile).collect();
     if tiles.len() < 2 {
         return attachments.iter().map(render_attachment).collect();
@@ -2987,7 +2994,8 @@ fn video_poster(attachment: &Attachment) -> Option<Div> {
 
 fn render_attachment(attachment: &Attachment) -> AnyElement {
     let palette = palette();
-    if attachment.is_image() && !attachment.is_spoiler() {
+    let inline = crate::settings::inline_media();
+    if inline && attachment.is_image() && !attachment.is_spoiler() {
         let size = fit(
             attachment.width.unwrap_or(400),
             attachment.height.unwrap_or(300),
@@ -2998,7 +3006,7 @@ fn render_attachment(attachment: &Attachment) -> AnyElement {
     }
     let url = attachment.url.clone();
     let id = ElementId::Name(format!("attachment-{}", attachment.id).into());
-    if let Some(poster) = video_poster(attachment) {
+    if let Some(poster) = video_poster(attachment).filter(|_| inline) {
         return poster
             .id(id)
             .tooltip(tip("Open video"))

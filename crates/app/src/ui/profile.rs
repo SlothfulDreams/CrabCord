@@ -331,7 +331,11 @@ impl Render for ProfileCard {
                             .border_4()
                             .border_color(palette.sidebar)
                             .child(decorated_avatar(
-                                user.animated_avatar_url(160),
+                                if crate::settings::animate_avatars() {
+                                    user.animated_avatar_url(160)
+                                } else {
+                                    user.avatar_url(160)
+                                },
                                 px(80.),
                                 Some(status),
                                 palette.sidebar,

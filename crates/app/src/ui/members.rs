@@ -78,7 +78,7 @@ fn member_row(
     let url = store
         .user(user)
         .map(|u| {
-            if hovered {
+            if hovered && crate::settings::animate_avatars() {
                 u.animated_avatar_url(80)
             } else {
                 u.avatar_url(80)

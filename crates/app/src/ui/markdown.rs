@@ -592,7 +592,8 @@ fn flatten(inlines: &[Inline], style: Style, cx: &MarkdownContext, flat: &mut Fl
                 push_text(flat, &format!(":{name}:"), style, cx, None);
             }
             Inline::CustomEmoji { name, id, animated } => {
-                let url = crabcord_api::cdn::emoji(Snowflake(*id), *animated, 96);
+                let moving = *animated && crate::settings::animate_emoji();
+                let url = crabcord_api::cdn::emoji(Snowflake(*id), moving, 96);
                 flat.emoji.push((flat.text.len(), url, name.clone()));
             }
             Inline::Timestamp {

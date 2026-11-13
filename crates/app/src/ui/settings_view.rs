@@ -255,6 +255,34 @@ impl SettingsView {
                 |s, v| s.clock_24h = v,
             ))
             .child(self.toggle_row(
+                "show-embeds",
+                "Show embeds and link previews",
+                "Previews of links, and bots' embeds, under messages.",
+                settings.show_embeds,
+                |s, v| s.show_embeds = v,
+            ))
+            .child(self.toggle_row(
+                "inline-media",
+                "Show pictures and videos in chat",
+                "Otherwise they're files to open, like any other.",
+                settings.inline_media,
+                |s, v| s.inline_media = v,
+            ))
+            .child(self.toggle_row(
+                "animate-emoji",
+                "Play animated emoji",
+                "Otherwise animated emoji show still.",
+                settings.animate_emoji,
+                |s, v| s.animate_emoji = v,
+            ))
+            .child(self.toggle_row(
+                "reduced-motion",
+                "Reduce motion",
+                "Keep emoji still and don't play avatars on hover.",
+                settings.reduced_motion,
+                |s, v| s.reduced_motion = v,
+            ))
+            .child(self.toggle_row(
                 "role-colors",
                 "Show role colours in names",
                 "Names in chat and the member list take their highest coloured role's colour.",
