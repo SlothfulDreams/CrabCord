@@ -1607,6 +1607,7 @@ impl ChatView {
         });
         let reactions = pills.map(|(reaction, burst, count)| {
             let emoji = reaction.emoji.clone();
+            let viewed = emoji.clone();
             let message_id = message.id;
             render_reaction(reaction, burst, count)
                 .id(ElementId::Name(
@@ -1628,6 +1629,24 @@ impl ChatView {
                         session.toggle_reaction(channel, message_id, emoji, burst, cx);
                     });
                 }))
+                .context_menu({
+                    let (session, emoji) = (self.session.clone(), viewed);
+                    move |menu, _, _| {
+                        let (session, emoji) = (session.clone(), emoji.clone());
+                        menu.item(PopupMenuItem::new("View Reactions").on_click(
+                            move |_, window, cx| {
+                                super::reactions::open_reactors(
+                                    session.clone(),
+                                    (channel, message_id),
+                                    emoji.clone(),
+                                    burst,
+                                    window,
+                                    cx,
+                                );
+                            },
+                        ))
+                    }
+                })
         });
 
         div()

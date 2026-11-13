@@ -1289,6 +1289,23 @@ impl Client {
         self.send_empty(Method::DELETE, &path).await
     }
 
+    /// Who reacted to a message with `emoji` (the first 100), as a super
+    /// reaction if `burst`.
+    pub async fn reactors(
+        &self,
+        channel: Snowflake,
+        message: Snowflake,
+        emoji: &PartialEmoji,
+        burst: bool,
+    ) -> Result<Vec<User>> {
+        self.get(&format!(
+            "/channels/{channel}/messages/{message}/reactions/{}?limit=100&type={}",
+            encode_path(&emoji.reaction_key()),
+            u8::from(burst)
+        ))
+        .await
+    }
+
     pub async fn trigger_typing(&self, channel: Snowflake) -> Result<()> {
         self.send_empty(Method::POST, &format!("/channels/{channel}/typing"))
             .await

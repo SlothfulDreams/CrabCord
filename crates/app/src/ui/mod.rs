@@ -31,6 +31,7 @@ mod panel;
 mod poll;
 mod profile;
 mod profile_editor;
+mod reactions;
 mod security;
 mod server_pages;
 mod server_settings;
