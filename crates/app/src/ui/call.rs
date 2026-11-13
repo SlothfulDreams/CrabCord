@@ -7,10 +7,11 @@ use std::rc::Rc;
 
 use crabcord_api::models::{ChannelType, VoiceState};
 use crabcord_api::{Permissions, Snowflake};
+use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{Sizable as _, WindowExt as _};
+use gpui_kit::component::{Icon, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -83,6 +84,8 @@ pub fn render_call_stage(
         };
         let is_live = live.contains(&user);
         let watch = session.clone();
+        let has_video = call.videos.contains_key(&user);
+        let popout = session.clone();
         div()
             .relative()
             .w(tile_width)
@@ -125,6 +128,29 @@ pub fn render_call_stage(
                         .child("LIVE"),
                 )
             })
+            .when(has_video, |s| {
+                s.child(
+                    div()
+                        .id(SharedString::from(format!("pop-out-{user}")))
+                        .absolute()
+                        .top_2()
+                        .left_2()
+                        .p_1()
+                        .rounded_md()
+                        .bg(gpui_kit::black().opacity(0.6))
+                        .text_color(gpui_kit::white())
+                        .cursor_pointer()
+                        .tooltip(super::tip("Pop Out"))
+                        .child(Icon::new(IconName::ExternalLink).size_4())
+                        .on_click(move |_, _, cx| {
+                            super::video_popout::open(
+                                popout.clone(),
+                                super::video_popout::Shown::Camera(user),
+                                cx,
+                            );
+                        }),
+                )
+            })
             .when(is_live && user != me, |s| {
                 s.child(
                     div().absolute().bottom_2().right_2().child(
@@ -147,6 +173,7 @@ pub fn render_call_stage(
         .or_else(|| state.streaming.as_ref().map(|s| (s, true)))
         .map(|(stream, mine)| {
             let stop = session.clone();
+            let popout = session.clone();
             let title = if mine {
                 "Your stream".to_owned()
             } else {
@@ -189,6 +216,20 @@ pub fn render_call_stage(
                         .items_center()
                         .gap_3()
                         .child(div().text_sm().text_color(gpui_kit::white()).child(title))
+                        .child(
+                            Button::new("pop-out-stream")
+                                .small()
+                                .secondary()
+                                .icon(IconName::ExternalLink)
+                                .label("Pop Out")
+                                .on_click(move |_, _, cx| {
+                                    super::video_popout::open(
+                                        popout.clone(),
+                                        super::video_popout::Shown::Stream,
+                                        cx,
+                                    );
+                                }),
+                        )
                         .child(
                             Button::new("stop-stream-view")
                                 .small()

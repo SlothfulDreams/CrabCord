@@ -45,6 +45,7 @@ mod switcher;
 mod uploads;
 mod user_actions;
 mod user_panel;
+mod video_popout;
 mod voice_message;
 mod voice_settings;
 mod workspace;
