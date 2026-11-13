@@ -93,7 +93,11 @@ impl Render for Reactors {
                         .items_center()
                         .gap_2()
                         .child(avatar(user.avatar_url(64), px(24.), None))
-                        .child(store.display_name(guild, user.id))
+                        .child(
+                            guild
+                                .and_then(|g| store.member(g, user.id)?.nick.clone())
+                                .unwrap_or_else(|| user.display_name().to_owned()),
+                        )
                         .child(
                             div()
                                 .text_xs()
