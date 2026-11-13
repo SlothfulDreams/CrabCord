@@ -1,6 +1,7 @@
 mod account_access;
 mod account_pages;
 mod add_server;
+mod app_directory;
 mod autocomplete;
 mod avatar;
 mod call;
@@ -36,6 +37,7 @@ mod poll;
 mod profile;
 mod profile_editor;
 mod reactions;
+mod report;
 mod security;
 mod server_pages;
 mod server_settings;

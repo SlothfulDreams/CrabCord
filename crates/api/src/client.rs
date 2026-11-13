@@ -669,6 +669,46 @@ impl Client {
         Ok(reply["token"].as_str().unwrap_or_default().to_owned())
     }
 
+    /// The questions Discord asks to report a `kind` of thing: "message",
+    /// "user", "guild" and so on.
+    pub async fn report_menu(&self, kind: &str) -> Result<serde_json::Value> {
+        self.get(&format!("/reporting/menu/{}", encode_path(kind)))
+            .await
+    }
+
+    /// Sends a report made through [`Self::report_menu`]'s questions.
+    pub async fn submit_report(&self, kind: &str, report: serde_json::Value) -> Result<()> {
+        self.send_json_discard(
+            Method::POST,
+            &format!("/reporting/{}", encode_path(kind)),
+            report,
+        )
+        .await
+    }
+
+    /// A page of apps from the App Directory: those matching `query`, or
+    /// the most used.
+    pub async fn app_directory(
+        &self,
+        query: &str,
+        category: Option<u32>,
+        page: u32,
+    ) -> Result<serde_json::Value> {
+        let mut path = format!(
+            "/application-directory-static/search?page={page}&page_size=30&query={}",
+            encode_path(query)
+        );
+        if let Some(category) = category {
+            path.push_str(&format!("&category_id={category}"));
+        }
+        self.get(&path).await
+    }
+
+    /// The App Directory's categories.
+    pub async fn app_directory_categories(&self) -> Result<serde_json::Value> {
+        self.get("/application-directory-static/categories").await
+    }
+
     /// The devices signed in to your account.
     pub async fn auth_sessions(&self) -> Result<Vec<serde_json::Value>> {
         let reply: serde_json::Value = self.get("/auth/sessions").await?;

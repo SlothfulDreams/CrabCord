@@ -2538,11 +2538,29 @@ impl ChatView {
                     view.session
                         .update(cx, |s, cx| s.mark_unread(channel, id, cx));
                 }))
+                .item({
+                    let spoken = format!(
+                        "{} said {}",
+                        store.display_name(guild, message.author.id),
+                        content
+                    );
+                    PopupMenuItem::new("Speak Message")
+                        .on_click(move |_, _, _| crate::tts::speak(&spoken))
+                })
                 .separator()
                 .item(copy_item("Copy Text", content))
                 .item(copy_item("Copy Message Link", link));
             if developer {
                 menu = menu.item(copy_item("Copy Message ID", id.to_string()));
+            }
+            if !own {
+                menu = menu.item(action("Report Message", |view, window, cx, id| {
+                    let reported = super::report::Reported::Message {
+                        channel: view.channel,
+                        message: id,
+                    };
+                    super::report::open(view.session.clone(), reported, window, cx);
+                }));
             }
             if can_delete {
                 menu = menu

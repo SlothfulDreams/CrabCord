@@ -560,6 +560,13 @@ pub fn user_menu(
         }
         if user_id != me {
             menu = relationship_items(menu.separator(), &session, user_id, bot, cx);
+            let report = session.clone();
+            menu = menu.item(
+                PopupMenuItem::new("Report User").on_click(move |_, window, cx| {
+                    let reported = super::report::Reported::User(user_id);
+                    super::report::open(report.clone(), reported, window, cx);
+                }),
+            );
             let invite = session.clone();
             menu = menu.item(PopupMenuItem::new("Invite to Server").on_click(
                 move |_, window, cx| {

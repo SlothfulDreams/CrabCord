@@ -296,6 +296,16 @@ impl Render for Discovery {
                             .primary()
                             .label("Search")
                             .on_click(cx.listener(|this, _, _, cx| this.load(cx))),
+                    )
+                    .child(
+                        Button::new("discovery-apps")
+                            .secondary()
+                            .label("Browse Apps")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let session = this.session.clone();
+                                window.close_dialog(cx);
+                                super::app_directory::open(session, window, cx);
+                            })),
                     ),
             )
             .child(
