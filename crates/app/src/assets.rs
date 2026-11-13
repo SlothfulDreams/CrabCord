@@ -39,6 +39,7 @@ gpui_kit::assets::icon_assets!(
         Play,
         Plus,
         Reply,
+        Rocket,
         Search,
         Send,
         Settings,

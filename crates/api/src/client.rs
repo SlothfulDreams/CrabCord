@@ -875,6 +875,18 @@ impl Client {
         .await
     }
 
+    /// The activities that can be started in `guild`'s voice channels, or
+    /// in calls.
+    pub async fn activity_shelf(&self, guild: Option<Snowflake>) -> Result<ActivityShelf> {
+        match guild {
+            Some(guild) => {
+                self.get(&format!("/activities/shelf?guild_id={guild}"))
+                    .await
+            }
+            None => self.get("/activities/shelf").await,
+        }
+    }
+
     /// Starts an activity in a voice channel, or joins the one running.
     pub async fn launch_activity(
         &self,

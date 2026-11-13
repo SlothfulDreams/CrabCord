@@ -2,9 +2,10 @@
 //! Embedded App SDK's commands for it.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use crabcord_api::Snowflake;
-use crabcord_api::models::{EmbeddedActivity, User};
+use crabcord_api::models::{ActivityShelf, EmbeddedActivity, User};
 use crabcord_login::activity::ActivityWindow;
 use crabcord_rpc::embedded::{self, Incoming};
 use futures::StreamExt as _;
@@ -98,6 +99,87 @@ impl Session {
             .ok();
         })
         .detach();
+    }
+
+    /// The activities that can be started in the call you're in, best
+    /// first; empty while they load, which this starts.
+    pub fn activity_shelf(&mut self, cx: &mut Context<Self>) -> Arc<ActivityShelf> {
+        let guild = self.voice.as_ref().and_then(|call| call.guild_id);
+        if let Some(shelf) = self.activity_shelves.get(&guild) {
+            return shelf.clone();
+        }
+        self.activity_shelves.insert(guild, Arc::default());
+        let client = self.client.clone();
+        cx.spawn(async move |this, cx| {
+            let shelf = on_tokio(async move { client.activity_shelf(guild).await }).await;
+            this.update(cx, |this, cx| match shelf {
+                Ok(shelf) => {
+                    this.activity_shelves.insert(guild, Arc::new(shelf));
+                    cx.notify();
+                }
+                Err(err) => {
+                    // Asked for again next time.
+                    this.activity_shelves.remove(&guild);
+                    tracing::warn!("couldn't load the activities: {err}");
+                }
+            })
+            .ok();
+        })
+        .detach();
+        Arc::default()
+    }
+
+    /// Starts `application`'s activity in the call you're in, or joins it
+    /// if it's running already. It opens once Discord says it's running.
+    pub fn start_activity(&mut self, application: Snowflake, name: String, cx: &mut Context<Self>) {
+        let Some((channel, guild, session_id)) = self.voice.as_ref().and_then(|call| {
+            Some((
+                call.channel_id,
+                call.guild_id,
+                call.session_id()?.to_owned(),
+            ))
+        }) else {
+            return;
+        };
+        self.store.app_names.insert(application, name);
+        let client = self.client.clone();
+        cx.spawn(async move |this, cx| {
+            let launched = on_tokio(async move {
+                client
+                    .launch_activity(channel, application, &session_id, guild)
+                    .await
+            })
+            .await;
+            this.update(cx, |this, cx| match launched {
+                Ok(()) => {
+                    this.starting_activity = Some((channel, application));
+                    this.open_started_activity(cx);
+                }
+                Err(err) => cx.emit(SessionEvent::Error(
+                    format!("Couldn't start the activity: {err}").into(),
+                )),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Opens the activity you started, once you're in it.
+    pub(super) fn open_started_activity(&mut self, cx: &mut Context<Self>) {
+        let Some((channel, application)) = self.starting_activity else {
+            return;
+        };
+        let me = self.store.my_id();
+        let running = self.store.activities.get(&channel).and_then(|running| {
+            running.iter().find(|activity| {
+                activity.application_id == application
+                    && activity.participants.iter().any(|p| p.user_id == me)
+            })
+        });
+        if let Some(activity) = running.cloned() {
+            self.starting_activity = None;
+            self.open_activity(&activity, cx);
+        }
     }
 
     fn open_activity(&mut self, activity: &EmbeddedActivity, cx: &mut Context<Self>) {

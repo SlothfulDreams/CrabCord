@@ -327,6 +327,35 @@ fn go_live_button(session: &Entity<Session>, live: bool) -> AnyElement {
 }
 
 /// The soundboard: sounds to play to the call, grouped by server.
+/// A menu of the activities that can be started in the call.
+fn activities_button(session: &Entity<Session>) -> AnyElement {
+    let session = session.clone();
+    Button::new("activities")
+        .ghost()
+        .icon(Icon::new(IconName::Rocket))
+        .tooltip("Start an Activity")
+        .dropdown_menu_with_anchor(Anchor::BottomRight, move |mut menu, _, cx| {
+            let shelf = session.update(cx, |s, cx| s.activity_shelf(cx));
+            let apps = shelf.in_order();
+            if apps.is_empty() {
+                return menu.item(PopupMenuItem::new("Loading activities…").disabled(true));
+            }
+            menu = menu.label("START AN ACTIVITY");
+            for app in apps {
+                let (id, name) = (app.id, app.name.clone());
+                let session = session.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(app.name.clone()).on_click(move |_, _, cx| {
+                        let name = name.clone();
+                        session.update(cx, |s, cx| s.start_activity(id, name, cx));
+                    }),
+                );
+            }
+            menu.max_h(px(420.)).scrollable(true)
+        })
+        .into_any_element()
+}
+
 fn soundboard_button(session: &Entity<Session>) -> AnyElement {
     let session = session.clone();
     Button::new("soundboard")
@@ -415,6 +444,8 @@ fn render_voice_panel(session: &Entity<Session>, cx: &App) -> Option<impl IntoEl
     let permissions = store.permissions_in(call.channel_id);
     let can_use_soundboard = permissions.contains(crabcord_api::Permissions::USE_SOUNDBOARD);
     let can_stream = permissions.contains(crabcord_api::Permissions::STREAM);
+    let can_start_activity =
+        permissions.contains(crabcord_api::Permissions::USE_EMBEDDED_ACTIVITIES);
     let location = match (channel, call.guild_id.and_then(|g| store.guilds.get(&g))) {
         (Some(channel), Some(guild)) => format!(
             "{} / {}",
@@ -479,6 +510,7 @@ fn render_voice_panel(session: &Entity<Session>, cx: &App) -> Option<impl IntoEl
                             .child(location),
                     ),
             )
+            .when(can_start_activity, |s| s.child(activities_button(session)))
             .when(can_use_soundboard, |s| s.child(soundboard_button(session)))
             .when(can_stream, |s| {
                 s.child(go_live_button(session, state.streaming.is_some()))

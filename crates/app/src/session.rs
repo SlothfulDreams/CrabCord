@@ -229,6 +229,12 @@ pub struct Session {
     _voice_events: Option<Task<()>>,
     /// The activity you're in, running in its own window.
     activity: Option<activity::RunningActivity>,
+    /// An activity you started, by channel and app, waiting for Discord
+    /// to say it's running so it can be opened.
+    starting_activity: Option<(Snowflake, Snowflake)>,
+    /// The activities that can be started, by server (None for calls),
+    /// once loaded; an empty shelf while it loads.
+    activity_shelves: HashMap<Option<Snowflake>, Arc<crabcord_api::models::ActivityShelf>>,
     _voice_retry: Option<Task<()>>,
     /// Channel → newest read message, waiting to be sent to Discord.
     pending_acks: HashMap<Snowflake, Snowflake>,
@@ -375,6 +381,8 @@ impl Session {
             voice_settings: VoiceSettings::new(),
             _voice_events: None,
             activity: None,
+            starting_activity: None,
+            activity_shelves: HashMap::new(),
             _voice_retry: None,
             game_activity: None,
             activity_updates: 0,
@@ -535,6 +543,7 @@ impl Session {
         }
         if activities {
             self.load_app_names(cx);
+            self.open_started_activity(cx);
         }
         if is_ready {
             self.on_ready(cx);
@@ -2487,6 +2496,8 @@ impl Session {
         self.voice = Some(VoiceCall::new(guild, channel));
         self._voice_events = None;
         self.send_voice_state(cx);
+        // Ready for when an activity is to be started.
+        self.activity_shelf(cx);
     }
 
     /// Starts a DM call: join it and ring the other side.

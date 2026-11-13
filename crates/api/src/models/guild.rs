@@ -140,6 +140,44 @@ pub struct ActivityParticipant {
     pub user_id: Snowflake,
 }
 
+/// The activities that can be started: Discord's activity shelf.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ActivityShelf {
+    pub activities: Vec<ShelfActivity>,
+    pub applications: Vec<ShelfApplication>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShelfActivity {
+    pub application_id: Snowflake,
+    /// Where it's listed: lower first.
+    pub shelf_rank: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShelfApplication {
+    pub id: Snowflake,
+    pub name: String,
+}
+
+impl ActivityShelf {
+    /// The activities' apps, in the shelf's order.
+    pub fn in_order(&self) -> Vec<&ShelfApplication> {
+        let rank = |id: Snowflake| {
+            self.activities
+                .iter()
+                .find(|activity| activity.application_id == id)
+                .map_or(i64::MAX, |activity| activity.shelf_rank)
+        };
+        let mut apps: Vec<&ShelfApplication> = self.applications.iter().collect();
+        apps.sort_by_key(|app| rank(app.id));
+        apps
+    }
+}
+
 /// A live stage: a stage channel with a topic, hosted by its speakers.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -239,4 +277,35 @@ pub struct PartialGuild {
     pub features: Vec<String>,
     pub approximate_member_count: Option<u32>,
     pub approximate_presence_count: Option<u32>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ActivityShelf;
+    use crate::Snowflake;
+
+    #[test]
+    fn the_shelf_lists_activities_by_rank() {
+        let shelf: ActivityShelf = serde_json::from_str(
+            r#"{
+                "activities": [
+                    {"application_id": "1", "shelf_rank": 5},
+                    {"application_id": "2", "shelf_rank": 1}
+                ],
+                "applications": [
+                    {"id": "1", "name": "Chess", "icon": "a"},
+                    {"id": "3", "name": "Unranked"},
+                    {"id": "2", "name": "Poker", "icon": null}
+                ]
+            }"#,
+        )
+        .unwrap();
+        let names: Vec<&str> = shelf
+            .in_order()
+            .iter()
+            .map(|app| app.name.as_str())
+            .collect();
+        assert_eq!(names, ["Poker", "Chess", "Unranked"]);
+        assert_eq!(shelf.applications[1].id, Snowflake(3));
+    }
 }
