@@ -84,6 +84,9 @@ pub const MAX_CACHED_CHANNELS: usize = 20;
 pub struct Store {
     pub me: Option<CurrentUser>,
     pub session_id: Option<String>,
+    /// Servers being previewed rather than joined; it ends with the
+    /// gateway session.
+    pub previewing: HashSet<Snowflake>,
     pub users: HashMap<Snowflake, User>,
     /// DM calls and whom each is ringing, by channel.
     pub ringing: HashMap<Snowflake, Vec<Snowflake>>,
@@ -188,6 +191,7 @@ impl Store {
                         guild.unavailable = true;
                     }
                 } else if let Some(guild) = self.guilds.remove(&delete.id) {
+                    self.previewing.remove(&delete.id);
                     for channel in guild.channels.iter().chain(&guild.threads) {
                         self.channels.remove(channel);
                         self.messages.remove(channel);

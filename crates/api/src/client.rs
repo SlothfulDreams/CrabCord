@@ -977,6 +977,27 @@ impl Client {
         .await
     }
 
+    /// Previews a server from Discovery without joining it: it arrives
+    /// over the gateway session `session_id` as if joined, readable but
+    /// not writable, until that session ends or [`Self::stop_previewing`].
+    pub async fn preview_guild(&self, guild: Snowflake, session_id: &str) -> Result<()> {
+        self.send_json_discard(
+            Method::PUT,
+            &format!("/guilds/{guild}/members/@me?lurker=true&session_id={session_id}"),
+            serde_json::json!({}),
+        )
+        .await
+    }
+
+    pub async fn stop_previewing(&self, guild: Snowflake) -> Result<()> {
+        self.send_json_discard(
+            Method::DELETE,
+            &format!("/users/@me/guilds/{guild}"),
+            serde_json::json!({ "lurking": true }),
+        )
+        .await
+    }
+
     pub async fn invite(&self, code: &str) -> Result<Invite> {
         self.get(&format!(
             "/invites/{code}?with_counts=true&with_expiration=true"

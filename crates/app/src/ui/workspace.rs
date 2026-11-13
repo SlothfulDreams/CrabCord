@@ -410,6 +410,11 @@ impl Workspace {
             SessionEvent::Error(message) | SessionEvent::Notice(message) => {
                 window.push_notification(message.clone(), cx);
             }
+            SessionEvent::ShowPreview(guild) => {
+                // Discovery, where it was asked for, makes way for it.
+                window.close_dialog(cx);
+                self.select_guild(Some(*guild), window, cx);
+            }
             _ => {}
         }
     }
@@ -420,6 +425,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.leave_preview_for(guild, cx);
         self.selected_guild = guild;
         if guild.is_none() && !self.last_channel.contains_key(&None) {
             self.show_friends(window, cx);
@@ -661,7 +667,17 @@ impl Workspace {
         cx.notify();
     }
 
+    /// A server that was only being previewed goes once something else
+    /// is opened, as in Discord.
+    fn leave_preview_for(&mut self, next: Option<Snowflake>, cx: &mut Context<Self>) {
+        if let Some(previewed) = self.selected_guild.filter(|guild| Some(*guild) != next) {
+            self.session
+                .update(cx, |session, cx| session.stop_previewing(previewed, cx));
+        }
+    }
+
     fn show_friends(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_preview_for(None, cx);
         window.focus(&self.focus_handle, cx);
         self.selected_guild = None;
         self.showing_friends = true;
@@ -849,11 +865,15 @@ impl Workspace {
         let is_voice = target.is_some_and(|c| c.kind.is_voice());
         let is_forum = target.is_some_and(|c| is_forum(c.kind));
         let guild = target.and_then(|c| c.guild_id);
+        let known = target.is_some();
         // Threads have no member list of their own; keep the parent's.
         let list_channel = target
             .filter(|c| c.kind.is_thread())
             .and_then(|c| c.parent_id)
             .unwrap_or(channel);
+        if known {
+            self.leave_preview_for(guild, cx);
+        }
         if is_voice {
             self.session.update(cx, |s, cx| s.join_voice(channel, cx));
         }

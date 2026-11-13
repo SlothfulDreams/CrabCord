@@ -3196,10 +3196,49 @@ impl ChatView {
         )
     }
 
+    /// In place of the composer in a server being previewed: a way to
+    /// join it.
+    fn render_preview_bar(&self, guild: Snowflake, cx: &Context<Self>) -> AnyElement {
+        let palette = palette();
+        div()
+            .h(px(56.))
+            .rounded_lg()
+            .border_1()
+            .border_color(palette.divider)
+            .bg(palette.input)
+            .px_4()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_4()
+            .child(
+                div()
+                    .text_color(palette.text_muted)
+                    .child("You're previewing this server. Join it to start chatting."),
+            )
+            .child(
+                Button::new("join-previewed")
+                    .small()
+                    .primary()
+                    .label("Join Server")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.session
+                            .update(cx, |session, cx| session.join_previewed(guild, cx));
+                    })),
+            )
+            .into_any_element()
+    }
+
     /// The suggestion list, reply/edit bar, queued uploads and text area, or
     /// a notice when the user can't post here.
     fn render_composer(&self, cx: &Context<Self>) -> AnyElement {
         let palette = palette();
+        if let Some(guild) = self
+            .guild(cx)
+            .filter(|guild| self.store(cx).previewing.contains(guild))
+        {
+            return self.render_preview_bar(guild, cx);
+        }
         let can_send = self
             .store(cx)
             .permissions_in(self.channel)

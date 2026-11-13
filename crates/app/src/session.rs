@@ -139,6 +139,8 @@ pub enum SessionEvent {
     OpenServerSettings(Snowflake),
     /// An app answered an interaction with a form to fill in.
     OpenModal(Arc<crabcord_gateway::InteractionModal>),
+    /// A server being previewed has arrived, to be shown.
+    ShowPreview(Snowflake),
 }
 
 /// Things to do on a stage.
@@ -510,6 +512,12 @@ impl Session {
             Event::CallCreate(_) | Event::CallUpdate(_) | Event::CallDelete(_)
         );
         let is_ready = matches!(event, Event::Ready(_));
+        let previewed = match &event {
+            Event::GuildCreate(guild) if self.store.previewing.contains(&guild.id) => {
+                Some(guild.id)
+            }
+            _ => None,
+        };
         let activities = matches!(
             event,
             Event::Ready(_) | Event::GuildCreate(_) | Event::EmbeddedActivityUpdate(_)
@@ -534,6 +542,9 @@ impl Session {
         if change != Change::None {
             cx.emit(SessionEvent::Changed(change));
             cx.notify();
+        }
+        if let Some(guild) = previewed {
+            cx.emit(SessionEvent::ShowPreview(guild));
         }
     }
 
@@ -2384,6 +2395,76 @@ impl Session {
 
     pub fn leave_guild(&mut self, guild: Snowflake, cx: &mut Context<Self>) {
         self.fire(cx, |client| async move { client.leave_guild(guild).await });
+    }
+
+    /// Previews a server from Discovery: it's shown once it arrives.
+    pub fn preview_guild(&mut self, guild: Snowflake, cx: &mut Context<Self>) {
+        let Some(session_id) = self.store.session_id.clone() else {
+            return;
+        };
+        self.store.previewing.insert(guild);
+        let client = self.client.clone();
+        cx.spawn(async move |this, cx| {
+            let previewed =
+                on_tokio(async move { client.preview_guild(guild, &session_id).await }).await;
+            this.update(cx, |this, cx| match previewed {
+                // Unless it came before the answer did, it's shown when
+                // it arrives.
+                Ok(()) if this.store.guilds.contains_key(&guild) => {
+                    cx.emit(SessionEvent::ShowPreview(guild));
+                }
+                Ok(()) => {}
+                Err(err) => {
+                    this.store.previewing.remove(&guild);
+                    cx.emit(SessionEvent::Error(
+                        format!("Couldn't preview the server: {err}").into(),
+                    ));
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Stops previewing `guild`, which then goes away.
+    pub fn stop_previewing(&mut self, guild: Snowflake, cx: &mut Context<Self>) {
+        if self.store.previewing.contains(&guild) {
+            self.fire(
+                cx,
+                |client| async move { client.stop_previewing(guild).await },
+            );
+        }
+    }
+
+    /// Joins the server being previewed. A server that asks for a captcha
+    /// is opened in the browser to join there.
+    pub fn join_previewed(&mut self, guild: Snowflake, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        let name = self
+            .store
+            .guilds
+            .get(&guild)
+            .map(|g| g.properties.name.clone())
+            .unwrap_or_default();
+        cx.spawn(async move |this, cx| {
+            let joined = on_tokio(async move { client.join_guild(guild).await }).await;
+            this.update(cx, |this, cx| match joined {
+                Ok(()) => {
+                    this.store.previewing.remove(&guild);
+                    cx.emit(SessionEvent::Notice(format!("Joined {name}").into()));
+                    cx.notify();
+                }
+                Err(err) => {
+                    tracing::warn!("couldn't join {name}: {err}");
+                    cx.open_url(&format!("https://discord.com/channels/{guild}"));
+                    cx.emit(SessionEvent::Notice(
+                        format!("Opened {name} in your browser to join").into(),
+                    ));
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Joins a voice channel or DM call, leaving any current one.

@@ -221,6 +221,22 @@ impl Discovery {
                                         this.join(&card_guild, cx);
                                     })),
                             )
+                            // Discovery lists only servers that can be
+                            // previewed.
+                            .when(!joined, |s| {
+                                let id = guild.id;
+                                s.child(
+                                    Button::new(SharedString::from(format!("preview-{id}")))
+                                        .small()
+                                        .secondary()
+                                        .label("Preview")
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.session.update(cx, |session, cx| {
+                                                session.preview_guild(id, cx);
+                                            });
+                                        })),
+                                )
+                            })
                             .child(
                                 Button::new(SharedString::from(format!("view-{}", guild.id)))
                                     .small()
