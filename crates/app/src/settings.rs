@@ -165,6 +165,20 @@ pub enum TtsNotifications {
     AllChannels,
 }
 
+impl AppSettings {
+    /// How loud `user` plays in calls, mute included.
+    pub fn user_volume(&self, user: Snowflake) -> f32 {
+        if self.muted_users.contains(&user) {
+            0.0
+        } else {
+            self.user_volumes
+                .get(&user.to_string())
+                .copied()
+                .unwrap_or(1.0)
+        }
+    }
+}
+
 impl TtsNotifications {
     /// Whether a message is read: one in the open channel if `open`, and
     /// one that would show a notification if `notifies`.
@@ -222,6 +236,10 @@ pub struct AppSettings {
     pub background_blur: bool,
     /// Words added to the dictionary, lowercase.
     pub dictionary: Vec<String>,
+    /// How loud each person plays in calls, by user ID, where it isn't 1.
+    pub user_volumes: BTreeMap<String, f32>,
+    /// People muted in calls for you alone.
+    pub muted_users: Vec<Snowflake>,
 }
 
 /// The resolution and frame rate a Go Live stream is sent at.
@@ -329,6 +347,8 @@ impl Default for AppSettings {
             stream_audio: true,
             background_blur: false,
             dictionary: Vec::new(),
+            user_volumes: BTreeMap::new(),
+            muted_users: Vec::new(),
         }
     }
 }
@@ -422,6 +442,17 @@ impl AppSettings {
 #[cfg(test)]
 mod tests {
     use super::{AppSettings, TtsNotifications};
+
+    #[test]
+    fn a_muted_user_plays_silently_whatever_their_volume() {
+        use crabcord_api::Snowflake;
+        let mut settings = AppSettings::default();
+        assert_eq!(settings.user_volume(Snowflake(1)), 1.0);
+        settings.user_volumes.insert("1".into(), 1.5);
+        assert_eq!(settings.user_volume(Snowflake(1)), 1.5);
+        settings.muted_users.push(Snowflake(1));
+        assert_eq!(settings.user_volume(Snowflake(1)), 0.0);
+    }
 
     #[test]
     fn tts_notifications_read_what_each_choice_says() {

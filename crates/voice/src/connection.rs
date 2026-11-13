@@ -568,7 +568,7 @@ async fn run(
                     rtp::OPUS_PAYLOAD_TYPE => {
                         let Some(user) = remote.audio_users.get(&rtp_packet.ssrc).copied() else { continue };
                         if let Some(frame) = dave.decrypt_opus(user, &rtp_packet.payload) {
-                            engine.play(rtp_packet.ssrc, &frame);
+                            engine.play(rtp_packet.ssrc, user, &frame);
                         }
                     }
                     _ => {}

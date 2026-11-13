@@ -177,6 +177,15 @@ struct PendingInteraction {
     custom_id: String,
 }
 
+/// What a server's voice moderators may do to someone in its calls.
+#[derive(Debug, Clone, Copy)]
+pub enum VoiceModeration {
+    Mute(bool),
+    Deafen(bool),
+    /// Into another voice channel, or out of voice with `None`.
+    Move(Option<Snowflake>),
+}
+
 /// One change to your notification settings for a server.
 #[derive(Debug, Clone, Copy)]
 pub enum NotificationChange {
@@ -599,6 +608,7 @@ impl Session {
     /// before have to be asked for again.
     fn on_ready(&mut self, cx: &mut Context<Self>) {
         self.requested_members.clear();
+        self.apply_user_volumes(cx);
         // Replies to the old session's interactions won't reach this one.
         let stranded: Vec<String> = self.pending_interactions.keys().cloned().collect();
         for nonce in stranded {
@@ -2023,6 +2033,69 @@ impl Session {
                 .update_guild_settings(Some(guild), serde_json::json!({ "muted": muted }))
                 .await
         });
+    }
+
+    /// Mutes, deafens or moves someone in `guild`'s voice channels for
+    /// everyone.
+    pub fn moderate_voice(
+        &mut self,
+        guild: Snowflake,
+        user: Snowflake,
+        action: VoiceModeration,
+        cx: &mut Context<Self>,
+    ) {
+        let change = match action {
+            VoiceModeration::Mute(on) => serde_json::json!({ "mute": on }),
+            VoiceModeration::Deafen(on) => serde_json::json!({ "deaf": on }),
+            VoiceModeration::Move(channel) => serde_json::json!({ "channel_id": channel }),
+        };
+        self.fire(cx, |client| async move {
+            client.moderate_voice(guild, user, change).await
+        });
+    }
+
+    /// Sets how loud `user` plays in calls for you, and whether they're
+    /// muted for you, remembering both.
+    pub fn set_user_volume(
+        &mut self,
+        user: Snowflake,
+        volume: Option<f32>,
+        muted: Option<bool>,
+        cx: &mut Context<Self>,
+    ) {
+        AppSettings::update(cx, |s| {
+            if let Some(volume) = volume {
+                if (volume - 1.0).abs() < 0.01 {
+                    s.user_volumes.remove(&user.to_string());
+                } else {
+                    s.user_volumes.insert(user.to_string(), volume);
+                }
+            }
+            if let Some(muted) = muted {
+                s.muted_users.retain(|u| *u != user);
+                if muted {
+                    s.muted_users.push(user);
+                }
+            }
+        });
+        let volume = AppSettings::get(cx).user_volume(user);
+        self.voice_settings.control.set_user_volume(user.0, volume);
+        cx.notify();
+    }
+
+    /// Hands the call audio every remembered per-person volume.
+    pub fn apply_user_volumes(&self, cx: &App) {
+        let settings = AppSettings::get(cx);
+        let people = settings
+            .user_volumes
+            .keys()
+            .filter_map(|id| id.parse().ok().map(Snowflake))
+            .chain(settings.muted_users.iter().copied());
+        for user in people {
+            self.voice_settings
+                .control
+                .set_user_volume(user.0, settings.user_volume(user));
+        }
     }
 
     /// Changes your notification settings in `guild` (None for DMs): here

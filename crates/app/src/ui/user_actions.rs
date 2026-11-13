@@ -6,11 +6,13 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::session::{ModerationAction, Session};
+use crate::session::{ModerationAction, Session, VoiceModeration};
+use crate::settings::AppSettings;
 use crate::theme::palette;
 
 /// Your note on `user`, which only you see.
@@ -180,6 +182,87 @@ pub fn open_invite(session: Entity<Session>, user: Snowflake, window: &mut Windo
                 .flex_col()
                 .gap_2()
                 .children(servers),
+        )
+    });
+}
+
+/// A slider for how loud `user` plays in calls for you.
+pub fn open_user_volume(
+    session: Entity<Session>,
+    user: Snowflake,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let current = AppSettings::get(cx)
+        .user_volumes
+        .get(&user.to_string())
+        .copied()
+        .unwrap_or(1.0);
+    let slider = cx.new(|_| {
+        SliderState::new()
+            .min(0.)
+            .max(200.)
+            .step(1.)
+            .default_value(current * 100.)
+    });
+    let subscription = cx.subscribe(&slider, move |_, event: &SliderEvent, cx| {
+        let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
+        let volume = value.start() / 100.;
+        session.update(cx, |s, cx| s.set_user_volume(user, Some(volume), None, cx));
+    });
+    window.open_dialog(cx, move |dialog, _, cx| {
+        // Lives as long as the dialog does.
+        let _ = &subscription;
+        let percent = slider.read(cx).value().start();
+        dialog.w(px(360.)).title("User Volume").child(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(div().flex_1().child(Slider::new(&slider)))
+                .child(div().w(px(48.)).text_sm().child(format!("{percent:.0}%"))),
+        )
+    });
+}
+
+/// The server's voice channels, to move `user` into one.
+pub fn open_move(
+    session: Entity<Session>,
+    guild: Snowflake,
+    user: Snowflake,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let store = &session.read(cx).store;
+        let rows = store
+            .channel_groups(guild)
+            .iter()
+            .flat_map(|group| group.channels.iter())
+            .filter(|channel| channel.kind.is_voice())
+            .map(|channel| {
+                let (session, id) = (session.clone(), channel.id);
+                Button::new(SharedString::from(format!("move-{id}")))
+                    .ghost()
+                    .w_full()
+                    .label(channel.name.clone().unwrap_or_default())
+                    .on_click(move |_, window, cx| {
+                        session.update(cx, |s, cx| {
+                            s.moderate_voice(guild, user, VoiceModeration::Move(Some(id)), cx);
+                        });
+                        window.close_dialog(cx);
+                    })
+            })
+            .collect::<Vec<_>>();
+        dialog.w(px(360.)).title("Move To").child(
+            div()
+                .id("move-channels")
+                .max_h(px(420.))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .children(rows),
         )
     });
 }

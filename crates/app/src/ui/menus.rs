@@ -10,7 +10,7 @@ use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
 
 use super::members::OnUser;
-use crate::session::{RelationshipAction, Session, SessionEvent};
+use crate::session::{RelationshipAction, Session, SessionEvent, VoiceModeration};
 use crate::settings::AppSettings;
 
 /// Fills a context menu for the item with the given ID.
@@ -303,6 +303,82 @@ pub fn guild_menu(session: Entity<Session>) -> MenuFor {
                         })
                 });
             }));
+        }
+        menu
+    })
+}
+
+/// For someone in a call: how loud they play for you, and, for the
+/// server's voice moderators, muting, deafening and moving them.
+pub fn voice_user_menu(session: Entity<Session>, guild: Snowflake) -> MenuFor {
+    Rc::new(move |mut menu, user, _, cx| {
+        let store = &session.read(cx).store;
+        let me = store.my_id();
+        if user != me {
+            let muted = AppSettings::get(cx).muted_users.contains(&user);
+            let (volume, mute) = (session.clone(), session.clone());
+            menu = menu
+                .item(
+                    PopupMenuItem::new("User Volume").on_click(move |_, window, cx| {
+                        super::user_actions::open_user_volume(volume.clone(), user, window, cx);
+                    }),
+                )
+                .item(
+                    PopupMenuItem::new("Mute")
+                        .checked(muted)
+                        .on_click(move |_, _, cx| {
+                            mute.update(cx, |s, cx| {
+                                s.set_user_volume(user, None, Some(!muted), cx);
+                            });
+                        }),
+                );
+        }
+        let state = store
+            .guilds
+            .get(&guild)
+            .and_then(|g| g.voice_states.get(&user));
+        let permissions = state
+            .and_then(|state| state.channel_id)
+            .map(|channel| store.permissions_in(channel))
+            .unwrap_or_default();
+        let (server_muted, server_deafened) = state.map_or((false, false), |s| (s.mute, s.deaf));
+        let act = |label: &'static str, checked: bool, action: VoiceModeration| {
+            let session = session.clone();
+            PopupMenuItem::new(label)
+                .checked(checked)
+                .on_click(move |_, _, cx| {
+                    session.update(cx, |s, cx| s.moderate_voice(guild, user, action, cx));
+                })
+        };
+        let mut moderation = Vec::new();
+        if permissions.contains(Permissions::MUTE_MEMBERS) {
+            moderation.push(act(
+                "Server Mute",
+                server_muted,
+                VoiceModeration::Mute(!server_muted),
+            ));
+        }
+        if permissions.contains(Permissions::DEAFEN_MEMBERS) {
+            moderation.push(act(
+                "Server Deafen",
+                server_deafened,
+                VoiceModeration::Deafen(!server_deafened),
+            ));
+        }
+        if permissions.contains(Permissions::MOVE_MEMBERS) {
+            let session = session.clone();
+            moderation.push(
+                PopupMenuItem::new("Move To").on_click(move |_, window, cx| {
+                    super::user_actions::open_move(session.clone(), guild, user, window, cx);
+                }),
+            );
+            moderation.push(act("Disconnect", false, VoiceModeration::Move(None)));
+        }
+        if !moderation.is_empty() {
+            menu = menu.separator();
+            for item in moderation {
+                menu = menu.item(item);
+            }
         }
         menu
     })

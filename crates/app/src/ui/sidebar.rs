@@ -61,6 +61,8 @@ pub struct ChannelListHandlers {
     pub menu: MenuFor,
     /// The server menu, opened from the header.
     pub guild_menu: MenuFor,
+    /// For someone in one of the server's calls.
+    pub voice_menu: MenuFor,
 }
 
 pub fn render_guild_sidebar(
@@ -76,6 +78,7 @@ pub fn render_guild_sidebar(
         on_toggle_category,
         menu,
         guild_menu,
+        voice_menu,
     } = handlers;
     let palette = palette();
     let Some(guild) = store.guilds.get(&guild_id) else {
@@ -155,7 +158,13 @@ pub fn render_guild_sidebar(
             if channel.kind.is_voice() {
                 for state in store.voice_members(channel.id) {
                     let is_speaking = speaking.contains(&state.user_id);
-                    rows.push(voice_member_row(store, guild_id, state, is_speaking));
+                    rows.push(voice_member_row(
+                        store,
+                        guild_id,
+                        state,
+                        is_speaking,
+                        &voice_menu,
+                    ));
                 }
             }
             for activity in store.activities.get(&channel.id).into_iter().flatten() {
@@ -283,6 +292,7 @@ impl Render for SidebarView {
                     on_toggle_category: handlers.on_toggle_category.clone(),
                     menu: handlers.menu.clone(),
                     guild_menu: handlers.guild_menu.clone(),
+                    voice_menu: super::menus::voice_user_menu(self.session.clone(), guild),
                 },
                 &self.speaking,
             ),
@@ -426,6 +436,7 @@ fn voice_member_row(
     guild: Snowflake,
     state: &crabcord_api::models::VoiceState,
     speaking: bool,
+    menu: &MenuFor,
 ) -> AnyElement {
     let palette = palette();
     let user = state.user_id;
@@ -436,6 +447,11 @@ fn voice_member_row(
         .map(|u| u.avatar_url(80))
         .unwrap_or_default();
     div()
+        .id(ElementId::Name(format!("voice-{}", user.0).into()))
+        .context_menu({
+            let menu = menu.clone();
+            move |popup, window, cx| menu(popup, user, window, cx)
+        })
         .ml_8()
         .h(px(28.))
         .flex()

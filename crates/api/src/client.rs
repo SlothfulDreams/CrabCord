@@ -1620,6 +1620,22 @@ impl Client {
         .await
     }
 
+    /// Mutes or deafens a member for everyone in the server's voice
+    /// channels, or moves them to `channel` (out of voice with `None`).
+    pub async fn moderate_voice(
+        &self,
+        guild: Snowflake,
+        user: Snowflake,
+        change: serde_json::Value,
+    ) -> Result<()> {
+        self.send_json_discard(
+            Method::PATCH,
+            &format!("/guilds/{guild}/members/{user}"),
+            change,
+        )
+        .await
+    }
+
     /// Gives a member a role, or takes it away.
     pub async fn set_member_role(
         &self,

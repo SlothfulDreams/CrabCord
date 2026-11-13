@@ -65,7 +65,8 @@ pub struct AudioControl {
     vad_threshold_db: AtomicU32,
     /// Latest input level in dBFS, for the settings meter.
     input_level_db: AtomicU32,
-    user_volumes: Mutex<HashMap<u32, f32>>,
+    /// By user ID.
+    user_volumes: Mutex<HashMap<u64, f32>>,
     echo_cancellation: AtomicBool,
     noise_suppression: AtomicBool,
     automatic_gain: AtomicBool,
@@ -181,12 +182,12 @@ impl AudioControl {
         load(&self.input_level_db)
     }
 
-    /// Per-speaker volume, keyed by SSRC.
-    pub fn set_user_volume(&self, ssrc: u32, volume: f32) {
+    /// How loud `user` plays, from 0 (muted for you) to 2; 1 is as sent.
+    pub fn set_user_volume(&self, user: u64, volume: f32) {
         self.user_volumes
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(ssrc, volume.clamp(0.0, 2.0));
+            .insert(user, volume.clamp(0.0, 2.0));
     }
 
     fn transmitting(&self) -> bool {
@@ -325,7 +326,8 @@ pub fn level_db(samples: &[f32]) -> f32 {
 /// takes from it, so it's locked only to hand sound over.
 #[derive(Default)]
 struct Mixer {
-    speakers: HashMap<u32, VecDeque<f32>>,
+    /// By SSRC: who's speaking, and their sound waiting to play.
+    speakers: HashMap<u32, (u64, VecDeque<f32>)>,
 }
 
 /// The most samples one Opus frame decodes to: 120 ms of stereo.
@@ -428,8 +430,9 @@ impl AudioEngine {
         })
     }
 
-    /// Decodes an Opus frame from `ssrc` and queues it for playback.
-    pub fn play(&self, ssrc: u32, frame: &[u8]) {
+    /// Decodes an Opus frame from `user`'s `ssrc` and queues it for
+    /// playback.
+    pub fn play(&self, ssrc: u32, user: u64, frame: &[u8]) {
         let mut decoding = self.decoding.lock().unwrap_or_else(PoisonError::into_inner);
         let Decoding { decoders, pcm } = &mut *decoding;
         let decoder = match decoders.entry(ssrc) {
@@ -445,7 +448,8 @@ impl AudioEngine {
             return;
         };
         let mut mixer = self.mixer.lock().unwrap_or_else(PoisonError::into_inner);
-        let buffer = mixer.speakers.entry(ssrc).or_default();
+        let (speaker, buffer) = mixer.speakers.entry(ssrc).or_default();
+        *speaker = user;
         buffer.extend(&pcm[..samples * CHANNELS]);
         let excess = buffer.len().saturating_sub(MAX_BUFFERED);
         buffer.drain(..excess);
@@ -878,8 +882,8 @@ impl Playback {
             .user_volumes
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        for (ssrc, buffer) in &mut mixer.speakers {
-            let volume = volumes.get(ssrc).copied().unwrap_or(1.0);
+        for (user, buffer) in mixer.speakers.values_mut() {
+            let volume = volumes.get(user).copied().unwrap_or(1.0);
             let count = buffer.len().min(self.mixed.len());
             for (sample, value) in self.mixed.iter_mut().zip(buffer.drain(..count)) {
                 *sample += value * volume;
@@ -1057,12 +1061,23 @@ mod tests {
         let len = encoder
             .encode_float(&[0.2; FRAME_SAMPLES * 2], &mut out)
             .unwrap();
-        engine.play(7, &out[..len]);
-        assert_eq!(mixer.lock().unwrap().speakers[&7].len(), FRAME_SAMPLES * 2);
+        engine.play(7, 70, &out[..len]);
+        assert_eq!(
+            mixer.lock().unwrap().speakers[&7].1.len(),
+            FRAME_SAMPLES * 2
+        );
 
-        let mut playback = Playback::new(SAMPLE_RATE, control, mixer, true);
+        let mut playback = Playback::new(SAMPLE_RATE, control.clone(), mixer.clone(), true);
         let mut data = vec![0f32; 480 * 2];
         playback.fill(&mut data, 2);
         assert_eq!(data.len(), 960);
+        assert!(data.iter().any(|s| *s != 0.0), "it's heard");
+
+        // Muted for you, the same sound plays as silence.
+        control.set_user_volume(70, 0.0);
+        engine.play(7, 70, &out[..len]);
+        let mut playback = Playback::new(SAMPLE_RATE, control, mixer, true);
+        playback.fill(&mut data, 2);
+        assert!(data.iter().all(|s| *s == 0.0));
     }
 }
