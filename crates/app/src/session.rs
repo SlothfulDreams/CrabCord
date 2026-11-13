@@ -175,7 +175,7 @@ struct PendingInteraction {
     custom_id: String,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub enum ModerationAction {
     Kick {
         guild: Snowflake,
@@ -191,6 +191,19 @@ pub enum ModerationAction {
         guild: Snowflake,
         user: Snowflake,
         seconds: u32,
+    },
+    /// Sets someone's nickname (yours with `user` None); `nick` None
+    /// clears it.
+    Nickname {
+        guild: Snowflake,
+        user: Option<Snowflake>,
+        nick: Option<String>,
+    },
+    /// Sets your avatar in one server, as a data URI; None goes back to
+    /// your own.
+    ServerAvatar {
+        guild: Snowflake,
+        avatar: Option<String>,
     },
 }
 
@@ -2030,6 +2043,14 @@ impl Session {
                     client.timeout_member(guild, user, until).await
                 });
             }
+            ModerationAction::Nickname { guild, user, nick } => self
+                .fire(cx, |client| async move {
+                    client.set_nickname(guild, user, nick.as_deref()).await
+                }),
+            ModerationAction::ServerAvatar { guild, avatar } => self
+                .fire(cx, |client| async move {
+                    client.set_server_avatar(guild, avatar.as_deref()).await
+                }),
         }
     }
 

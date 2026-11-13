@@ -1592,6 +1592,34 @@ impl Client {
         .await
     }
 
+    /// Sets a member's nickname in `guild`, or clears it with `None`. `user`
+    /// None is you.
+    pub async fn set_nickname(
+        &self,
+        guild: Snowflake,
+        user: Option<Snowflake>,
+        nick: Option<&str>,
+    ) -> Result<()> {
+        let who = user.map_or_else(|| "@me".to_owned(), |user| user.to_string());
+        self.send_json_discard(
+            Method::PATCH,
+            &format!("/guilds/{guild}/members/{who}"),
+            serde_json::json!({ "nick": nick }),
+        )
+        .await
+    }
+
+    /// Sets your avatar in `guild` alone, as a data URI, or goes back to
+    /// your own with `None`. It needs Nitro.
+    pub async fn set_server_avatar(&self, guild: Snowflake, avatar: Option<&str>) -> Result<()> {
+        self.send_json_discard(
+            Method::PATCH,
+            &format!("/guilds/{guild}/members/@me"),
+            serde_json::json!({ "avatar": avatar }),
+        )
+        .await
+    }
+
     /// Times a member out until `until`, or removes the timeout with `None`.
     pub async fn timeout_member(
         &self,

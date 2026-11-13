@@ -1,9 +1,12 @@
 //! Kick, ban and timeout menu entries with confirmation dialogs.
 
 use crabcord_api::Snowflake;
-use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
+use gpui_kit::component::dialog::DialogFooter;
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::{Sizable as _, WindowExt as _};
+use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::session::{ModerationAction, Session};
@@ -22,7 +25,7 @@ fn confirm(
     cx: &mut App,
 ) {
     window.open_alert_dialog(cx, move |dialog, _, _| {
-        let session = session.clone();
+        let (session, action) = (session.clone(), action.clone());
         dialog
             .title(title.clone())
             .description(description)
@@ -30,7 +33,7 @@ fn confirm(
             .ok_variant(ButtonVariant::Danger)
             .show_cancel(true)
             .on_ok(move |_, _, cx| {
-                session.update(cx, |s, cx| s.moderate(action, cx));
+                session.update(cx, |s, cx| s.moderate(action.clone(), cx));
                 true
             })
     });
@@ -111,4 +114,143 @@ pub fn timeout_item(session: Entity<Session>, guild: Snowflake, user: Snowflake)
             )
         });
     })
+}
+
+/// "Change Nickname" for someone else, or "Edit Server Profile" for you.
+pub fn nickname_item(
+    session: Entity<Session>,
+    guild: Snowflake,
+    user: Snowflake,
+    yours: bool,
+) -> PopupMenuItem {
+    let label = if yours {
+        "Edit Server Profile"
+    } else {
+        "Change Nickname"
+    };
+    PopupMenuItem::new(label).on_click(move |_, window, cx| {
+        open_nickname(session.clone(), guild, user, yours, window, cx);
+    })
+}
+
+/// A nickname to set or clear; for you, also an avatar for this server.
+pub fn open_nickname(
+    session: Entity<Session>,
+    guild: Snowflake,
+    user: Snowflake,
+    yours: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let current = session
+        .read(cx)
+        .store
+        .member(guild, user)
+        .and_then(|member| member.nick.clone())
+        .unwrap_or_default();
+    let name = display_name(&session, guild, user, cx);
+    let input = cx.new(|cx| {
+        InputState::new(window, cx)
+            .placeholder("Nickname")
+            .default_value(current)
+    });
+    input.read(cx).focus_handle(cx).focus(window, cx);
+    window.open_dialog(cx, move |dialog, _, _| {
+        let (session, input) = (session.clone(), input.clone());
+        let target = (!yours).then_some(user);
+        let setter = session.clone();
+        let set = move |nick: Option<String>, window: &mut Window, cx: &mut App| {
+            setter.update(cx, |s, cx| {
+                s.moderate(
+                    ModerationAction::Nickname {
+                        guild,
+                        user: target,
+                        nick,
+                    },
+                    cx,
+                );
+            });
+            window.close_dialog(cx);
+        };
+        let (save, reset) = (set.clone(), set);
+        // Your avatar in this server alone, which needs Nitro.
+        let avatar = yours.then(|| {
+            let (pick, remove) = (session.clone(), session.clone());
+            div()
+                .flex()
+                .gap_2()
+                .child(
+                    Button::new("server-avatar")
+                        .secondary()
+                        .small()
+                        .label("Change Server Avatar")
+                        .on_click(move |_, _, cx| {
+                            let picked = super::pick_image(cx);
+                            let session = pick.clone();
+                            cx.spawn(async move |cx| {
+                                let Some((image, _)) = picked.await else {
+                                    return;
+                                };
+                                session.update(cx, |s, cx| {
+                                    s.moderate(
+                                        ModerationAction::ServerAvatar {
+                                            guild,
+                                            avatar: Some(image),
+                                        },
+                                        cx,
+                                    );
+                                });
+                            })
+                            .detach();
+                        }),
+                )
+                .child(
+                    Button::new("server-avatar-remove")
+                        .ghost()
+                        .small()
+                        .label("Use Your Own Avatar")
+                        .on_click(move |_, _, cx| {
+                            remove.update(cx, |s, cx| {
+                                s.moderate(
+                                    ModerationAction::ServerAvatar {
+                                        guild,
+                                        avatar: None,
+                                    },
+                                    cx,
+                                );
+                            });
+                        }),
+                )
+        });
+        dialog
+            .w(px(400.))
+            .title(if yours {
+                "Edit Server Profile".to_owned()
+            } else {
+                format!("Change nickname for {name}")
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(Input::new(&input))
+                    .children(avatar),
+            )
+            .footer(
+                DialogFooter::new()
+                    .child(
+                        Button::new("nick-reset")
+                            .ghost()
+                            .label("Reset Nickname")
+                            .on_click(move |_, window, cx| reset(None, window, cx)),
+                    )
+                    .child(Button::new("nick-save").primary().label("Save").on_click(
+                        move |_, window, cx| {
+                            let nick = input.read(cx).value().trim().to_owned();
+                            save((!nick.is_empty()).then_some(nick), window, cx);
+                        },
+                    )),
+            )
+    });
 }

@@ -190,6 +190,18 @@ pub fn guild_menu(session: Entity<Session>) -> MenuFor {
                     mute_session.update(cx, |s, cx| s.set_guild_muted(guild_id, !muted, cx));
                 }),
             );
+        if store
+            .guild_permissions(guild_id)
+            .contains(Permissions::CHANGE_NICKNAME)
+        {
+            let me = store.my_id();
+            menu = menu.item(super::moderation::nickname_item(
+                session.clone(),
+                guild_id,
+                me,
+                true,
+            ));
+        }
         // Invites go to the first channel you can invite people into.
         let invite_channel = store
             .channel_groups(guild_id)
@@ -309,6 +321,22 @@ pub fn user_menu(
         menu = menu.separator().item(copy_item("Copy Username", username));
         if developer {
             menu = menu.item(copy_item("Copy User ID", user_id.to_string()));
+        }
+        if let Some(guild) = guild {
+            let own = user_id == me;
+            let allowed = if own {
+                Permissions::CHANGE_NICKNAME
+            } else {
+                Permissions::MANAGE_NICKNAMES
+            };
+            if guild_permissions.contains(allowed) {
+                menu = menu.item(super::moderation::nickname_item(
+                    session.clone(),
+                    guild,
+                    user_id,
+                    own,
+                ));
+            }
         }
         if let Some(guild) = guild.filter(|_| user_id != me) {
             let mut moderation = Vec::new();
