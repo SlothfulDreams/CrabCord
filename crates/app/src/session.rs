@@ -229,6 +229,9 @@ pub struct Session {
     _voice_events: Option<Task<()>>,
     /// The activity you're in, running in its own window.
     activity: Option<activity::RunningActivity>,
+    /// The app whose sound a Go Live stream sends, instead of everything
+    /// the computer plays.
+    pub stream_app: Option<crabcord_voice::app_audio::PlayingApp>,
     /// An activity you started, by channel and app, waiting for Discord
     /// to say it's running so it can be opened.
     starting_activity: Option<(Snowflake, Snowflake)>,
@@ -381,6 +384,7 @@ impl Session {
             voice_settings: VoiceSettings::new(),
             _voice_events: None,
             activity: None,
+            stream_app: None,
             starting_activity: None,
             activity_shelves: HashMap::new(),
             _voice_retry: None,
@@ -1486,10 +1490,10 @@ impl Session {
         let audio = AudioConfig {
             input_device: None,
             output_device: settings.output_device.clone(),
-            capture: if sending && settings.stream_audio {
-                AudioSource::System
-            } else {
-                AudioSource::None
+            capture: match &self.stream_app {
+                _ if !sending || !settings.stream_audio => AudioSource::None,
+                Some(app) => AudioSource::App(app.id),
+                None => AudioSource::System,
             },
         };
         let control = self.voice_settings.control.clone();

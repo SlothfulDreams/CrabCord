@@ -6,11 +6,12 @@ use std::rc::Rc;
 
 use crabcord_api::models::{ActivityType, Status};
 use crabcord_api::proto::CustomStatus;
+use crabcord_voice::app_audio::PlayingApp;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Icon, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -302,13 +303,7 @@ fn go_live_button(session: &Entity<Session>, live: bool) -> AnyElement {
                         }),
                 );
             }
-            let audio = AppSettings::get(cx).stream_audio;
-            menu =
-                menu.separator()
-                    .item(PopupMenuItem::new("Stream Audio").checked(audio).on_click(
-                        move |_, _, cx| AppSettings::update(cx, |s| s.stream_audio = !audio),
-                    ))
-                    .separator();
+            menu = sound_choices(menu.separator().label("SOUND"), &session, cx).separator();
             for screen in screens {
                 let session = session.clone();
                 let source = screen.source;
@@ -324,6 +319,42 @@ fn go_live_button(session: &Entity<Session>, live: bool) -> AnyElement {
             menu
         })
         .into_any_element()
+}
+
+/// What sound a Go Live stream sends: none, everything the computer plays,
+/// or one of the apps playing now.
+fn sound_choices(mut menu: PopupMenu, session: &Entity<Session>, cx: &App) -> PopupMenu {
+    let on = AppSettings::get(cx).stream_audio;
+    let chosen = session.read(cx).stream_app.clone();
+    let choose = |app: Option<PlayingApp>, audio: bool| {
+        let session = session.clone();
+        move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+            let app = app.clone();
+            session.update(cx, |s, _| s.stream_app = app);
+            AppSettings::update(cx, |s| s.stream_audio = audio);
+        }
+    };
+    menu = menu
+        .item(
+            PopupMenuItem::new("No Sound")
+                .checked(!on)
+                .on_click(choose(None, false)),
+        )
+        .item(
+            PopupMenuItem::new("Everything Playing")
+                .checked(on && chosen.is_none())
+                .on_click(choose(None, true)),
+        );
+    let apps = crabcord_voice::app_audio::playing_apps().unwrap_or_default();
+    for app in apps {
+        let checked = on && chosen.as_ref().is_some_and(|c| c.id == app.id);
+        menu = menu.item(
+            PopupMenuItem::new(format!("Only {}", app.name))
+                .checked(checked)
+                .on_click(choose(Some(app), true)),
+        );
+    }
+    menu
 }
 
 /// The soundboard: sounds to play to the call, grouped by server.

@@ -1,5 +1,6 @@
 //! Discord voice: gateway, RTP transport, DAVE end-to-end encryption and audio.
 
+pub mod app_audio;
 pub mod audio;
 pub mod blur;
 pub mod capture;

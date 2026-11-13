@@ -29,13 +29,16 @@ tracing.workspace = true
 xcap = "0.9.8"
 tract-onnx = "0.23.10"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+pulseaudio = "0.3.2"
+
 [features]
 # Encode video on the GPU through FFmpeg (VAAPI, NVENC, Quick Sync,
 # VideoToolbox, AMF or Media Foundation).
 hardware-encoding = []
 # Compile FFmpeg from source and link it into the binary, instead of using
-# the system's libraries. Needs nasm, make, perl and git. It has no AV1
-# decoder (FFmpeg's needs libdav1d) and no GPU encoders.
+# the system's libraries. Needs nasm, make, perl, git and dav1d (for AV1;
+# script/build-dav1d.sh builds one to link in). It has no GPU encoders.
 bundled-ffmpeg = ["ffmpeg-next/build", "dep:ffmpeg-sys-next", "ffmpeg-sys-next/build-portable", "ffmpeg-sys-next/build-lib-dav1d"]
 
 [lints]

@@ -46,6 +46,9 @@ pub enum AudioSource {
     Microphone,
     /// The computer's own output, sent with a Go Live stream.
     System,
+    /// One app's sound, sent with a Go Live stream: its
+    /// [`crate::app_audio::PlayingApp::id`].
+    App(u32),
 }
 
 /// Live controls shared with the audio threads.
@@ -462,23 +465,48 @@ impl AudioEngine {
     }
 }
 
+/// Where the sound sent comes from, held open while it's sent.
+enum Input {
+    Device(cpal::Stream),
+    App {
+        _recording: crate::app_audio::Recording,
+    },
+}
+
 fn open_streams(
     config: &AudioConfig,
     control: Arc<AudioControl>,
     mixer: Arc<Mutex<Mixer>>,
     frames: mpsc::UnboundedSender<Captured>,
-) -> Result<(Option<cpal::Stream>, cpal::Stream), VoiceError> {
-    let input_stream = match config.capture {
+) -> Result<(Option<Input>, cpal::Stream), VoiceError> {
+    let input = match config.capture {
         AudioSource::None => None,
-        AudioSource::Microphone => Some(open_input(config, control.clone(), frames)?),
-        AudioSource::System => Some(open_system_audio(control.clone(), frames)?),
+        AudioSource::Microphone => {
+            Some(Input::Device(open_input(config, control.clone(), frames)?))
+        }
+        AudioSource::System => Some(Input::Device(open_system_audio(control.clone(), frames)?)),
+        AudioSource::App(app) => Some(Input::App {
+            _recording: open_app_audio(app, control.clone(), frames)?,
+        }),
     };
     let output_stream = open_output(config, control, mixer)?;
-    if let Some(input) = &input_stream {
+    if let Some(Input::Device(input)) = &input {
         input.play()?;
     }
     output_stream.play()?;
-    Ok((input_stream, output_stream))
+    Ok((input, output_stream))
+}
+
+/// Records one app's sound, for a Go Live stream.
+fn open_app_audio(
+    app: u32,
+    control: Arc<AudioControl>,
+    frames: mpsc::UnboundedSender<Captured>,
+) -> Result<crate::app_audio::Recording, VoiceError> {
+    let mut capture = Capture::new(crate::app_audio::RATE, control, frames, Sending::App)?;
+    crate::app_audio::record(app, move |samples, channels| {
+        capture.push(samples, channels);
+    })
 }
 
 fn open_input(
@@ -489,7 +517,12 @@ fn open_input(
     let input =
         find_device(true, config.input_device.as_deref()).ok_or(VoiceError::NoMicrophone)?;
     let input_config = input.default_input_config()?;
-    let mut capture = Capture::new(input_config.sample_rate(), control, frames, false)?;
+    let mut capture = Capture::new(
+        input_config.sample_rate(),
+        control,
+        frames,
+        Sending::Microphone,
+    )?;
     input_stream_for(&input, &input_config, move |samples, channels| {
         capture.push(samples, channels);
     })
@@ -501,7 +534,7 @@ fn open_system_audio(
     frames: mpsc::UnboundedSender<Captured>,
 ) -> Result<cpal::Stream, VoiceError> {
     let (device, config) = system_audio_device().ok_or(VoiceError::NoSystemAudio)?;
-    let mut capture = Capture::new(config.sample_rate(), control, frames, true)?;
+    let mut capture = Capture::new(config.sample_rate(), control, frames, Sending::Computer)?;
     input_stream_for(&device, &config, move |samples, channels| {
         capture.push(samples, channels);
     })
@@ -661,13 +694,26 @@ struct Capture {
     speaking: bool,
     hangover: u32,
     silence_left: u8,
-    /// Recording the computer's output rather than the microphone.
+    /// Sound for a Go Live stream rather than the microphone.
     system: bool,
+    /// The call's own sound is cancelled out of it: it's what the whole
+    /// computer is playing.
+    cancels_call: bool,
+}
+
+/// What a [`Capture`] sends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sending {
+    Microphone,
+    /// Everything the computer plays, the call included.
+    Computer,
+    /// One app's sound.
+    App,
 }
 
 impl Drop for Capture {
     fn drop(&mut self) {
-        if self.system {
+        if self.cancels_call {
             *self.control.system_echo() = None;
         }
     }
@@ -678,8 +724,10 @@ impl Capture {
         input_rate: u32,
         control: Arc<AudioControl>,
         frames: mpsc::UnboundedSender<Captured>,
-        system: bool,
+        sending: Sending,
     ) -> Result<Self, VoiceError> {
+        let system = sending != Sending::Microphone;
+        let cancels_call = sending == Sending::Computer;
         let (application, bitrate) = if system {
             (opus::Application::Audio, 128_000)
         } else {
@@ -687,7 +735,7 @@ impl Capture {
         };
         let mut encoder = opus::Encoder::new(SAMPLE_RATE, opus::Channels::Stereo, application)?;
         let _ = encoder.set_bitrate(opus::Bitrate::Bits(bitrate));
-        if system {
+        if cancels_call {
             let mut echo = Processor::default();
             echo.set_stages(Stages {
                 echo_cancellation: true,
@@ -710,6 +758,7 @@ impl Capture {
             hangover: 0,
             silence_left: 0,
             system,
+            cancels_call,
         })
     }
 
@@ -731,11 +780,11 @@ impl Capture {
 
     fn process_frame(&mut self, frame: &[f32]) {
         let mut cleaned = frame.to_vec();
-        if self.system {
+        if self.cancels_call {
             if let Some(echo) = self.control.system_echo().as_mut() {
                 echo.capture(&mut cleaned);
             }
-        } else {
+        } else if !self.system {
             self.control.processor().capture(&mut cleaned);
         }
         let frame = &cleaned[..];
@@ -965,7 +1014,8 @@ mod tests {
     fn vad_gates_frames() {
         let control = Arc::new(AudioControl::default());
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let mut capture = Capture::new(SAMPLE_RATE, control.clone(), tx, false).unwrap();
+        let mut capture =
+            Capture::new(SAMPLE_RATE, control.clone(), tx, Sending::Microphone).unwrap();
 
         // Quiet input never transmits.
         capture.push(&[0.0; FRAME_SAMPLES * 2], 1);
