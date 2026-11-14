@@ -9,7 +9,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
-use spellbook::Dictionary;
+use spellbook::{Dictionary, ParseDictionaryError, ParseDictionaryErrorSource};
 
 /// How many corrections the right-click menu offers.
 pub const MAX_SUGGESTIONS: usize = 5;
@@ -34,8 +34,7 @@ const fn language(code: &'static str, name: &'static str, system_name: &'static 
 /// The built-in language, and the one checked unless others are chosen.
 pub const US_ENGLISH: &str = "en-US";
 
-/// The languages offered: those whose wooorm/dictionaries files Spellbook
-/// reads (Danish and Turkish it doesn't).
+/// The languages offered, as wooorm/dictionaries has them.
 pub const LANGUAGES: &[Language] = &[
     language(US_ENGLISH, "English (US)", "en_US"),
     language("en-GB", "English (UK)", "en_GB"),
@@ -55,6 +54,8 @@ pub const LANGUAGES: &[Language] = &[
     language("hu", "Hungarian", "hu_HU"),
     language("ro", "Romanian", "ro_RO"),
     language("el", "Greek", "el_GR"),
+    language("da", "Danish", "da_DK"),
+    language("tr", "Turkish", "tr_TR"),
 ];
 
 /// The version of wooorm/dictionaries downloaded from.
@@ -151,13 +152,109 @@ pub fn load(codes: &[String]) {
     *LOADED.write().unwrap_or_else(PoisonError::into_inner) = loaded;
 }
 
+/// How many malformed words a dictionary may have left out.
+const MAX_SKIPPED_WORDS: usize = 20;
+
+/// Reads a Hunspell dictionary, fixing up what Hunspell accepts and
+/// Spellbook doesn't: flag 0 (Turkish's) is renumbered, and the odd
+/// malformed word (a few of Danish's) is left out.
+fn parse(aff: &str, dic: &str) -> Result<Dictionary, ParseDictionaryError> {
+    let (aff, mut dic) = match renumber_flag_zero(aff, dic) {
+        Some((aff, dic)) => (std::borrow::Cow::Owned(aff), dic),
+        None => (std::borrow::Cow::Borrowed(aff), dic.to_owned()),
+    };
+    let mut skipped = 0;
+    loop {
+        match Dictionary::new(&aff, &dic) {
+            Err(ParseDictionaryError {
+                source: ParseDictionaryErrorSource::Dic,
+                line_number: Some(line),
+                ..
+            }) if skipped < MAX_SKIPPED_WORDS && line > 1 => {
+                skipped += 1;
+                dic = dic
+                    .lines()
+                    .enumerate()
+                    .filter(|(index, _)| index + 1 != line)
+                    .map(|(_, text)| text)
+                    .collect::<Vec<_>>()
+                    .join("\n");
+            }
+            parsed => return parsed,
+        }
+    }
+}
+
+/// What flag 0 becomes: Spellbook's flags start at 1.
+const FLAG_ZERO_STANDIN: &str = "65535";
+
+/// With numeric flags, gives flag 0 another number throughout, or None if
+/// nothing uses it.
+fn renumber_flag_zero(aff: &str, dic: &str) -> Option<(String, String)> {
+    let numeric = aff
+        .lines()
+        .any(|line| line.split_whitespace().eq(["FLAG", "num"]));
+    if !numeric {
+        return None;
+    }
+    let flags = |list: &str| -> String {
+        list.split(',')
+            .map(|flag| if flag == "0" { FLAG_ZERO_STANDIN } else { flag })
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    // `word/flags`, keeping anything after the flags.
+    let entry = |text: &str| -> String {
+        match text.split_once('/') {
+            Some((word, rest)) => {
+                let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+                format!("{word}/{}{}", flags(&rest[..end]), &rest[end..])
+            }
+            None => text.to_owned(),
+        }
+    };
+    let mut changed = false;
+    let mut keep = |line: &str, renamed: String| {
+        changed |= renamed.split_whitespace().ne(line.split_whitespace());
+        renamed
+    };
+    let aff: Vec<String> = aff
+        .lines()
+        .map(|line| {
+            let mut fields: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
+            match fields.as_slice() {
+                // `SFX flag cross count`, or a rule:
+                // `SFX flag strip affix[/flags] condition`.
+                [kind, ..] if kind == "SFX" || kind == "PFX" => {
+                    if fields[1] == "0" {
+                        FLAG_ZERO_STANDIN.clone_into(&mut fields[1]);
+                    }
+                    if fields.len() >= 5 {
+                        fields[3] = entry(&fields[3]);
+                    }
+                }
+                // Directives naming one flag, like `FORBIDDENWORD 0`.
+                [directive, flag]
+                    if flag == "0" && directive.chars().all(|c| c.is_ascii_uppercase()) =>
+                {
+                    FLAG_ZERO_STANDIN.clone_into(&mut fields[1]);
+                }
+                _ => return line.to_owned(),
+            }
+            keep(line, fields.join(" "))
+        })
+        .collect();
+    let dic: Vec<String> = dic.lines().map(|line| keep(line, entry(line))).collect();
+    changed.then(|| (aff.join("\n"), dic.join("\n")))
+}
+
 /// The dictionary for `code`: built in, from the system, kept from an
 /// earlier download, or downloaded now.
 fn open(code: &str) -> Result<Dictionary, String> {
     if code == US_ENGLISH {
         let aff = include_str!("../dictionaries/en_US.aff");
         let dic = include_str!("../dictionaries/en_US.dic");
-        return Dictionary::new(aff, dic).map_err(|err| err.to_string());
+        return parse(aff, dic).map_err(|err| err.to_string());
     }
     let language = LANGUAGES
         .iter()
@@ -170,7 +267,7 @@ fn open(code: &str) -> Result<Dictionary, String> {
     for (aff, dic) in system {
         // A system dictionary in another encoding than UTF-8 is passed over.
         if let (Ok(aff), Ok(dic)) = (std::fs::read_to_string(aff), std::fs::read_to_string(dic))
-            && let Ok(dictionary) = Dictionary::new(&aff, &dic)
+            && let Ok(dictionary) = parse(&aff, &dic)
         {
             return Ok(dictionary);
         }
@@ -184,10 +281,10 @@ fn open(code: &str) -> Result<Dictionary, String> {
     if let Some((aff, dic)) = &kept
         && let (Ok(aff), Ok(dic)) = (std::fs::read_to_string(aff), std::fs::read_to_string(dic))
     {
-        return Dictionary::new(&aff, &dic).map_err(|err| err.to_string());
+        return parse(&aff, &dic).map_err(|err| err.to_string());
     }
     let (aff, dic) = download(code)?;
-    let dictionary = Dictionary::new(&aff, &dic).map_err(|err| err.to_string())?;
+    let dictionary = parse(&aff, &dic).map_err(|err| err.to_string())?;
     if let Some((aff_path, dic_path)) = kept {
         let saved = aff_path
             .parent()
@@ -334,6 +431,35 @@ mod tests {
         let (aff, dic) = super::download("de").unwrap();
         let german = spellbook::Dictionary::new(&aff, &dic).unwrap();
         assert!(german.check("Haus") && !german.check("Hauss"));
+    }
+
+    #[test]
+    #[ignore = "downloads from GitHub"]
+    fn reads_danish_and_turkish() {
+        let (aff, dic) = super::download("da").unwrap();
+        let danish = super::parse(&aff, &dic).unwrap();
+        assert!(danish.check("huset") && !danish.check("husett"));
+        let (aff, dic) = super::download("tr").unwrap();
+        let turkish = super::parse(&aff, &dic).unwrap();
+        assert!(turkish.check("evde") && !turkish.check("evdee"));
+    }
+
+    #[test]
+    fn renumbers_flag_zero() {
+        let aff = "SET UTF-8\nFLAG num\nSFX 0 N 1\nSFX 0 0 de/1,0 .\nSFX 1 N 1\nSFX 1 0 ler .\n";
+        let dic = "2\nev/0,1\nkitap/1\n";
+        assert!(spellbook::Dictionary::new(aff, dic).is_err());
+        let turkish = super::parse(aff, dic).unwrap();
+        assert!(turkish.check("ev") && turkish.check("evde") && turkish.check("evler"));
+        assert!(turkish.check("kitapler") && !turkish.check("kitapde"));
+    }
+
+    #[test]
+    fn leaves_out_malformed_words() {
+        let aff = "SET UTF-8\nFLAG num\nSFX 1 N 1\nSFX 1 0 e .\n";
+        let dic = "3\n\"A/S\"\nhus/1\nbil\n";
+        let danish = super::parse(aff, dic).unwrap();
+        assert!(danish.check("huse") && danish.check("bil"));
     }
 
     #[test]
