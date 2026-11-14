@@ -346,6 +346,14 @@ impl SettingsView {
                     .text_color(palette.text_muted)
                     .child("Read new messages aloud as they arrive."),
             )
+            .when(!crate::tts::available(), |s| {
+                s.child(
+                    div()
+                        .text_sm()
+                        .text_color(palette.danger)
+                        .child(crate::tts::MISSING),
+                )
+            })
             .child(
                 div()
                     .flex()

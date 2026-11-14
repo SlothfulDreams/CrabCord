@@ -2539,13 +2539,17 @@ impl ChatView {
                         .update(cx, |s, cx| s.mark_unread(channel, id, cx));
                 }))
                 .item({
-                    let spoken = format!(
-                        "{} said {}",
-                        store.display_name(guild, message.author.id),
-                        content
+                    let spoken = crate::tts::utterance(
+                        &store.display_name(guild, message.author.id),
+                        &content,
                     );
-                    PopupMenuItem::new("Speak Message")
-                        .on_click(move |_, _, _| crate::tts::speak(&spoken))
+                    PopupMenuItem::new("Speak Message").on_click(move |_, window, cx| {
+                        if crate::tts::available() {
+                            crate::tts::speak(&spoken);
+                        } else {
+                            window.push_notification(crate::tts::MISSING, cx);
+                        }
+                    })
                 })
                 .separator()
                 .item(copy_item("Copy Text", content))

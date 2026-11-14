@@ -8,6 +8,7 @@ url="https://github.com/SlothfulDreams/CrabCord"
 license=('MIT')
 depends=('alsa-lib' 'libxkbcommon' 'wayland' 'vulkan-icd-loader' 'webkit2gtk-4.1' 'libsecret' 'pipewire' 'v4l-utils' 'ffmpeg')
 makedepends=('cargo' 'cmake' 'clang' 'git')
+optdepends=('espeak-ng: read messages aloud' 'speech-dispatcher: read messages aloud')
 provides=('crabcord')
 conflicts=('crabcord')
 source=("git+${url}.git")

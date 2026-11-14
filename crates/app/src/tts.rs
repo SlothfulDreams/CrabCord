@@ -84,6 +84,20 @@ fn commands(text: &str) -> Vec<Command> {
     }
 }
 
+/// Whether a speech program is installed; on Linux one has to be
+/// (speech-dispatcher or eSpeak).
+pub fn available() -> bool {
+    let Some(path) = std::env::var_os("PATH") else {
+        return false;
+    };
+    commands("").iter().any(|command| {
+        std::env::split_paths(&path).any(|dir| dir.join(command.get_program()).is_file())
+    })
+}
+
+/// Said when nothing can read aloud.
+pub const MISSING: &str = "Install speech-dispatcher or espeak-ng to have messages read aloud.";
+
 /// What's read for a message: "Name said hello".
 pub fn utterance(author: &str, text: &str) -> String {
     format!("{author} said {text}")
