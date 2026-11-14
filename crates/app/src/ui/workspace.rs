@@ -791,7 +791,6 @@ impl Workspace {
         TitleBar::new()
             .h(px(32.))
             .on_close_window(|_, window, cx| {
-                #[cfg(target_os = "linux")]
                 super::closing_main_window(cx);
                 window.remove_window();
             })

@@ -250,12 +250,10 @@ impl CrabCordApp {
     ) {
         self.current = Some((session.clone(), account));
         let workspace = cx.new(|cx| Workspace::new(session.clone(), window, cx));
-        #[cfg(target_os = "linux")]
-        crate::tray::set_unread(session.read(cx).store.total_mentions());
+        crate::tray::set_unread(session.read(cx).store.total_mentions(), cx);
         self._subscriptions = vec![
-            #[cfg(target_os = "linux")]
             cx.observe(&session, |_, session, cx| {
-                crate::tray::set_unread(session.read(cx).store.total_mentions());
+                crate::tray::set_unread(session.read(cx).store.total_mentions(), cx);
             }),
             cx.subscribe_in(
                 &session,
@@ -289,7 +287,6 @@ impl CrabCordApp {
     /// Hands the session to the app, to keep running (calls and all)
     /// once the window is gone, still notifying and keeping the tray's
     /// count. The next window picks it up.
-    #[cfg(target_os = "linux")]
     fn keep_in_background(&mut self, cx: &mut App) {
         let Some((session, account)) = self.current.take() else {
             return;
@@ -318,7 +315,7 @@ impl CrabCordApp {
             _ => {}
         });
         let unread = cx.observe(&session, |session, cx| {
-            crate::tray::set_unread(session.read(cx).store.total_mentions());
+            crate::tray::set_unread(session.read(cx).store.total_mentions(), cx);
         });
         cx.set_global(Backgrounded {
             session,
@@ -370,7 +367,6 @@ pub fn open_main_window(cx: &mut App) {
             gpui_kit::base::Root::update(window, cx, |root, _, _| {
                 root.text_style().font_fallbacks = Some(crate::theme::font_fallbacks());
             });
-            #[cfg(target_os = "linux")]
             window.on_window_should_close(cx, |_, cx| {
                 closing_main_window(cx);
                 true
@@ -381,7 +377,6 @@ pub fn open_main_window(cx: &mut App) {
 
 /// The main window is closing: into the tray if there is one and that's
 /// chosen, leaving the session running; otherwise CrabCord quits.
-#[cfg(target_os = "linux")]
 pub fn closing_main_window(cx: &mut App) {
     let into_tray = crate::settings::AppSettings::get(cx).close_to_tray && crate::tray::shown();
     if !into_tray {

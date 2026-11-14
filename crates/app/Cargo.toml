@@ -34,6 +34,8 @@ vello_cpu = { version = "0.3.0", default-features = false, features = ["std", "u
 spellbook = "0.4.2"
 rand = "0.10.3"
 qrcode = { version = "0.14.1", default-features = false }
+# Draws the tray icon.
+resvg = { version = "0.46.0", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Wayland has no global key grabs; push-to-talk goes through the portal.
@@ -41,8 +43,17 @@ ashpd = { version = "0.13.13", default-features = false, features = ["async-io",
 futures-util = "0.3.34"
 # The tray icon, over D-Bus.
 ksni = { version = "0.3.7", default-features = false, features = ["async-io"] }
-resvg = { version = "0.46.0", default-features = false }
 zbus = { version = "5.19.0", default-features = false, features = ["async-io"] }
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+# The tray icon (the menu bar on macOS).
+tray-icon = { version = "0.26.1", default-features = false }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The unread count on the Dock icon.
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSDockTile", "NSResponder"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString"] }
 
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
 libc = "0.2.191"

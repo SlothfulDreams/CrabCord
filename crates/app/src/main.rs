@@ -12,7 +12,6 @@ mod session;
 mod settings;
 mod spell;
 mod theme;
-#[cfg(target_os = "linux")]
 mod tray;
 mod tts;
 mod ui;
@@ -62,41 +61,39 @@ fn main() {
         )
         .init();
 
-    gpui_kit::application()
-        .with_assets(assets::Assets)
-        .run(|cx| {
-            gpui_kit::init(cx);
-            if let Err(err) = cx.text_system().add_fonts(vec![
-                theme::EMOJI_FONT_DATA.into(),
-                theme::BLANK_FONT_DATA.into(),
-                theme::SYMBOLS_FONT_DATA.into(),
-            ]) {
-                tracing::warn!("could not load the bundled fonts: {err:#}");
-            }
-            let app_settings = settings::AppSettings::load();
-            actions::bind_keys(&app_settings.keybinds, cx);
-            if app_settings.spellcheck {
-                spell::load_in_background(app_settings.spellcheck_languages.clone());
-            }
-            app_settings.apply(cx);
-            cx.set_global(app_settings);
-            cx.set_http_client(Arc::new(media_http::MediaHttpClient::new()));
-            theme::prewarm_fonts(cx);
+    let app = gpui_kit::application().with_assets(assets::Assets);
+    // Clicking the Dock icon with the window closed brings it back (macOS).
+    app.on_reopen(ui::open_main_window);
+    app.run(|cx| {
+        gpui_kit::init(cx);
+        if let Err(err) = cx.text_system().add_fonts(vec![
+            theme::EMOJI_FONT_DATA.into(),
+            theme::BLANK_FONT_DATA.into(),
+            theme::SYMBOLS_FONT_DATA.into(),
+        ]) {
+            tracing::warn!("could not load the bundled fonts: {err:#}");
+        }
+        let app_settings = settings::AppSettings::load();
+        actions::bind_keys(&app_settings.keybinds, cx);
+        if app_settings.spellcheck {
+            spell::load_in_background(app_settings.spellcheck_languages.clone());
+        }
+        app_settings.apply(cx);
+        cx.set_global(app_settings);
+        cx.set_http_client(Arc::new(media_http::MediaHttpClient::new()));
+        theme::prewarm_fonts(cx);
 
-            // The window may close into the tray; quitting is
-            // `ui::closing_main_window`'s call.
-            #[cfg(target_os = "linux")]
-            {
-                cx.set_quit_mode(QuitMode::Explicit);
-                tray::start(ui::open_main_window, cx);
-            }
-            ui::open_main_window(cx);
-            if settings::AppSettings::get(cx).start_minimized
-                && let Some(window) = cx.active_window().or_else(|| cx.windows().first().copied())
-            {
-                window
-                    .update(cx, |_, window, _| window.minimize_window())
-                    .ok();
-            }
-        });
+        // The window may close into the tray; quitting is
+        // `ui::closing_main_window`'s call.
+        cx.set_quit_mode(QuitMode::Explicit);
+        tray::start(ui::open_main_window, cx);
+        ui::open_main_window(cx);
+        if settings::AppSettings::get(cx).start_minimized
+            && let Some(window) = cx.active_window().or_else(|| cx.windows().first().copied())
+        {
+            window
+                .update(cx, |_, window, _| window.minimize_window())
+                .ok();
+        }
+    });
 }
