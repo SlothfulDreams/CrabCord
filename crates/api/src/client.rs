@@ -1122,6 +1122,53 @@ impl Client {
         .await
     }
 
+    /// What adding an app with `scopes` would do, and for a server
+    /// install (`integration_type` 0), the servers you could add it to.
+    pub async fn preview_install(
+        &self,
+        application: Snowflake,
+        scopes: &[String],
+        integration_type: u8,
+    ) -> Result<serde_json::Value> {
+        self.get(&format!(
+            "/oauth2/authorize?client_id={application}&scope={}&integration_type={integration_type}",
+            encode_path(&scopes.join(" "))
+        ))
+        .await
+    }
+
+    /// Adds an app: to `guild` with `permissions` for its bot, or to your
+    /// account when `guild` is None.
+    pub async fn install_app(
+        &self,
+        application: Snowflake,
+        scopes: &[String],
+        guild: Option<Snowflake>,
+        permissions: &str,
+        mfa: Option<&str>,
+    ) -> Result<()> {
+        let integration_type = u8::from(guild.is_none());
+        let mut body = serde_json::json!({
+            "authorize": true,
+            "integration_type": integration_type,
+            "permissions": permissions,
+        });
+        if let Some(guild) = guild {
+            body["guild_id"] = guild.to_string().into();
+        }
+        self.send_with_mfa(
+            Method::POST,
+            &format!(
+                "/oauth2/authorize?client_id={application}&scope={}",
+                encode_path(&scopes.join(" "))
+            ),
+            body,
+            mfa,
+        )
+        .await
+        .map(drop)
+    }
+
     /// Grants an application the `scopes` you agreed to; returns the URL
     /// Discord redirects to, which carries the authorization code.
     pub async fn oauth2_authorize(
