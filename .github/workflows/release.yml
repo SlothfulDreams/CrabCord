@@ -50,7 +50,15 @@ jobs:
             target/debian/*.deb
 
   macos:
-    runs-on: macos-latest
+    # Apple Silicon, and Intel Macs.
+    strategy:
+      matrix:
+        include:
+          - runner: macos-latest
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions-rust-lang/setup-rust-toolchain@v1
@@ -73,12 +81,12 @@ jobs:
           mkdir dist
           cp -R target/release/bundle/osx/CrabCord.app dist/
           cp LICENSE packaging/NOTICE dist/
-          ditto -c -k dist crabcord-macos.zip
+          ditto -c -k dist crabcord-macos-${{ matrix.arch }}.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: macos
+          name: macos-${{ matrix.arch }}
           if-no-files-found: error
-          path: crabcord-macos.zip
+          path: crabcord-macos-${{ matrix.arch }}.zip
 
   windows:
     runs-on: windows-latest
@@ -123,5 +131,6 @@ jobs:
           files: |
             dist/crabcord-linux-x86_64.tar.gz
             dist/**/*.deb
-            dist/crabcord-macos.zip
+            dist/crabcord-macos-arm64.zip
+            dist/crabcord-macos-x86_64.zip
             dist/crabcord-windows-x86_64.zip
