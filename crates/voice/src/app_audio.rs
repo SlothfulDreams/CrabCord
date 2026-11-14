@@ -1,12 +1,14 @@
 //! One application's sound, for a Go Live stream to carry instead of
 //! everything the computer plays. On Linux it's recorded through
 //! PulseAudio, or PipeWire's Pulse server: a record stream tied to the
-//! app's own playback stream. Elsewhere there are no apps to pick.
+//! app's own playback stream. On Windows (10 2004 and later) it's WASAPI's
+//! process loopback. On macOS there are no apps to pick.
 
 /// An application playing sound just now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlayingApp {
-    /// Its playback stream (a Pulse sink input).
+    /// Its playback stream (a Pulse sink input) on Linux; its process on
+    /// Windows.
     pub id: u32,
     pub name: String,
 }
@@ -17,7 +19,10 @@ pub const RATE: u32 = 48_000;
 #[cfg(target_os = "linux")]
 pub use linux::{Recording, playing_apps, record};
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+pub use windows::{Recording, playing_apps, record};
+
+#[cfg(not(any(target_os = "linux", windows)))]
 pub use other::{Recording, playing_apps, record};
 
 #[cfg(target_os = "linux")]
@@ -219,7 +224,223 @@ mod linux {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+mod windows {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::thread::JoinHandle;
+
+    use wasapi::{
+        AudioClient, DeviceEnumerator, Direction, SampleType, SessionState, StreamMode, WaveFormat,
+        initialize_mta,
+    };
+
+    use super::{PlayingApp, RATE};
+    use crate::VoiceError;
+
+    const CHANNELS: usize = 2;
+
+    /// How long a read waits for sound before checking whether to stop.
+    const WAIT_MS: u32 = 100;
+
+    fn failed(err: impl std::fmt::Display) -> VoiceError {
+        VoiceError::Capture(format!("couldn't record the app's sound: {err}"))
+    }
+
+    /// The apps playing on the default output, by process. It runs on a
+    /// thread of its own, where COM can be set up as WASAPI likes.
+    pub fn playing_apps() -> Result<Vec<PlayingApp>, VoiceError> {
+        std::thread::Builder::new()
+            .name("crabcord-app-list".into())
+            .spawn(list_apps)
+            .map_err(VoiceError::Thread)?
+            .join()
+            .map_err(|_| VoiceError::ThreadGone)?
+    }
+
+    fn list_apps() -> Result<Vec<PlayingApp>, VoiceError> {
+        initialize_mta().ok().map_err(failed)?;
+        let sessions = DeviceEnumerator::new()
+            .and_then(|devices| devices.get_default_device(Direction::Render))
+            .and_then(|device| device.get_iaudiosessionmanager())
+            .and_then(|manager| manager.get_audiosessionenumerator())
+            .map_err(failed)?;
+        let own = std::process::id();
+        let mut apps: Vec<PlayingApp> = Vec::new();
+        for index in 0..sessions.get_count().map_err(failed)? {
+            let Ok(session) = sessions.get_session(index) else {
+                continue;
+            };
+            if !matches!(session.get_state(), Ok(SessionState::Active)) {
+                continue;
+            }
+            // Process 0 is the system's own sounds.
+            let Ok(process) = session.get_process_id() else {
+                continue;
+            };
+            if process == 0 || process == own || apps.iter().any(|app| app.id == process) {
+                continue;
+            }
+            // Names starting with @ point into a DLL's resources.
+            let name = session
+                .get_display_name()
+                .ok()
+                .filter(|name| !name.is_empty() && !name.starts_with('@'))
+                .or_else(|| process_name(process))
+                .unwrap_or_else(|| format!("Process {process}"));
+            apps.push(PlayingApp { id: process, name });
+        }
+        Ok(apps)
+    }
+
+    /// The name of a process's program, like "firefox".
+    fn process_name(process: u32) -> Option<String> {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Threading::{
+            OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+            QueryFullProcessImageNameW,
+        };
+        use windows::core::PWSTR;
+        // SAFETY: the handle is checked, only read through, and closed.
+        let handle =
+            unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process) }.ok()?;
+        let mut path = [0_u16; 1024];
+        let mut length = path.len() as u32;
+        // SAFETY: `path` holds `length` characters, which is updated to
+        // how many were written.
+        let named = unsafe {
+            QueryFullProcessImageNameW(
+                handle,
+                PROCESS_NAME_WIN32,
+                PWSTR(path.as_mut_ptr()),
+                &raw mut length,
+            )
+        };
+        // SAFETY: the handle came from OpenProcess and isn't used after.
+        unsafe { CloseHandle(handle) }.ok();
+        named.ok()?;
+        let path = String::from_utf16_lossy(path.get(..length as usize)?);
+        std::path::Path::new(&path)
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+    }
+
+    /// Recording an app's sound; it stops when dropped.
+    pub struct Recording {
+        stop: Arc<AtomicBool>,
+        thread: Option<JoinHandle<()>>,
+    }
+
+    impl Drop for Recording {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Relaxed);
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
+            }
+        }
+    }
+
+    /// Records process `app` and those it started, handing `push` the
+    /// sound at [`RATE`] Hz, with its channel count.
+    pub fn record(
+        app: u32,
+        push: impl FnMut(&[f32], usize) + Send + 'static,
+    ) -> Result<Recording, VoiceError> {
+        let stop = Arc::new(AtomicBool::new(false));
+        // The thread says whether the recording started.
+        let (started, starting) = std::sync::mpsc::sync_channel(1);
+        let stopping = Arc::clone(&stop);
+        let thread = std::thread::Builder::new()
+            .name("crabcord-app-sound".into())
+            .spawn(move || match open(app) {
+                Ok(recorder) => {
+                    started.send(Ok(())).ok();
+                    recorder.run(&stopping, push);
+                }
+                Err(err) => {
+                    started.send(Err(err)).ok();
+                }
+            })
+            .map_err(VoiceError::Thread)?;
+        starting.recv().map_err(|_| VoiceError::ThreadGone)??;
+        Ok(Recording {
+            stop,
+            thread: Some(thread),
+        })
+    }
+
+    struct Recorder {
+        client: AudioClient,
+        capture: wasapi::AudioCaptureClient,
+        event: wasapi::Handle,
+    }
+
+    fn open(app: u32) -> Result<Recorder, VoiceError> {
+        initialize_mta().ok().map_err(failed)?;
+        let format = WaveFormat::new(32, 32, SampleType::Float, RATE as usize, CHANNELS, None);
+        let mut client = AudioClient::new_application_loopback_client(app, true).map_err(failed)?;
+        let mode = StreamMode::EventsShared {
+            autoconvert: true,
+            buffer_duration_hns: 0,
+        };
+        client
+            .initialize_client(&format, Direction::Capture, mode, None)
+            .map_err(failed)?;
+        let event = client.set_get_eventhandle().map_err(failed)?;
+        let capture = client.get_audiocaptureclient().map_err(failed)?;
+        client.start_stream().map_err(failed)?;
+        Ok(Recorder {
+            client,
+            capture,
+            event,
+        })
+    }
+
+    impl Recorder {
+        /// Reads until `stop` is set or the app goes away.
+        fn run(self, stop: &AtomicBool, mut push: impl FnMut(&[f32], usize)) {
+            let frame = CHANNELS * 4;
+            let mut bytes = Vec::new();
+            let mut samples = Vec::new();
+            while !stop.load(Ordering::Relaxed) {
+                // A timeout is only quiet: the app may be between sounds.
+                if self.event.wait_for_event(WAIT_MS).is_err() {
+                    continue;
+                }
+                loop {
+                    let frames = match self.capture.get_next_packet_size() {
+                        Ok(Some(frames)) if frames > 0 => frames as usize,
+                        Ok(_) => break,
+                        Err(err) => {
+                            tracing::warn!("stopped recording the app's sound: {err}");
+                            return;
+                        }
+                    };
+                    bytes.resize(frames * frame, 0);
+                    let read = match self.capture.read_from_device(&mut bytes) {
+                        Ok((read, _)) => read as usize,
+                        Err(err) => {
+                            tracing::warn!("stopped recording the app's sound: {err}");
+                            return;
+                        }
+                    };
+                    samples.clear();
+                    samples.extend(
+                        bytes[..read * frame]
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .map(|sample| f32::from_le_bytes(*sample)),
+                    );
+                    push(&samples, CHANNELS);
+                }
+            }
+            self.client.stop_stream().ok();
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
 mod other {
     use super::PlayingApp;
     use crate::VoiceError;

@@ -29,6 +29,11 @@ tracing.workspace = true
 xcap = "0.9.8"
 tract-onnx = "0.23.10"
 
+[target.'cfg(windows)'.dependencies]
+# One app's sound for Go Live, and its name.
+wasapi = "0.27.0"
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Threading"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 pulseaudio = "0.3.2"
 
