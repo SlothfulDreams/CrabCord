@@ -49,6 +49,11 @@ zbus = { version = "5.19.0", default-features = false, features = ["async-io"] }
 # The tray icon (the menu bar on macOS).
 tray-icon = { version = "0.26.1", default-features = false }
 
+[target.'cfg(windows)'.dependencies]
+# The unread badge on the taskbar button.
+raw-window-handle = "0.6.2"
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 # The unread count on the Dock icon.
 objc2 = "0.6.5"

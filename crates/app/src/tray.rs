@@ -3,8 +3,8 @@
 //! On Linux the icon goes over D-Bus as a StatusNotifierItem, which KDE,
 //! waybar and GNOME's AppIndicator extension show, and the count also goes
 //! to docks that read Unity's launcher entries (KDE's, Dash to Dock). On
-//! Windows it's a notification-area icon; on macOS a menu bar icon, with
-//! the count on the Dock icon too.
+//! Windows it's a notification-area icon, with a red badge on the taskbar
+//! button; on macOS a menu bar icon, with the count on the Dock icon.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -337,6 +337,106 @@ mod platform {
         }
         #[cfg(target_os = "macos")]
         dock_badge(unread);
+        #[cfg(windows)]
+        taskbar_badge(unread, cx);
+    }
+
+    /// A red dot on each window's taskbar button, or none.
+    #[cfg(windows)]
+    fn taskbar_badge(unread: u32, cx: &mut App) {
+        let windows = cx.windows();
+        // Not while a window is busy: this runs from the app's updates.
+        cx.defer(move |cx| {
+            for handle in windows {
+                handle
+                    .update(cx, |_, window, _| set_overlay(window, unread))
+                    .ok();
+            }
+        });
+    }
+
+    #[cfg(windows)]
+    fn set_overlay(window: &gpui_kit::Window, unread: u32) {
+        use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+        use windows::Win32::UI::Shell::{ITaskbarList3, TaskbarList};
+        use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON};
+        use windows::core::HSTRING;
+        let Ok(handle) = window.window_handle() else {
+            return;
+        };
+        let RawWindowHandle::Win32(win32) = handle.as_raw() else {
+            return;
+        };
+        let hwnd = HWND(win32.hwnd.get() as *mut core::ffi::c_void);
+        // SAFETY: GPUI set up COM on this, the UI thread; the taskbar
+        // object lives only for this call.
+        let taskbar: windows::core::Result<ITaskbarList3> =
+            unsafe { CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER) };
+        let Ok(taskbar) = taskbar else {
+            return;
+        };
+        // SAFETY: as above.
+        if unsafe { taskbar.HrInit() }.is_err() {
+            return;
+        }
+        let icon = if unread > 0 { badge_icon() } else { None };
+        let description = HSTRING::from(describe(unread));
+        // SAFETY: `hwnd` is this window's; a null icon removes the badge,
+        // and the taskbar copies the icon, so it's destroyed after.
+        unsafe {
+            taskbar
+                .SetOverlayIcon(hwnd, icon.unwrap_or(HICON::default()), &description)
+                .ok();
+            if let Some(icon) = icon {
+                DestroyIcon(icon).ok();
+            }
+        }
+    }
+
+    /// The badge: a red dot, 16 pixels square.
+    #[cfg(windows)]
+    fn badge_icon() -> Option<windows::Win32::UI::WindowsAndMessaging::HICON> {
+        use resvg::tiny_skia;
+        use windows::Win32::UI::WindowsAndMessaging::CreateIcon;
+        const SIZE: u32 = 16;
+        let mut pixmap = tiny_skia::Pixmap::new(SIZE, SIZE)?;
+        let half = SIZE as f32 / 2.0;
+        let circle = tiny_skia::PathBuilder::from_circle(half, half, half)?;
+        let mut paint = tiny_skia::Paint::default();
+        paint.set_color_rgba8(0xf2, 0x3f, 0x43, 0xff);
+        paint.anti_alias = true;
+        pixmap.fill_path(
+            &circle,
+            &paint,
+            tiny_skia::FillRule::Winding,
+            tiny_skia::Transform::identity(),
+            None,
+        );
+        // Icons want BGRA rows from the top, and a mask (unused with alpha).
+        let colour: Vec<u8> = pixmap
+            .pixels()
+            .iter()
+            .flat_map(|p| {
+                let p = p.demultiply();
+                [p.blue(), p.green(), p.red(), p.alpha()]
+            })
+            .collect();
+        let mask = vec![0_u8; (SIZE * SIZE / 8) as usize];
+        // SAFETY: both buffers are the size a 16 by 16, 32-bit icon needs.
+        unsafe {
+            CreateIcon(
+                None,
+                SIZE as i32,
+                SIZE as i32,
+                1,
+                32,
+                mask.as_ptr(),
+                colour.as_ptr(),
+            )
+        }
+        .ok()
     }
 
     /// The count on the Dock icon, or none.
