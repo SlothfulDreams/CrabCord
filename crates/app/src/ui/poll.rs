@@ -17,6 +17,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde_json::Value;
 
+use super::field_label;
 use super::format_count;
 use crate::session::Session;
 use crate::theme::palette;
@@ -325,15 +326,7 @@ pub fn open_create_poll(
         multiselect: false,
     }));
     window.open_dialog(cx, move |dialog, _, cx| {
-        let palette = palette();
         let state = draft.borrow();
-        let label = |text: &'static str| {
-            div()
-                .text_xs()
-                .font_weight(FontWeight::BOLD)
-                .text_color(palette.text_muted)
-                .child(text)
-        };
         let durations = DURATIONS.iter().map(|&(name, hours)| {
             let draft = draft.clone();
             Button::new(SharedString::from(format!("poll-hours-{hours}")))
@@ -362,9 +355,9 @@ pub fn open_create_poll(
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(label("QUESTION"))
+                    .child(field_label("QUESTION"))
                     .child(Input::new(&state.question))
-                    .child(label("ANSWERS"))
+                    .child(field_label("ANSWERS"))
                     .children(state.answers.iter().map(Input::new))
                     .when(can_add, |s| {
                         s.child(
@@ -380,7 +373,7 @@ pub fn open_create_poll(
                                 }),
                         )
                     })
-                    .child(label("DURATION"))
+                    .child(field_label("DURATION"))
                     .child(div().flex().flex_wrap().gap_1().children(durations))
                     .child(
                         Checkbox::new("poll-multiselect")

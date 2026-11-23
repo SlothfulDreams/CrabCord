@@ -12,6 +12,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde_json::Value;
 
+use super::{Loading, loaded};
 use crate::session::{Session, SessionEvent, on_tokio};
 use crate::theme::palette;
 
@@ -46,7 +47,7 @@ struct ReportFlow {
     session: Entity<Session>,
     reported: Reported,
     /// None while loading.
-    menu: Option<Result<Value, String>>,
+    menu: Loading<Value>,
     /// The pages walked, the current one last.
     path: Vec<i64>,
     /// Checkboxes ticked and dropdown choices, by element name.
@@ -333,16 +334,10 @@ impl ReportFlow {
 impl Render for ReportFlow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = palette();
-        let node = match &self.menu {
-            None => return div().text_sm().child("Loading…"),
-            Some(Err(err)) => {
-                return div()
-                    .text_sm()
-                    .text_color(palette.danger)
-                    .child(format!("Couldn't load the report form: {err}"));
-            }
-            Some(Ok(_)) => self.path.last().and_then(|id| self.node(*id)).cloned(),
-        };
+        if let Err(status) = loaded(&self.menu) {
+            return div().child(status);
+        }
+        let node = self.path.last().and_then(|id| self.node(*id)).cloned();
         let Some(node) = node else {
             return div().text_sm().child("This report form is empty.");
         };

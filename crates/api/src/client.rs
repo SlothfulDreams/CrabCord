@@ -1612,14 +1612,6 @@ impl Client {
         .await
     }
 
-    pub async fn join_thread(&self, thread: Snowflake) -> Result<()> {
-        self.send_empty(
-            Method::PUT,
-            &format!("/channels/{thread}/thread-members/@me"),
-        )
-        .await
-    }
-
     /// Marks many channels read at once (e.g. a whole server).
     pub async fn ack_bulk(&self, acks: &[(Snowflake, Snowflake)]) -> Result<()> {
         let read_states: Vec<_> = acks
@@ -1804,15 +1796,6 @@ impl Client {
             Method::POST,
             &format!("/guilds/{guild}/emojis"),
             serde_json::json!({ "name": name, "image": image }),
-        )
-        .await
-    }
-
-    pub async fn rename_emoji(&self, guild: Snowflake, emoji: Snowflake, name: &str) -> Result<()> {
-        self.send_json_discard(
-            Method::PATCH,
-            &format!("/guilds/{guild}/emojis/{emoji}"),
-            serde_json::json!({ "name": name }),
         )
         .await
     }

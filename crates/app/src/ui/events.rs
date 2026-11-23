@@ -9,6 +9,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde_json::Value;
 
+use super::{Loading, loaded};
 use crate::session::{Session, on_tokio};
 use crate::theme::palette;
 
@@ -26,7 +27,7 @@ struct Events {
     session: Entity<Session>,
     guild: Snowflake,
     /// None while loading.
-    loaded: Option<Result<Loaded, String>>,
+    loaded: Loading<Loaded>,
 }
 
 impl Events {
@@ -107,19 +108,14 @@ fn starts(event: &Value) -> String {
 impl Render for Events {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = palette();
-        let body = match &self.loaded {
-            None => div().text_sm().child("Loading…").into_any_element(),
-            Some(Err(err)) => div()
-                .text_sm()
-                .text_color(palette.danger)
-                .child(format!("Couldn't load them: {err}"))
-                .into_any_element(),
-            Some(Ok((events, _))) if events.is_empty() => div()
+        let body = match loaded(&self.loaded) {
+            Err(status) => status,
+            Ok((events, _)) if events.is_empty() => div()
                 .text_sm()
                 .text_color(palette.text_muted)
                 .child("There are no upcoming events.")
                 .into_any_element(),
-            Some(Ok((events, interested))) => div()
+            Ok((events, interested)) => div()
                 .flex()
                 .flex_col()
                 .gap_3()

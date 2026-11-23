@@ -11,37 +11,14 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde_json::Value;
 
+use super::field_label;
 use super::sidebar::SelectChannel;
+use super::{Loading, loaded};
 use crate::session::{NotificationChange, OPT_IN_CHANNELS_ON, OPT_IN_ENABLED, Session, on_tokio};
 use crate::theme::palette;
 
 fn id_of(value: &Value) -> Option<Snowflake> {
     value.as_str()?.parse().ok().map(Snowflake)
-}
-
-fn heading(text: impl Into<SharedString>) -> Div {
-    div()
-        .text_xs()
-        .font_weight(FontWeight::BOLD)
-        .text_color(palette().text_muted)
-        .child(text.into())
-}
-
-/// Something loaded for a dialog: None while loading.
-type Loading<T> = Option<Result<T, String>>;
-
-fn loading_or_error<T>(loaded: &Loading<T>) -> Option<AnyElement> {
-    match loaded {
-        None => Some(div().text_sm().child("Loading…").into_any_element()),
-        Some(Err(err)) => Some(
-            div()
-                .text_sm()
-                .text_color(palette().danger)
-                .child(format!("Couldn't load it: {err}"))
-                .into_any_element(),
-        ),
-        Some(Ok(_)) => None,
-    }
 }
 
 /// The onboarding questions, answered again to change your roles and
@@ -134,64 +111,66 @@ impl ChannelsAndRoles {
 impl Render for ChannelsAndRoles {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = palette();
-        let body = loading_or_error(&self.onboarding).unwrap_or_else(|| {
-            let Some(Ok(onboarding)) = &self.onboarding else {
-                return div().into_any_element();
-            };
-            let prompts: Vec<Value> = onboarding["prompts"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default();
-            if prompts.is_empty() {
-                return div()
-                    .text_sm()
-                    .text_color(palette.text_muted)
-                    .child("This server has no questions to answer.")
-                    .into_any_element();
-            }
-            div()
-                .flex()
-                .flex_col()
-                .gap_4()
-                .children(prompts.into_iter().map(|prompt| {
-                    let options: Vec<Value> =
-                        prompt["options"].as_array().cloned().unwrap_or_default();
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(heading(
-                            prompt["title"].as_str().unwrap_or_default().to_uppercase(),
-                        ))
-                        .child(div().flex().flex_wrap().gap_2().children(
-                            options.iter().filter_map(|option| {
-                                let id = id_of(&option["id"])?;
-                                let on = self.chosen.contains(&id);
-                                let emoji = option["emoji"]["name"]
-                                    .as_str()
-                                    .filter(|_| option["emoji"]["id"].is_null());
-                                let label = match emoji {
-                                    Some(emoji) => format!(
-                                        "{emoji} {}",
-                                        option["title"].as_str().unwrap_or_default()
-                                    ),
-                                    None => option["title"].as_str().unwrap_or_default().to_owned(),
-                                };
-                                let prompt = prompt.clone();
-                                Some(
-                                    Button::new(SharedString::from(format!("option-{id}")))
-                                        .small()
-                                        .map(|b| if on { b.primary() } else { b.secondary() })
-                                        .label(label)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.toggle(&prompt, id, cx);
-                                        })),
-                                )
-                            }),
-                        ))
-                }))
-                .into_any_element()
-        });
+        let body = loaded(&self.onboarding).map_or_else(
+            |status| status,
+            |onboarding| {
+                let prompts: Vec<Value> = onboarding["prompts"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                if prompts.is_empty() {
+                    return div()
+                        .text_sm()
+                        .text_color(palette.text_muted)
+                        .child("This server has no questions to answer.")
+                        .into_any_element();
+                }
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .children(prompts.into_iter().map(|prompt| {
+                        let options: Vec<Value> =
+                            prompt["options"].as_array().cloned().unwrap_or_default();
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(field_label(
+                                prompt["title"].as_str().unwrap_or_default().to_uppercase(),
+                            ))
+                            .child(div().flex().flex_wrap().gap_2().children(
+                                options.iter().filter_map(|option| {
+                                    let id = id_of(&option["id"])?;
+                                    let on = self.chosen.contains(&id);
+                                    let emoji = option["emoji"]["name"]
+                                        .as_str()
+                                        .filter(|_| option["emoji"]["id"].is_null());
+                                    let label = match emoji {
+                                        Some(emoji) => format!(
+                                            "{emoji} {}",
+                                            option["title"].as_str().unwrap_or_default()
+                                        ),
+                                        None => {
+                                            option["title"].as_str().unwrap_or_default().to_owned()
+                                        }
+                                    };
+                                    let prompt = prompt.clone();
+                                    Some(
+                                        Button::new(SharedString::from(format!("option-{id}")))
+                                            .small()
+                                            .map(|b| if on { b.primary() } else { b.secondary() })
+                                            .label(label)
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.toggle(&prompt, id, cx);
+                                            })),
+                                    )
+                                }),
+                            ))
+                    }))
+                    .into_any_element()
+            },
+        );
         div()
             .id("onboarding")
             .max_h(px(520.))
@@ -252,7 +231,7 @@ pub fn open_browse_channels(
                 .flex_col()
                 .gap_1()
                 .when_some(group.category, |s, category| {
-                    s.child(heading(
+                    s.child(field_label(
                         category.name.clone().unwrap_or_default().to_uppercase(),
                     ))
                 })
@@ -336,16 +315,17 @@ impl ServerGuide {
 impl Render for ServerGuide {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let palette = palette();
-        let body = loading_or_error(&self.guide).unwrap_or_else(|| {
-            let Some(Ok(Some(guide))) = &self.guide else {
-                return div()
-                    .text_sm()
-                    .text_color(palette.text_muted)
-                    .child("This server has no guide.")
-                    .into_any_element();
-            };
-            let entry =
-                |kind: &'static str, item: &Value| {
+        let body = loaded(&self.guide).map_or_else(
+            |status| status,
+            |guide| {
+                let Some(guide) = guide else {
+                    return div()
+                        .text_sm()
+                        .text_color(palette.text_muted)
+                        .child("This server has no guide.")
+                        .into_any_element();
+                };
+                let entry = |kind: &'static str, item: &Value| {
                     let channel = id_of(&item["channel_id"])?;
                     let on_channel = self.on_channel.clone();
                     let emoji = item["emoji"]["name"].as_str().unwrap_or("•").to_owned();
@@ -377,32 +357,33 @@ impl Render for ServerGuide {
                             }),
                     )
                 };
-            let actions: Vec<Value> = guide["new_member_actions"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default();
-            let resources: Vec<Value> = guide["resource_channels"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default();
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .when_some(
-                    guide["welcome_message"]["message"].as_str(),
-                    |s, message| s.child(div().text_sm().child(message.to_owned())),
-                )
-                .when(!actions.is_empty(), |s| {
-                    s.child(heading("TO DO"))
-                        .children(actions.iter().filter_map(|a| entry("action", a)))
-                })
-                .when(!resources.is_empty(), |s| {
-                    s.child(heading("RESOURCES"))
-                        .children(resources.iter().filter_map(|r| entry("resource", r)))
-                })
-                .into_any_element()
-        });
+                let actions: Vec<Value> = guide["new_member_actions"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                let resources: Vec<Value> = guide["resource_channels"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .when_some(
+                        guide["welcome_message"]["message"].as_str(),
+                        |s, message| s.child(div().text_sm().child(message.to_owned())),
+                    )
+                    .when(!actions.is_empty(), |s| {
+                        s.child(field_label("TO DO"))
+                            .children(actions.iter().filter_map(|a| entry("action", a)))
+                    })
+                    .when(!resources.is_empty(), |s| {
+                        s.child(field_label("RESOURCES"))
+                            .children(resources.iter().filter_map(|r| entry("resource", r)))
+                    })
+                    .into_any_element()
+            },
+        );
         div()
             .id("server-guide")
             .max_h(px(520.))

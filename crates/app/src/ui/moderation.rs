@@ -1,7 +1,7 @@
 //! Kick, ban and timeout menu entries with confirmation dialogs.
 
 use crabcord_api::Snowflake;
-use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::PopupMenuItem;
@@ -24,19 +24,14 @@ fn confirm(
     window: &mut Window,
     cx: &mut App,
 ) {
-    window.open_alert_dialog(cx, move |dialog, _, _| {
-        let (session, action) = (session.clone(), action.clone());
-        dialog
-            .title(title.clone())
-            .description(description)
-            .ok_text(ok)
-            .ok_variant(ButtonVariant::Danger)
-            .show_cancel(true)
-            .on_ok(move |_, _, cx| {
-                session.update(cx, |s, cx| s.moderate(action.clone(), cx));
-                true
-            })
-    });
+    super::confirm_danger(
+        title,
+        description,
+        ok,
+        move |cx| session.update(cx, |s, cx| s.moderate(action.clone(), cx)),
+        window,
+        cx,
+    );
 }
 
 pub fn kick_item(session: Entity<Session>, guild: Snowflake, user: Snowflake) -> PopupMenuItem {

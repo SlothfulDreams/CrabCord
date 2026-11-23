@@ -13,6 +13,7 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use super::field_label;
 use crate::settings::{AppSettings, InputMode};
 use crate::theme::palette;
 
@@ -152,7 +153,7 @@ impl VoiceSettingsView {
             .flex()
             .flex_col()
             .gap_2()
-            .child(heading(title))
+            .child(field_label(title))
             .child(
                 Button::new(id)
                     .w_full()
@@ -185,14 +186,6 @@ impl VoiceSettingsView {
                     }),
             )
     }
-}
-
-fn heading(text: &'static str) -> Div {
-    div()
-        .text_xs()
-        .font_weight(FontWeight::BOLD)
-        .text_color(palette().text_muted)
-        .child(text)
 }
 
 /// A slider with its current value beside it.
@@ -259,7 +252,7 @@ impl Render for VoiceSettingsView {
             .flex()
             .flex_col()
             .gap_2()
-            .child(heading("VOICE PROCESSING"))
+            .child(field_label("VOICE PROCESSING"))
             .child(processing_switch(
                 "echo-cancellation",
                 "Echo Cancellation",
@@ -306,15 +299,15 @@ impl Render for VoiceSettingsView {
                 div()
                     .flex()
                     .gap_6()
-                    .child(div().flex_1().flex().flex_col().gap_1().child(heading("INPUT VOLUME")).child(input_volume))
-                    .child(div().flex_1().flex().flex_col().gap_1().child(heading("OUTPUT VOLUME")).child(output_volume)),
+                    .child(div().flex_1().flex().flex_col().gap_1().child(field_label("INPUT VOLUME")).child(input_volume))
+                    .child(div().flex_1().flex().flex_col().gap_1().child(field_label("OUTPUT VOLUME")).child(output_volume)),
             )
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(heading("INPUT MODE"))
+                    .child(field_label("INPUT MODE"))
                     .child(
                         div()
                             .flex()
@@ -328,7 +321,7 @@ impl Render for VoiceSettingsView {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(heading("INPUT SENSITIVITY"))
+                    .child(field_label("INPUT SENSITIVITY"))
                     .child(sensitivity)
                     // Lined up under the slider so the marker sits below its thumb.
                     .child(div().flex().gap_3().child(
@@ -369,7 +362,7 @@ impl Render for VoiceSettingsView {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(heading("VIDEO"))
+                    .child(field_label("VIDEO"))
                     .child(
                         div()
                             .flex()

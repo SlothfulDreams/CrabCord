@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use super::{PartialEmoji, User};
+use super::User;
 use crate::{Permissions, Snowflake, cdn};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -232,14 +232,4 @@ pub struct ForumTag {
 pub struct DefaultReaction {
     pub emoji_id: Option<Snowflake>,
     pub emoji_name: Option<String>,
-}
-
-impl DefaultReaction {
-    pub fn to_emoji(&self) -> PartialEmoji {
-        PartialEmoji {
-            id: self.emoji_id,
-            name: self.emoji_name.clone(),
-            animated: false,
-        }
-    }
 }

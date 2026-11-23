@@ -6,6 +6,7 @@ use gpui_kit::*;
 
 use crabcord_api::Snowflake;
 
+use super::field_label;
 use crate::accounts::{Account, Accounts};
 use crate::theme::palette;
 
@@ -135,23 +136,16 @@ impl Render for LoginView {
         };
 
         let card = card.when(!self.saved.is_empty(), |card| {
-            card.child(
-                div()
-                    .pt_2()
-                    .text_xs()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(palette.text_muted)
-                    .child("SAVED ACCOUNTS"),
-            )
-            .children(self.saved.iter().map(|account| {
-                let id = account.id;
-                Button::new(ElementId::Integer(id.0))
-                    .secondary()
-                    .w_full()
-                    .label(account.name.clone())
-                    .disabled(self.waiting)
-                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(LoginEvent::UseSaved(id))))
-            }))
+            card.child(field_label("SAVED ACCOUNTS").pt_2())
+                .children(self.saved.iter().map(|account| {
+                    let id = account.id;
+                    Button::new(ElementId::Integer(id.0))
+                        .secondary()
+                        .w_full()
+                        .label(account.name.clone())
+                        .disabled(self.waiting)
+                        .on_click(cx.listener(move |_, _, _, cx| cx.emit(LoginEvent::UseSaved(id))))
+                }))
         });
 
         let card = card.when_some(self.error.clone(), |card, error| {

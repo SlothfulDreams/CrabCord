@@ -9,6 +9,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::chat::{ChatEvent, ChatView};
+use super::field_label;
 use super::{format_count, tip};
 use crate::session::InvitePreview;
 use crate::theme::palette;
@@ -39,13 +40,7 @@ fn card(heading: &'static str) -> Div {
         .flex()
         .flex_col()
         .gap_3()
-        .child(
-            div()
-                .text_xs()
-                .font_weight(FontWeight::BOLD)
-                .text_color(palette.text_muted)
-                .child(heading),
-        )
+        .child(field_label(heading))
 }
 
 fn invalid_invite() -> AnyElement {

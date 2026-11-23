@@ -12,25 +12,9 @@ use serde_json::Value;
 use std::sync::Arc;
 
 use super::security::{Request, with_mfa};
+use super::{Loading, loaded};
 use crate::session::{Session, SessionEvent, on_tokio};
 use crate::theme::palette;
-
-/// A list loaded for a page: None while loading.
-type Loading = Option<Result<Vec<Value>, String>>;
-
-fn loading_or_error(loaded: &Loading) -> Option<AnyElement> {
-    match loaded {
-        None => Some(div().text_sm().child("Loading…").into_any_element()),
-        Some(Err(err)) => Some(
-            div()
-                .text_sm()
-                .text_color(palette().danger)
-                .child(format!("Couldn't load them: {err}"))
-                .into_any_element(),
-        ),
-        Some(Ok(_)) => None,
-    }
-}
 
 fn row() -> Div {
     let palette = palette();
@@ -46,7 +30,7 @@ fn row() -> Div {
 /// The devices signed in to your account, each to sign out.
 pub struct DevicesView {
     session: Entity<Session>,
-    devices: Loading,
+    devices: Loading<Vec<Value>>,
 }
 
 impl DevicesView {
@@ -99,12 +83,9 @@ impl DevicesView {
 impl Render for DevicesView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = palette();
-        if let Some(status) = loading_or_error(&self.devices) {
-            return div().child(status);
-        }
-        let devices = match &self.devices {
-            Some(Ok(devices)) => devices.clone(),
-            _ => Vec::new(),
+        let devices = match loaded(&self.devices) {
+            Ok(devices) => devices.clone(),
+            Err(status) => return div().child(status),
         };
         let all: Vec<String> = devices
             .iter()
@@ -180,7 +161,7 @@ impl Render for DevicesView {
 /// The apps you've let into your account, each to remove.
 pub struct AuthorizedAppsView {
     session: Entity<Session>,
-    apps: Loading,
+    apps: Loading<Vec<Value>>,
 }
 
 impl AuthorizedAppsView {
@@ -229,12 +210,9 @@ impl AuthorizedAppsView {
 impl Render for AuthorizedAppsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = palette();
-        if let Some(status) = loading_or_error(&self.apps) {
-            return div().child(status);
-        }
-        let apps = match &self.apps {
-            Some(Ok(apps)) => apps.clone(),
-            _ => Vec::new(),
+        let apps = match loaded(&self.apps) {
+            Ok(apps) => apps.clone(),
+            Err(status) => return div().child(status),
         };
         if apps.is_empty() {
             return div()

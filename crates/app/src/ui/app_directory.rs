@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use super::avatar::avatar;
 use super::security::{Request, with_mfa};
+use super::{Loading, loaded};
 use crate::session::{Session, SessionEvent, on_tokio};
 use crate::theme::palette;
 use crabcord_api::{Permissions, Snowflake};
@@ -36,7 +37,7 @@ struct AppDirectory {
     categories: Vec<(u32, String)>,
     category: Option<u32>,
     /// None while loading.
-    apps: Option<Result<Vec<Value>, String>>,
+    apps: Loading<Vec<Value>>,
     _search: Subscription,
     _load: Option<Task<()>>,
 }
@@ -211,23 +212,14 @@ impl Render for AppDirectory {
                     this.load(cx);
                 }))
         };
-        let results: AnyElement = match &self.apps {
-            None => div()
-                .p_4()
-                .text_color(palette.text_muted)
-                .child("Loading…")
-                .into_any_element(),
-            Some(Err(err)) => div()
-                .p_4()
-                .text_color(palette.danger)
-                .child(err.clone())
-                .into_any_element(),
-            Some(Ok(apps)) if apps.is_empty() => div()
+        let results: AnyElement = match loaded(&self.apps) {
+            Err(status) => status,
+            Ok(apps) if apps.is_empty() => div()
                 .p_4()
                 .text_color(palette.text_muted)
                 .child("No apps found.")
                 .into_any_element(),
-            Some(Ok(apps)) => div()
+            Ok(apps) => div()
                 .flex()
                 .flex_wrap()
                 .gap_3()
@@ -405,7 +397,7 @@ struct Install {
     server: Option<InstallParams>,
     account: Option<InstallParams>,
     /// Servers you may add it to (those you manage), None while loading.
-    guilds: Option<Result<Vec<Choice>, String>>,
+    guilds: Loading<Vec<Choice>>,
     guild: Option<Snowflake>,
     adding: bool,
 }
@@ -515,16 +507,13 @@ impl Install {
     fn render_guilds(&self, cx: &Context<Self>) -> AnyElement {
         let palette = palette();
         let muted = |text: String| div().text_sm().text_color(palette.text_muted).child(text);
-        let guilds = match &self.guilds {
-            None => return muted("Loading your servers…".into()).into_any_element(),
-            Some(Err(err)) => {
-                return muted(format!("Couldn't load your servers: {err}")).into_any_element();
-            }
-            Some(Ok(guilds)) if guilds.is_empty() => {
+        let guilds = match loaded(&self.guilds) {
+            Err(status) => return status,
+            Ok(guilds) if guilds.is_empty() => {
                 return muted("You don't manage any servers to add it to.".into())
                     .into_any_element();
             }
-            Some(Ok(guilds)) => guilds,
+            Ok(guilds) => guilds,
         };
         div()
             .id("install-guilds")

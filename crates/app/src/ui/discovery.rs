@@ -10,6 +10,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::avatar::avatar;
+use super::{Loading, loaded};
 use crate::session::{Session, SessionEvent, on_tokio};
 use crate::theme::palette;
 
@@ -32,7 +33,7 @@ pub struct Discovery {
     categories: Vec<DiscoveryCategory>,
     /// None for featured servers.
     category: Option<u32>,
-    page: Option<Result<DiscoveryPage, String>>,
+    page: Loading<DiscoveryPage>,
     /// Servers being joined, so their button waits.
     joining: Vec<crabcord_api::Snowflake>,
     _search: Subscription,
@@ -259,23 +260,14 @@ impl Render for Discovery {
                 .map(|b| if selected { b.primary() } else { b.ghost() })
                 .on_click(cx.listener(move |this, _, _, cx| this.pick_category(value, cx)))
         };
-        let results: AnyElement = match &self.page {
-            None => div()
-                .p_4()
-                .text_color(palette.text_muted)
-                .child("Loading…")
-                .into_any_element(),
-            Some(Err(err)) => div()
-                .p_4()
-                .text_color(palette.danger)
-                .child(err.clone())
-                .into_any_element(),
-            Some(Ok(page)) if page.guilds.is_empty() => div()
+        let results: AnyElement = match loaded(&self.page) {
+            Err(status) => status,
+            Ok(page) if page.guilds.is_empty() => div()
                 .p_4()
                 .text_color(palette.text_muted)
                 .child("No servers found.")
                 .into_any_element(),
-            Some(Ok(page)) => div()
+            Ok(page) => div()
                 .flex()
                 .flex_wrap()
                 .gap_3()

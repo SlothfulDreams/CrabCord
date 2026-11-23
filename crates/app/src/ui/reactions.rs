@@ -7,6 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::avatar::avatar;
+use super::{Loading, loaded};
 use crate::session::{Session, on_tokio};
 use crate::theme::palette;
 
@@ -33,7 +34,7 @@ struct Reactors {
     /// The message's server, whose nicknames are shown.
     guild: Option<Snowflake>,
     /// None while loading.
-    users: Option<Result<Vec<User>, String>>,
+    users: Loading<Vec<User>>,
 }
 
 impl Reactors {
@@ -76,14 +77,9 @@ impl Render for Reactors {
         let palette = palette();
         let store = &self.session.read(cx).store;
         let guild = self.guild;
-        let body = match &self.users {
-            None => div().text_sm().child("Loading…").into_any_element(),
-            Some(Err(err)) => div()
-                .text_sm()
-                .text_color(palette.danger)
-                .child(format!("Couldn't load them: {err}"))
-                .into_any_element(),
-            Some(Ok(users)) => div()
+        let body = match loaded(&self.users) {
+            Err(status) => status,
+            Ok(users) => div()
                 .flex()
                 .flex_col()
                 .gap_2()

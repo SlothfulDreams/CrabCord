@@ -4,8 +4,6 @@ use std::rc::Rc;
 
 use crabcord_api::models::{Channel, ChannelType};
 use crabcord_api::{Permissions, Snowflake};
-use gpui_kit::component::WindowExt as _;
-use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
 
@@ -130,20 +128,15 @@ pub fn channel_menu(session: Entity<Session>) -> MenuFor {
                 )
                 .item(
                     PopupMenuItem::new("Delete Channel").on_click(move |_, window, cx| {
-                        let (session, name) = (delete.clone(), name.clone());
-                        window.open_alert_dialog(cx, move |dialog, _, _| {
-                            let session = session.clone();
-                            dialog
-                                .title(format!("Delete '{name}'"))
-                                .description("This can't be undone.")
-                                .ok_text("Delete Channel")
-                                .ok_variant(ButtonVariant::Danger)
-                                .show_cancel(true)
-                                .on_ok(move |_, _, cx| {
-                                    session.update(cx, |s, cx| s.delete_channel(channel_id, cx));
-                                    true
-                                })
-                        });
+                        let session = delete.clone();
+                        super::confirm_danger(
+                            format!("Delete '{name}'"),
+                            "This can't be undone.",
+                            "Delete Channel",
+                            move |cx| session.update(cx, |s, cx| s.delete_channel(channel_id, cx)),
+                            window,
+                            cx,
+                        );
                     }),
                 );
         }
@@ -340,23 +333,21 @@ pub fn guild_menu(session: Entity<Session>) -> MenuFor {
                 .item(copy_item("Copy Server ID", guild_id.to_string()));
         }
         if !owner {
-            menu = menu.separator().item(PopupMenuItem::new("Leave Server").on_click(move |_, window, cx| {
-                let session = leave_session.clone();
-                let name = name.clone();
-                window.open_alert_dialog(cx, move |dialog, _, _| {
-                    let session = session.clone();
-                    dialog
-                        .title(format!("Leave '{name}'"))
-                        .description("You won't be able to rejoin this server unless you are re-invited.")
-                        .ok_text("Leave Server")
-                        .ok_variant(ButtonVariant::Danger)
-                        .show_cancel(true)
-                        .on_ok(move |_, _, cx| {
-                            session.update(cx, |s, cx| s.leave_guild(guild_id, cx));
-                            true
-                        })
-                });
-            }));
+            menu = menu
+                .separator()
+                .item(
+                    PopupMenuItem::new("Leave Server").on_click(move |_, window, cx| {
+                        let session = leave_session.clone();
+                        super::confirm_danger(
+                            format!("Leave '{name}'"),
+                            "You won't be able to rejoin this server unless you are re-invited.",
+                            "Leave Server",
+                            move |cx| session.update(cx, |s, cx| s.leave_guild(guild_id, cx)),
+                            window,
+                            cx,
+                        );
+                    }),
+                );
         }
         menu
     })

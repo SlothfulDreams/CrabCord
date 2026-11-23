@@ -9,8 +9,8 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use super::field_label;
 use crate::session::{NotificationChange, Session};
-use crate::theme::palette;
 
 /// What the settings are for.
 #[derive(Debug, Clone, Copy)]
@@ -35,7 +35,6 @@ pub fn open_notification_settings(
     cx: &mut App,
 ) {
     window.open_dialog(cx, move |dialog, _, cx| {
-        let palette = palette();
         let store = &session.read(cx).store;
         let guild = match target {
             Notifying::Server(guild) | Notifying::Channel { guild, .. } => guild,
@@ -162,13 +161,7 @@ pub fn open_notification_settings(
                     .flex()
                     .flex_col()
                     .gap_4()
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(palette.text_muted)
-                            .child("NOTIFY ME ABOUT"),
-                    )
+                    .child(field_label("NOTIFY ME ABOUT"))
                     .child(div().flex().flex_wrap().gap_2().children(levels))
                     .children(server_only),
             )

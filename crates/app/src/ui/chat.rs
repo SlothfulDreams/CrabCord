@@ -18,7 +18,7 @@ use crabcord_voice::clip::ClipPlayer;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::input::{self, Position};
 use gpui_kit::component::Sizable as _;
-use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -2717,21 +2717,18 @@ impl ChatView {
     fn confirm_delete(&mut self, message: Snowflake, window: &mut Window, cx: &mut Context<Self>) {
         let channel = self.channel;
         let session = self.session.clone();
-        window.open_alert_dialog(cx, move |dialog, _, _| {
-            let session = session.clone();
-            dialog
-                .title("Delete Message")
-                .description("Are you sure you want to delete this message?")
-                .ok_text("Delete")
-                .ok_variant(ButtonVariant::Danger)
-                .show_cancel(true)
-                .on_ok(move |_, _, cx| {
-                    session.update(cx, |session, cx| {
-                        session.delete_message(channel, message, cx);
-                    });
-                    true
-                })
-        });
+        super::confirm_danger(
+            "Delete Message",
+            "Are you sure you want to delete this message?",
+            "Delete",
+            move |cx| {
+                session.update(cx, |session, cx| {
+                    session.delete_message(channel, message, cx);
+                });
+            },
+            window,
+            cx,
+        );
     }
 
     /// Above the composer of a message request: accept it or ignore it.

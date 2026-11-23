@@ -11,8 +11,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde_json::Value;
 
-use super::{ServerSettingsView, field_label, status};
+use super::{ServerSettingsView, status};
 use crate::theme::palette;
+use crate::ui::field_label;
 
 /// The levels Discord offers for who may chat before being trusted.
 const VERIFICATION: [(&str, &str); 5] = [

@@ -9,6 +9,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::avatar::avatar;
+use super::field_label;
 use crate::actions;
 use crate::session::Session;
 use crate::settings::{AppSettings, ThemeChoice, TtsNotifications};
@@ -383,13 +384,7 @@ impl SettingsView {
                 .flex()
                 .flex_col()
                 .gap_0p5()
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(palette.text_muted)
-                        .child(label),
-                )
+                .child(field_label(label))
                 .child(div().child(value))
         };
         let hidden = AppSettings::get(cx).hide_personal_info();
@@ -606,13 +601,7 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap_4()
-            .child(
-                div()
-                    .text_xs()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(palette.text_muted)
-                    .child("THEME"),
-            )
+            .child(field_label("THEME"))
             .child(
                 div()
                     .flex()
@@ -848,15 +837,7 @@ impl SettingsView {
                 .child(label)
                 .child(keys)
         };
-        let heading = |title: &'static str| {
-            div()
-                .pt_6()
-                .pb_1()
-                .text_xs()
-                .font_weight(FontWeight::BOLD)
-                .text_color(palette.text_muted)
-                .child(title)
-        };
+        let heading = |title: &'static str| field_label(title).pt_6().pb_1();
         let changed = &AppSettings::get(cx).keybinds;
         let recording = self.recording.as_ref().map(|(action, _)| action.name());
         let bound = |group: &[(&'static str, &dyn Action)]| {

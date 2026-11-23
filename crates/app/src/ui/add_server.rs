@@ -12,6 +12,7 @@ use gpui_kit::component::{Disableable as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use super::field_label;
 use crate::session::{Session, on_tokio};
 use crate::theme::palette;
 
@@ -40,13 +41,6 @@ pub fn open_add_server(session: Entity<Session>, window: &mut Window, cx: &mut A
     window.open_dialog(cx, move |dialog, window, cx| {
         let palette = palette();
         look_up_invite(&session, &invite, &lookup, window, cx);
-        let label = |text: &'static str| {
-            div()
-                .text_xs()
-                .font_weight(FontWeight::BOLD)
-                .text_color(palette.text_muted)
-                .child(text)
-        };
         let (create_session, create_name) = (session.clone(), name.clone());
         let found = match &*lookup.borrow() {
             Lookup::None => None,
@@ -115,7 +109,7 @@ pub fn open_add_server(session: Entity<Session>, window: &mut Window, cx: &mut A
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(label("CREATE YOUR OWN"))
+                .child(field_label("CREATE YOUR OWN"))
                 .child(
                     div()
                         .flex()
@@ -133,7 +127,7 @@ pub fn open_add_server(session: Entity<Session>, window: &mut Window, cx: &mut A
                                 }),
                         ),
                 )
-                .child(label("HAVE AN INVITE ALREADY?"))
+                .child(field_label("HAVE AN INVITE ALREADY?"))
                 .child(Input::new(&invite))
                 .children(found),
         )

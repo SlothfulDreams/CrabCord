@@ -4,10 +4,10 @@
 use crabcord_api::Snowflake;
 use crabcord_api::models::{RelationshipType, Status};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::ContextMenuExt as _;
-use gpui_kit::component::{Disableable as _, Icon, WindowExt as _};
+use gpui_kit::component::{Disableable as _, Icon};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use std::rc::Rc;
@@ -124,19 +124,14 @@ impl FriendsView {
         cx: &mut Context<Self>,
     ) {
         let session = self.session.clone();
-        window.open_alert_dialog(cx, move |dialog, _, _| {
-            let session = session.clone();
-            dialog
-                .title(title.clone())
-                .description(description.clone())
-                .ok_text(ok)
-                .ok_variant(ButtonVariant::Danger)
-                .show_cancel(true)
-                .on_ok(move |_, _, cx| {
-                    session.update(cx, |session, cx| session.relationship_action(action, cx));
-                    true
-                })
-        });
+        super::confirm_danger(
+            title,
+            description,
+            ok,
+            move |cx| session.update(cx, |session, cx| session.relationship_action(action, cx)),
+            window,
+            cx,
+        );
     }
 
     fn render_tab(

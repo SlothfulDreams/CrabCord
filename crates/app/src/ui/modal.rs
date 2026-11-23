@@ -15,6 +15,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde_json::Value;
 
+use super::field_label;
 use crate::session::Session;
 use crate::theme::palette;
 
@@ -97,14 +98,9 @@ pub fn open_app_modal(
                             .flex_col()
                             .gap_2()
                             .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(palette.text_muted)
-                                    .child(field.label.to_uppercase())
-                                    .when(field.required, |s| {
-                                        s.child(div().text_color(palette.danger).child(" *"))
-                                    }),
+                                field_label(field.label.to_uppercase()).when(field.required, |s| {
+                                    s.child(div().text_color(palette.danger).child(" *"))
+                                }),
                             )
                             .child(match &field.editor {
                                 Editor::Short(state) => Input::new(state).into_any_element(),

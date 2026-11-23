@@ -11,16 +11,8 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use super::field_label;
 use crate::session::Session;
-use crate::theme::palette;
-
-fn label(text: &'static str) -> Div {
-    div()
-        .text_xs()
-        .font_weight(FontWeight::BOLD)
-        .text_color(palette().text_muted)
-        .child(text)
-}
 
 /// Asks for a name, then creates a text or voice channel in `guild`.
 /// What a create dialog makes.
@@ -91,7 +83,7 @@ pub fn open_create_channel(
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(label(if creating == Creating::Category {
+                    .child(field_label(if creating == Creating::Category {
                         "CATEGORY NAME"
                     } else {
                         "CHANNEL NAME"
@@ -139,11 +131,11 @@ pub fn open_edit_channel(
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(label("CHANNEL NAME"))
+                    .child(field_label("CHANNEL NAME"))
                     .child(Input::new(&name))
-                    .child(label("CHANNEL TOPIC"))
+                    .child(field_label("CHANNEL TOPIC"))
                     .child(Input::new(&topic))
-                    .child(label("SLOWMODE (SECONDS)"))
+                    .child(field_label("SLOWMODE (SECONDS)"))
                     .child(Input::new(&slowmode)),
             )
             .footer(

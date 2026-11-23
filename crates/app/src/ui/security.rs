@@ -18,6 +18,7 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use super::{Loading, loaded};
 use crate::session::{Session, SessionEvent, on_tokio};
 use crate::theme::palette;
 
@@ -744,7 +745,7 @@ pub fn open_security_keys(session: Entity<Session>, window: &mut Window, cx: &mu
 struct SecurityKeys {
     session: Entity<Session>,
     /// None while loading.
-    keys: Option<Result<Vec<SecurityKey>, String>>,
+    keys: Loading<Vec<SecurityKey>>,
 }
 
 impl SecurityKeys {
@@ -796,19 +797,14 @@ impl SecurityKeys {
 impl Render for SecurityKeys {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = palette();
-        let list = match &self.keys {
-            None => div().text_sm().child("Loading…").into_any_element(),
-            Some(Err(err)) => div()
-                .text_sm()
-                .text_color(palette.danger)
-                .child(format!("Couldn't load them: {err}"))
-                .into_any_element(),
-            Some(Ok(keys)) if keys.is_empty() => div()
+        let list = match loaded(&self.keys) {
+            Err(status) => status,
+            Ok(keys) if keys.is_empty() => div()
                 .text_sm()
                 .text_color(palette.text_muted)
                 .child("You haven't added any.")
                 .into_any_element(),
-            Some(Ok(keys)) => div()
+            Ok(keys) => div()
                 .flex()
                 .flex_col()
                 .gap_2()

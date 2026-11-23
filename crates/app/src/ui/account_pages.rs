@@ -5,7 +5,7 @@ use crabcord_api::proto::{
     EVERYONE, FRIENDS_OF_FRIENDS, Privacy, SERVER_MEMBERS, SPAM_FILTER_EVERYONE,
     SPAM_FILTER_NON_FRIENDS, SPAM_FILTER_OFF,
 };
-use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::switch::Switch;
@@ -14,6 +14,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde_json::Value;
 
+use super::field_label;
 use crate::session::{Session, on_tokio};
 use crate::settings::AppSettings;
 use crate::theme::palette;
@@ -101,7 +102,6 @@ pub fn open_change_password(session: Entity<Session>, window: &mut Window, cx: &
 /// Privacy & Safety: who may DM you, message requests, friend requests and
 /// the DM spam filter, all kept in Discord's settings.
 pub fn privacy(session: &Entity<Session>, current: Privacy) -> AnyElement {
-    let palette = palette();
     let set = |change: Privacy| {
         let session = session.clone();
         move |cx: &mut App| session.update(cx, |s, cx| s.set_privacy(change, cx))
@@ -161,19 +161,12 @@ pub fn privacy(session: &Entity<Session>, current: Privacy) -> AnyElement {
             })
             .on_click(move |_, _, cx| apply(cx))
     };
-    let heading = |text: &'static str| {
-        div()
-            .text_xs()
-            .font_weight(FontWeight::BOLD)
-            .text_color(palette.text_muted)
-            .child(text)
-    };
     div()
         .flex()
         .flex_col()
         .gap_4()
         .max_w(px(560.))
-        .child(heading("DIRECT MESSAGES"))
+        .child(field_label("DIRECT MESSAGES"))
         .child(switch_row(
             "guild-dms",
             "Allow DMs from other members in your servers",
@@ -192,7 +185,7 @@ pub fn privacy(session: &Entity<Session>, current: Privacy) -> AnyElement {
                 ..Default::default()
             },
         ))
-        .child(heading("FILTER SPAM IN DIRECT MESSAGES"))
+        .child(field_label("FILTER SPAM IN DIRECT MESSAGES"))
         .child(
             div()
                 .flex()
@@ -209,7 +202,7 @@ pub fn privacy(session: &Entity<Session>, current: Privacy) -> AnyElement {
                 ))
                 .child(filter_button("spam-off", "Off", SPAM_FILTER_OFF)),
         )
-        .child(heading("WHO CAN SEND YOU A FRIEND REQUEST"))
+        .child(field_label("WHO CAN SEND YOU A FRIEND REQUEST"))
         .child(source_row("friends-everyone", "Everyone", EVERYONE))
         .child(source_row(
             "friends-of-friends",
@@ -346,29 +339,19 @@ impl Render for ConnectionsView {
                                         .on_click(cx.listener(move |_, _, window, cx| {
                                             let (kind, id, this) =
                                                 (kind.clone(), id.clone(), cx.weak_entity());
-                                            window.open_alert_dialog(cx, move |dialog, _, _| {
-                                                let (kind, id, this) =
-                                                    (kind.clone(), id.clone(), this.clone());
-                                                dialog
-                                                    .title("Remove this connection?")
-                                                    .description(
-                                                        "It will no longer show on your profile.",
-                                                    )
-                                                    .ok_text("Remove")
-                                                    .ok_variant(ButtonVariant::Danger)
-                                                    .show_cancel(true)
-                                                    .on_ok(move |_, _, cx| {
-                                                        this.update(cx, |this, cx| {
-                                                            this.remove(
-                                                                kind.clone(),
-                                                                id.clone(),
-                                                                cx,
-                                                            );
-                                                        })
-                                                        .ok();
-                                                        true
+                                            super::confirm_danger(
+                                                "Remove this connection?",
+                                                "It will no longer show on your profile.",
+                                                "Remove",
+                                                move |cx| {
+                                                    this.update(cx, |this, cx| {
+                                                        this.remove(kind.clone(), id.clone(), cx);
                                                     })
-                                            });
+                                                    .ok();
+                                                },
+                                                window,
+                                                cx,
+                                            );
                                         })),
                                 )
                         })
@@ -381,13 +364,7 @@ impl Render for ConnectionsView {
             .flex_col()
             .gap_4()
             .max_w(px(560.))
-            .child(
-                div()
-                    .text_xs()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(palette.text_muted)
-                    .child("ADD ACCOUNTS TO YOUR PROFILE"),
-            )
+            .child(field_label("ADD ACCOUNTS TO YOUR PROFILE"))
             .child(
                 div()
                     .flex()

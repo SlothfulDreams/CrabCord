@@ -9,6 +9,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::avatar::avatar;
+use super::field_label;
 use crate::session::{Session, SessionEvent, on_tokio};
 use crate::theme::palette;
 
@@ -220,13 +221,6 @@ impl ProfileEditor {
 impl Render for ProfileEditor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = palette();
-        let label = |text: &'static str| {
-            div()
-                .text_xs()
-                .font_weight(FontWeight::BOLD)
-                .text_color(palette.text_muted)
-                .child(text)
-        };
         let current = self
             .session
             .read(cx)
@@ -261,7 +255,7 @@ impl Render for ProfileEditor {
             .flex_col()
             .gap_3()
             .max_w(px(480.))
-            .child(label("AVATAR"))
+            .child(field_label("AVATAR"))
             .child(
                 div()
                     .flex()
@@ -275,7 +269,7 @@ impl Render for ProfileEditor {
                             .on_click(cx.listener(|this, _, _, cx| this.pick_avatar(cx))),
                     ),
             )
-            .child(label("BANNER"))
+            .child(field_label("BANNER"))
             .child(banner)
             .child(
                 div()
@@ -311,11 +305,11 @@ impl Render for ProfileEditor {
                             .child(ColorPicker::new(&self.accent).label("Banner Color")),
                     ),
             )
-            .child(label("DISPLAY NAME"))
+            .child(field_label("DISPLAY NAME"))
             .child(Input::new(&self.display_name))
-            .child(label("PRONOUNS"))
+            .child(field_label("PRONOUNS"))
             .child(Input::new(&self.pronouns))
-            .child(label("ABOUT ME"))
+            .child(field_label("ABOUT ME"))
             .child(
                 div()
                     .p_2()

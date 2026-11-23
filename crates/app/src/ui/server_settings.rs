@@ -2,13 +2,14 @@
 //! permissions, emoji, invites and bans. Each page needs the permission
 //! Discord asks for it.
 
+use super::field_label;
 use crabcord_api::models::{GuildBan, Invite};
 use crabcord_api::{Permissions, Snowflake};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{Icon, Sizable as _, WindowExt as _};
+use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -511,16 +512,7 @@ impl ServerSettingsView {
             .flex()
             .flex_col()
             .gap_0p5()
-            .child(
-                div()
-                    .px_2()
-                    .pb_1()
-                    .text_xs()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(palette.text_muted)
-                    .truncate()
-                    .child(name),
-            )
+            .child(field_label(name).px_2().pb_1().truncate())
             .children(self.sections(cx).into_iter().map(|section| {
                 let selected = section == self.section;
                 div()
@@ -780,25 +772,22 @@ impl ServerSettingsView {
                                 .label("Delete Role")
                                 .on_click(cx.listener(move |_, _, window, cx| {
                                     let view = cx.weak_entity();
-                                    window.open_alert_dialog(cx, move |dialog, _, _| {
-                                        let view = view.clone();
-                                        dialog
-                                            .title("Delete Role")
-                                            .description("This can't be undone.")
-                                            .ok_text("Delete")
-                                            .ok_variant(ButtonVariant::Danger)
-                                            .show_cancel(true)
-                                            .on_ok(move |_, _, cx| {
-                                                view.update(cx, |this, cx| {
-                                                    this.role = None;
-                                                    this.change(cx, move |client| async move {
-                                                        client.delete_role(guild, role).await
-                                                    });
-                                                })
-                                                .ok();
-                                                true
+                                    super::confirm_danger(
+                                        "Delete Role",
+                                        "This can't be undone.",
+                                        "Delete",
+                                        move |cx| {
+                                            view.update(cx, |this, cx| {
+                                                this.role = None;
+                                                this.change(cx, move |client| async move {
+                                                    client.delete_role(guild, role).await
+                                                });
                                             })
-                                    });
+                                            .ok();
+                                        },
+                                        window,
+                                        cx,
+                                    );
                                 })),
                         ),
                 )
@@ -1016,14 +1005,6 @@ fn title_case(flag: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
-}
-
-fn field_label(text: &'static str) -> Div {
-    div()
-        .text_xs()
-        .font_weight(FontWeight::BOLD)
-        .text_color(palette().text_muted)
-        .child(text)
 }
 
 fn status(text: impl Into<SharedString>) -> AnyElement {

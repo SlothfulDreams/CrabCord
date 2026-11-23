@@ -70,10 +70,6 @@ pub fn channel_icon(channel: Snowflake, hash: &str, size: u32) -> String {
     format!("{CDN_BASE}/channel-icons/{channel}/{hash}.webp?size={size}")
 }
 
-pub fn role_icon(role: Snowflake, hash: &str, size: u32) -> String {
-    format!("{CDN_BASE}/role-icons/{role}/{hash}.webp?size={size}")
-}
-
 pub fn emoji(id: Snowflake, animated: bool, size: u32) -> String {
     let ext = if animated { "gif" } else { "webp" };
     format!("{CDN_BASE}/emojis/{id}.{ext}?size={size}&quality=lossless")

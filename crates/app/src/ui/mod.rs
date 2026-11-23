@@ -53,6 +53,7 @@ mod voice_settings;
 mod workspace;
 
 use crabcord_api::{Client, ClientProperties, Snowflake};
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -439,6 +440,58 @@ fn author_tag(user: &crabcord_api::models::User) -> Option<Div> {
             .text_color(gpui_kit::white())
             .child(label),
     )
+}
+
+/// The small capitals above a field or section.
+pub fn field_label(text: impl Into<SharedString>) -> Div {
+    div()
+        .text_xs()
+        .font_weight(FontWeight::BOLD)
+        .text_color(palette().text_muted)
+        .child(text.into())
+}
+
+/// Something loaded in the background: None while it loads.
+pub type Loading<T> = Option<Result<T, String>>;
+
+/// What has loaded, or the line to show instead: "Loading…" or the error.
+pub fn loaded<T>(loading: &Loading<T>) -> Result<&T, AnyElement> {
+    match loading {
+        Some(Ok(value)) => Ok(value),
+        None => Err(div().text_sm().child("Loading…").into_any_element()),
+        Some(Err(err)) => Err(div()
+            .text_sm()
+            .text_color(palette().danger)
+            .child(format!("Couldn't load it: {err}"))
+            .into_any_element()),
+    }
+}
+
+/// Asks before doing something that can't be undone, `ok` labelling the
+/// red button that runs `on_ok`.
+pub fn confirm_danger(
+    title: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    ok: &'static str,
+    on_ok: impl Fn(&mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let (title, description) = (title.into(), description.into());
+    let on_ok = std::rc::Rc::new(on_ok);
+    window.open_alert_dialog(cx, move |dialog, _, _| {
+        let on_ok = on_ok.clone();
+        dialog
+            .title(title.clone())
+            .description(description.clone())
+            .ok_text(ok)
+            .ok_variant(gpui_kit::component::button::ButtonVariant::Danger)
+            .show_cancel(true)
+            .on_ok(move |_, _, cx| {
+                on_ok(cx);
+                true
+            })
+    });
 }
 
 /// Groups thousands like Discord: 1,234,567.

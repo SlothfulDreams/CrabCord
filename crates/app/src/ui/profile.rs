@@ -1,5 +1,6 @@
 //! The user profile card shown when clicking a name, avatar or mention.
 
+use super::field_label;
 use std::rc::Rc;
 
 use crabcord_api::Snowflake;
@@ -177,13 +178,7 @@ impl ProfileCard {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(palette().text_muted)
-                        .child("NOTE"),
-                )
+                .child(field_label("NOTE"))
                 .child(Input::new(input).small())
                 .into_any_element(),
         )
@@ -291,14 +286,6 @@ impl Render for ProfileCard {
             }),
         };
 
-        let section = |title: &'static str| {
-            div()
-                .text_xs()
-                .font_weight(FontWeight::BOLD)
-                .text_color(palette.text_muted)
-                .child(title)
-        };
-
         let effect = self.render_effect();
         div()
             .relative()
@@ -373,7 +360,7 @@ impl Render for ProfileCard {
                                 .flex()
                                 .flex_col()
                                 .gap_1()
-                                .child(section("ABOUT ME"))
+                                .child(field_label("ABOUT ME"))
                                 .child(div().text_sm().child(render_markdown(&bio, &markdown, cx))),
                         )
                     })
@@ -382,7 +369,7 @@ impl Render for ProfileCard {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(section("MEMBER SINCE"))
+                            .child(field_label("MEMBER SINCE"))
                             .children(member_since.into_iter().map(|line| {
                                 div().text_sm().text_color(palette.text_muted).child(line)
                             })),
@@ -394,7 +381,7 @@ impl Render for ProfileCard {
                                 .flex()
                                 .flex_col()
                                 .gap_1()
-                                .child(section("ROLES"))
+                                .child(field_label("ROLES"))
                                 .child(div().flex().flex_wrap().gap_1().children(
                                     roles.into_iter().map(|(name, color)| {
                                         div()
