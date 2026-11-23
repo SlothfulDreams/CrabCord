@@ -54,20 +54,7 @@ const PAUSED_POLL: Duration = Duration::from_millis(20);
 /// Plays a movie's frames on time on a thread of its own. Dropping it
 /// stops playback.
 pub struct MoviePlayer {
-    paused: Arc<AtomicBool>,
-    stop: Arc<AtomicBool>,
-    /// Where to jump to, in microseconds, or [`NO_SEEK`].
-    seek: Arc<AtomicU64>,
-    /// When the frame last sent is shown, in microseconds from the start.
-    position: Arc<AtomicU64>,
-    /// The size frames are shrunk to fit in: the width, then the height.
-    fit: Arc<AtomicU64>,
-    /// Cleared by a jump until the frame it lands on has been sent.
-    settled: Arc<AtomicBool>,
-    /// When the frame being fetched was asked for, in microseconds since
-    /// `began`, or [`NOT_FETCHING`].
-    fetching: Arc<AtomicU64>,
-    began: Instant,
+    shared: Arc<Shared>,
     pub duration: Duration,
 }
 
@@ -82,25 +69,18 @@ impl MoviePlayer {
         fit: (u32, u32),
     ) -> Result<(Self, mpsc::Receiver<BgraFrame>), VoiceError> {
         let (frames, receiver) = mpsc::channel(2);
-        let paused = Arc::new(AtomicBool::new(false));
-        let stop = Arc::new(AtomicBool::new(false));
-        let seek = Arc::new(AtomicU64::new(NO_SEEK));
-        let position = Arc::new(AtomicU64::new(micros(from)));
-        let fit = Arc::new(AtomicU64::new(pack(fit)));
-        let settled = Arc::new(AtomicBool::new(true));
-        let fetching = Arc::new(AtomicU64::new(NOT_FETCHING));
-        let began = Instant::now();
-        let shared = Shared {
-            paused: paused.clone(),
-            stop: stop.clone(),
-            seek: seek.clone(),
-            position: position.clone(),
-            fit: fit.clone(),
-            settled: settled.clone(),
-            fetching: fetching.clone(),
-            began,
-        };
+        let shared = Arc::new(Shared {
+            paused: AtomicBool::new(false),
+            stop: AtomicBool::new(false),
+            seek: AtomicU64::new(NO_SEEK),
+            position: AtomicU64::new(micros(from)),
+            fit: AtomicU64::new(pack(fit)),
+            settled: AtomicBool::new(true),
+            fetching: AtomicU64::new(NOT_FETCHING),
+            began: Instant::now(),
+        });
         let (opened_tx, opened) = std::sync::mpsc::channel();
+        let playing = shared.clone();
         std::thread::Builder::new()
             .name("crabcord-movie".into())
             .spawn(move || {
@@ -117,37 +97,27 @@ impl MoviePlayer {
                 if !from.is_zero() {
                     movie.seek(from);
                 }
-                shared.play(&mut movie, &frames);
+                playing.play(&mut movie, &frames);
             })
             .map_err(VoiceError::Thread)?;
         let duration = opened.recv().map_err(|_| VoiceError::ThreadGone)??;
-        let player = Self {
-            paused,
-            stop,
-            seek,
-            position,
-            fit,
-            settled,
-            fetching,
-            began,
-            duration,
-        };
-        Ok((player, receiver))
+        Ok((Self { shared, duration }, receiver))
     }
 
     /// Whether the picture is where it was last told to jump to. False
     /// from a jump until the frame there has been sent.
     pub fn settled(&self) -> bool {
-        self.settled.load(Ordering::Relaxed)
+        self.shared.settled.load(Ordering::Relaxed)
     }
 
     /// How long the player has been waiting for its next frame: no time
     /// to speak of, unless the download has fallen behind or it's finding
     /// its way after a jump.
     pub fn waiting(&self) -> Duration {
-        match self.fetching.load(Ordering::Relaxed) {
+        match self.shared.fetching.load(Ordering::Relaxed) {
             NOT_FETCHING => Duration::ZERO,
             since => self
+                .shared
                 .began
                 .elapsed()
                 .saturating_sub(Duration::from_micros(since)),
@@ -156,33 +126,34 @@ impl MoviePlayer {
 
     /// Has the frames from here on shrunk to fit in `fit` pixels instead.
     pub fn set_fit(&self, fit: (u32, u32)) {
-        self.fit.store(pack(fit), Ordering::Relaxed);
+        self.shared.fit.store(pack(fit), Ordering::Relaxed);
     }
 
     pub fn set_paused(&self, paused: bool) {
-        self.paused.store(paused, Ordering::Relaxed);
+        self.shared.paused.store(paused, Ordering::Relaxed);
     }
 
     /// Jumps to `to`. A paused player shows the frame there and stays
     /// paused.
     pub fn seek(&self, to: Duration) {
-        self.settled.store(false, Ordering::Relaxed);
-        self.seek
+        self.shared.settled.store(false, Ordering::Relaxed);
+        self.shared
+            .seek
             .store(micros(to).min(NO_SEEK - 1), Ordering::Relaxed);
         // That's where it is from now on, though the frame there may be
         // a while coming.
-        self.position.store(micros(to), Ordering::Relaxed);
+        self.shared.position.store(micros(to), Ordering::Relaxed);
     }
 
     /// When the frame on screen is shown, from the start of the video.
     pub fn position(&self) -> Duration {
-        Duration::from_micros(self.position.load(Ordering::Relaxed))
+        Duration::from_micros(self.shared.position.load(Ordering::Relaxed))
     }
 }
 
 impl Drop for MoviePlayer {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.shared.stop.store(true, Ordering::Relaxed);
     }
 }
 
@@ -201,13 +172,19 @@ fn unpack(size: u64) -> (u32, u32) {
 
 /// What the player's thread shares with its [`MoviePlayer`].
 struct Shared {
-    paused: Arc<AtomicBool>,
-    stop: Arc<AtomicBool>,
-    seek: Arc<AtomicU64>,
-    position: Arc<AtomicU64>,
-    fit: Arc<AtomicU64>,
-    settled: Arc<AtomicBool>,
-    fetching: Arc<AtomicU64>,
+    paused: AtomicBool,
+    stop: AtomicBool,
+    /// Where to jump to, in microseconds, or [`NO_SEEK`].
+    seek: AtomicU64,
+    /// When the frame last sent is shown, in microseconds from the start.
+    position: AtomicU64,
+    /// The size frames are shrunk to fit in: the width, then the height.
+    fit: AtomicU64,
+    /// Cleared by a jump until the frame it lands on has been sent.
+    settled: AtomicBool,
+    /// When the frame being fetched was asked for, in microseconds since
+    /// `began`, or [`NOT_FETCHING`].
+    fetching: AtomicU64,
     began: Instant,
 }
 

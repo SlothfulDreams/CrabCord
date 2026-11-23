@@ -44,8 +44,7 @@ fn ogg_packets(bytes: &[u8]) -> (Vec<Vec<u8>>, Option<u64>) {
                 packets.push(std::mem::take(&mut packet));
             }
         }
-        let used: usize = table.iter().map(|l| usize::from(*l)).sum();
-        rest = &rest[27 + segments + used..];
+        rest = data;
     }
     (packets, end)
 }
@@ -57,14 +56,12 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<f32>, VoiceError> {
         .first()
         .filter(|p| p.starts_with(b"OpusHead") && p.len() >= 19)
         .ok_or_else(|| VoiceError::Capture("not an Opus voice message".to_owned()))?;
-    let channels = usize::from(head[9]).max(1);
     let pre_skip = usize::from(u16::from_le_bytes([head[10], head[11]]));
-    let layout = if channels == 1 {
-        opus::Channels::Mono
+    let (layout, channels) = if head[9] <= 1 {
+        (opus::Channels::Mono, 1)
     } else {
-        opus::Channels::Stereo
+        (opus::Channels::Stereo, 2)
     };
-    let channels = if channels == 1 { 1 } else { 2 };
     let mut decoder = opus::Decoder::new(SAMPLE_RATE, layout)?;
     let mut frame = vec![0f32; MAX_FRAME * channels];
     let mut samples = Vec::new();

@@ -34,6 +34,14 @@ fn open_input(download: &Download) -> Result<(Input, ReadAhead), ffmpeg_next::Er
     Ok((format::input_from_stream(stream, None, None)?, ahead))
 }
 
+/// The next packet of `stream`, or None at the end of the file.
+fn next_packet(input: &mut Input, stream: usize) -> Option<ffmpeg_next::Packet> {
+    input
+        .packets()
+        .find(|(of, _)| of.index() == stream)
+        .map(|(_, packet)| packet)
+}
+
 fn failed(err: impl std::fmt::Display) -> VoiceError {
     VoiceError::Capture(format!("can't play this video: {err}"))
 }
@@ -156,7 +164,7 @@ impl FfmpegMovie {
             if self.finished {
                 return None;
             }
-            match self.next_packet() {
+            match next_packet(&mut self.input, self.stream) {
                 Some(packet) => {
                     // A damaged packet is skipped; the next key frame recovers.
                     let _ = self.decoder.send_packet(&packet);
@@ -177,15 +185,6 @@ impl FfmpegMovie {
         };
         let seconds = timestamp.saturating_sub(self.start) as f64 * self.time_base;
         Duration::try_from_secs_f64(seconds).unwrap_or(Duration::ZERO)
-    }
-
-    fn next_packet(&mut self) -> Option<ffmpeg_next::Packet> {
-        loop {
-            let (stream, packet) = self.input.packets().next()?;
-            if stream.index() == self.stream {
-                return Some(packet);
-            }
-        }
     }
 
     /// Converts a decoded frame to RGBA, shrunk to fit in [`Self::fit`].
@@ -386,17 +385,10 @@ impl SoundDecoder {
     /// Decodes the stream's next packet and hands `feed` its frames.
     /// False at the end of the file, once what's left has been handed on.
     fn decode_next(&mut self, feed: &SoundFeed) -> bool {
-        let packet = loop {
-            match self.input.packets().next() {
-                Some((stream, packet)) if stream.index() == self.stream => break Some(packet),
-                Some(_) => {}
-                None => break None,
-            }
-        };
-        let more = match &packet {
+        let more = match next_packet(&mut self.input, self.stream) {
             // A damaged packet is skipped.
             Some(packet) => {
-                let _ = self.decoder.send_packet(packet);
+                let _ = self.decoder.send_packet(&packet);
                 true
             }
             None => {
