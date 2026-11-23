@@ -5,14 +5,15 @@ use std::rc::Rc;
 use crabcord_api::Snowflake;
 use crabcord_api::models::UserProfile;
 use crabcord_store::Change;
+use gpui_kit::assets::IconName;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::avatar::decorated_avatar;
-use super::field_label;
 use super::image_cache::with_image_cache;
 use super::markdown::{LinkTarget, MarkdownContext, render_markdown};
 use crate::session::{Session, SessionEvent, on_tokio};
@@ -20,8 +21,19 @@ use crate::theme::{hex, palette};
 
 mod popout;
 
-/// How wide the profile card is drawn.
-const CARD_WIDTH: f32 = 360.;
+/// The full profile's left column, where its effect plays.
+const CARD_WIDTH: f32 = 400.;
+/// The full profile dialog's size, as Discord's.
+const FULL_WIDTH: f32 = 960.;
+const FULL_HEIGHT: f32 = 704.;
+
+/// The full profile's tabs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProfileTab {
+    Activity,
+    Friends,
+    Servers,
+}
 
 /// How wide the popout from a name or avatar is, as Discord draws it.
 pub const POPOUT_WIDTH: f32 = 300.;
@@ -54,6 +66,7 @@ pub struct ProfileCard {
     /// panel beside a DM.
     popout: bool,
     panel: bool,
+    tab: ProfileTab,
     message: Option<Entity<InputState>>,
     _message_events: Option<Subscription>,
     _session_events: Subscription,
@@ -129,6 +142,7 @@ impl ProfileCard {
             _note_events: None,
             popout: false,
             panel: false,
+            tab: ProfileTab::Activity,
             message: None,
             _message_events: None,
             _session_events: session_events,
@@ -226,7 +240,13 @@ impl ProfileCard {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(field_label("NOTE"))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(palette().strong)
+                        .child("Note (only visible to you)"),
+                )
                 .child(Input::new(input).small())
                 .into_any_element(),
         )
@@ -243,8 +263,8 @@ pub fn open_profile(
     let card = cx.new(|cx| ProfileCard::new(session, user, guild, cx));
     window.open_dialog(cx, move |dialog, _, cx| {
         dialog
-            .w(px(CARD_WIDTH))
-            .close_button(false)
+            .w(px(FULL_WIDTH))
+            .close_button(true)
             .p_0()
             .child(with_image_cache(card.clone(), cx))
     });
@@ -265,6 +285,17 @@ impl Render for ProfileCard {
             .map(|p| p.user.clone())
             .or_else(|| store.user(self.user).cloned())
             .unwrap_or_default();
+        let me = store.my_id() == self.user;
+        let relationship = store
+            .relationships
+            .values()
+            .find(|r| r.user_id.unwrap_or(r.id) == self.user);
+        let friend_since = relationship
+            .filter(|r| r.kind == crabcord_api::models::RelationshipType::Friend)
+            .and_then(|r| r.since);
+        let is_friend = friend_since.is_some()
+            || relationship
+                .is_some_and(|r| r.kind == crabcord_api::models::RelationshipType::Friend);
         let display_name = store.display_name(self.guild, self.user);
         let status = store.status(self.user);
         // A server bio takes the place of the account-wide one.
@@ -284,7 +315,17 @@ impl Render for ProfileCard {
             .banner
             .as_deref()
             .map(|hash| crabcord_api::cdn::user_banner(user.id, hash, 600, true));
-
+        let badges: Vec<(String, String)> = self.profile.as_ref().map_or_default(|p| {
+            p.badges
+                .iter()
+                .map(|b| {
+                    (
+                        crabcord_api::cdn::badge_icon(&b.icon),
+                        b.description.clone(),
+                    )
+                })
+                .collect()
+        });
         let roles: Vec<_> = self
             .guild
             .and_then(|g| {
@@ -304,18 +345,16 @@ impl Render for ProfileCard {
                 )
             })
             .unwrap_or_default();
-
-        // When they joined Discord (from their ID) and this server.
         let date = |at: chrono::DateTime<chrono::Utc>| {
             at.with_timezone(&chrono::Local)
                 .format("%b %-d, %Y")
                 .to_string()
         };
-        let mut member_since = vec![format!("Discord: {}", date(self.user.created_at()))];
+        let mut member_since = vec![(None, date(self.user.created_at()))];
         if let Some(guild) = self.guild.and_then(|g| store.guilds.get(&g))
             && let Some(joined) = guild.members.get(&self.user).and_then(|m| m.joined_at)
         {
-            member_since.push(format!("{}: {}", guild.properties.name, date(joined)));
+            member_since.push((guild.properties.icon_url(32), date(joined)));
         }
         let markdown = MarkdownContext {
             store,
@@ -328,18 +367,59 @@ impl Render for ProfileCard {
                 _ => {}
             }),
         };
+        let mutual_guilds: Vec<(Option<String>, String)> = self
+            .profile
+            .as_ref()
+            .and_then(|p| p.mutual_guilds.as_ref())
+            .map_or_default(|guilds| {
+                guilds
+                    .iter()
+                    .filter_map(|g| store.guilds.get(&g.id))
+                    .map(|g| (g.properties.icon_url(64), g.properties.name.clone()))
+                    .collect()
+            });
+        let mutual_friends: Vec<(String, String)> = self
+            .profile
+            .as_ref()
+            .and_then(|p| p.mutual_friends.as_ref())
+            .map_or_default(|users| {
+                users
+                    .iter()
+                    .map(|u| (u.avatar_url(64), u.display_name().to_owned()))
+                    .collect()
+            });
+        let activities: Vec<String> = store.presences.get(&self.user).map_or_default(|p| {
+            p.activities
+                .iter()
+                .filter(|a| a.kind != crabcord_api::models::ActivityType::Custom)
+                .map(super::members::activity_line)
+                .collect()
+        });
 
         let effect = self.render_effect();
-        div()
+        let label = |text: &'static str| {
+            div()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(palette.strong)
+                .child(text)
+        };
+        let user_id = self.user;
+        let session = self.session.clone();
+        let left = div()
             .relative()
-            .w_full()
-            .rounded_lg()
+            .flex_none()
+            .w(px(CARD_WIDTH))
+            .h_full()
+            .bg(palette.rail)
             .overflow_hidden()
-            .bg(palette.sidebar)
+            .flex()
+            .flex_col()
             .child(
                 div()
-                    .h(px(100.))
+                    .h(px(160.))
                     .w_full()
+                    .flex_none()
                     .bg(banner_color)
                     .when_some(banner_url, |s, url| {
                         s.child(img(url).size_full().object_fit(ObjectFit::Cover))
@@ -347,95 +427,153 @@ impl Render for ProfileCard {
             )
             .child(
                 div()
-                    .relative()
-                    .px_4()
-                    .pb_4()
+                    .id("full-profile-body")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px_6()
+                    .pt(px(76.))
+                    .pb_6()
                     .flex()
                     .flex_col()
-                    .gap_3()
-                    .child(
-                        div()
-                            .mt(-px(40.))
-                            .size(px(88.))
-                            .rounded_full()
-                            .border_4()
-                            .border_color(palette.sidebar)
-                            .child(decorated_avatar(
-                                if crate::settings::animate_avatars() {
-                                    user.animated_avatar_url(160)
-                                } else {
-                                    user.avatar_url(160)
-                                },
-                                px(80.),
-                                Some(status),
-                                palette.sidebar,
-                                user.avatar_decoration_data.as_ref(),
-                            )),
-                    )
+                    .gap_4()
                     .child(
                         div()
                             .flex()
                             .flex_col()
+                            .gap_1()
                             .child(
                                 div()
-                                    .text_xl()
+                                    .text_2xl()
+                                    .line_height(px(30.))
                                     .font_weight(FontWeight::BOLD)
+                                    .text_color(palette.strong)
                                     .child(display_name),
                             )
                             .child(
                                 div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap_2()
                                     .text_sm()
-                                    .text_color(palette.text_muted)
-                                    .child(user.tag()),
-                            )
-                            .when_some(pronouns, |s, pronouns| {
-                                s.child(
-                                    div()
-                                        .text_sm()
-                                        .text_color(palette.text_muted)
-                                        .child(pronouns),
-                                )
-                            }),
+                                    .text_color(palette.text)
+                                    .child(user.tag())
+                                    .when_some(pronouns, |s, pronouns| {
+                                        s.child(div().size_1().rounded_full().bg(palette.text))
+                                            .child(pronouns)
+                                    })
+                                    .children(super::guild_tag(&user))
+                                    .children(badges.into_iter().enumerate().map(
+                                        |(index, (url, description))| {
+                                            div()
+                                                .id(ElementId::Name(
+                                                    format!("full-badge-{index}").into(),
+                                                ))
+                                                .size_5()
+                                                .child(img(url).size_5())
+                                                .tooltip(move |_, cx| {
+                                                    super::tip_view(description.clone(), cx)
+                                                })
+                                        },
+                                    )),
+                            ),
                     )
-                    .when_some(bio, |s, bio| {
+                    .when(!me, |s| {
+                        let (message_session, friend_session) = (session.clone(), session.clone());
                         s.child(
                             div()
                                 .flex()
-                                .flex_col()
-                                .gap_1()
-                                .child(field_label("ABOUT ME"))
-                                .child(div().text_sm().child(render_markdown(bio, &markdown, cx))),
+                                .gap_2()
+                                .child(
+                                    Button::new("full-profile-message")
+                                        .primary()
+                                        .h_8()
+                                        .icon(IconName::MessageCircle)
+                                        .label("Message")
+                                        .on_click(move |_, window, cx| {
+                                            window.close_dialog(cx);
+                                            let session = message_session.clone();
+                                            message_session.update(cx, |s, cx| {
+                                                s.open_dm(user_id, cx, move |dm, cx| {
+                                                    session.update(cx, |_, cx| {
+                                                        cx.emit(SessionEvent::OpenChannel(dm));
+                                                    });
+                                                });
+                                            });
+                                        }),
+                                )
+                                .when(!is_friend, |s| {
+                                    s.child(
+                                        Button::new("full-profile-add-friend")
+                                            .secondary()
+                                            .size_8()
+                                            .icon(IconName::UserPlus)
+                                            .tooltip("Add Friend")
+                                            .on_click(move |_, _, cx| {
+                                                friend_session.update(cx, |s, cx| {
+                                                    s.relationship_action(
+                                                        crate::session::RelationshipAction::Accept(
+                                                            user_id,
+                                                        ),
+                                                        cx,
+                                                    );
+                                                });
+                                            }),
+                                    )
+                                }),
                         )
+                    })
+                    .when_some(bio, |s, bio| {
+                        s.child(div().text_sm().child(render_markdown(bio, &markdown, cx)))
                     })
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(field_label("MEMBER SINCE"))
-                            .children(member_since.into_iter().map(|line| {
-                                div().text_sm().text_color(palette.text_muted).child(line)
-                            })),
+                            .child(label("Member Since"))
+                            .child(div().flex().items_center().gap_2().children(
+                                member_since.into_iter().map(|(icon, when)| {
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .text_sm()
+                                        .text_color(palette.text)
+                                        .children(icon.map(|url| img(url).size_4().rounded_full()))
+                                        .child(when)
+                                }),
+                            )),
                     )
-                    .children(note)
-                    .when(!roles.is_empty(), |s| {
+                    .when_some(friend_since, |s, since| {
                         s.child(
                             div()
                                 .flex()
                                 .flex_col()
                                 .gap_1()
-                                .child(field_label("ROLES"))
-                                .child(div().flex().flex_wrap().gap_1().children(
-                                    roles.into_iter().map(|(name, color)| {
+                                .child(label("Friends Since"))
+                                .child(div().text_sm().text_color(palette.text).child(date(since))),
+                        )
+                    })
+                    .when(!roles.is_empty(), |s| {
+                        s.child(
+                            div().flex().flex_col().gap_1().child(label("Roles")).child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap_1()
+                                    .children(roles.into_iter().map(|(name, color)| {
                                         div()
                                             .px_2()
                                             .py_0p5()
-                                            .rounded_md()
-                                            .bg(palette.input)
+                                            .rounded(px(4.))
+                                            .bg(palette.chip)
                                             .flex()
                                             .items_center()
                                             .gap_1()
                                             .text_xs()
+                                            .font_weight(FontWeight::MEDIUM)
                                             .child(
                                                 div()
                                                     .size(px(10.))
@@ -443,12 +581,198 @@ impl Render for ProfileCard {
                                                     .bg(color.map_or(palette.text_faint, hex)),
                                             )
                                             .child(name)
-                                    }),
-                                )),
+                                    })),
+                            ),
                         )
+                    })
+                    .children(note),
+            )
+            // Over the banner's edge, so outside the scrolling body.
+            .child(
+                div()
+                    .absolute()
+                    .top(px(92.))
+                    .left_4()
+                    .size(px(136.))
+                    .p_2()
+                    .rounded_full()
+                    .bg(palette.rail)
+                    .child(decorated_avatar(
+                        if crate::settings::animate_avatars() {
+                            user.animated_avatar_url(240)
+                        } else {
+                            user.avatar_url(240)
+                        },
+                        px(120.),
+                        Some(status),
+                        palette.rail,
+                        user.avatar_decoration_data.as_ref(),
+                    )),
+            )
+            .children(effect);
+
+        let tab = |id: &'static str, label: String, which: ProfileTab, cx: &Context<Self>| {
+            let selected = self.tab == which;
+            div()
+                .id(id)
+                .pb_3()
+                .border_b_2()
+                .border_color(if selected {
+                    palette.strong
+                } else {
+                    transparent_black()
+                })
+                .cursor_pointer()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(if selected {
+                    palette.strong
+                } else {
+                    palette.text_subtle
+                })
+                .hover(|s| s.text_color(palette.strong))
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.tab = which;
+                    cx.notify();
+                }))
+        };
+        let count_label = |count: usize, one: &str, many: &str, none: &str| match count {
+            0 => none.to_owned(),
+            1 => format!("1 {one}"),
+            n => format!("{n} {many}"),
+        };
+        let list_row = |image: Option<String>, name: String| {
+            div()
+                .h_12()
+                .px_2()
+                .rounded(px(8.))
+                .flex()
+                .items_center()
+                .gap_3()
+                .hover(|s| s.bg(palette.chip))
+                .child(match image {
+                    Some(url) => img(url)
+                        .size_10()
+                        .rounded_full()
+                        .flex_none()
+                        .into_any_element(),
+                    None => div()
+                        .size_10()
+                        .rounded_full()
+                        .bg(palette.chip)
+                        .into_any_element(),
+                })
+                .child(
+                    div()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(palette.strong)
+                        .child(name),
+                )
+                .into_any_element()
+        };
+        let empty = |text: &'static str| {
+            div()
+                .pt_8()
+                .text_sm()
+                .text_color(palette.text_muted)
+                .child(text)
+                .into_any_element()
+        };
+        let body: Vec<AnyElement> = match self.tab {
+            ProfileTab::Activity if activities.is_empty() => vec![empty("Nothing to see here.")],
+            ProfileTab::Activity => activities
+                .into_iter()
+                .map(|activity| {
+                    div()
+                        .p_4()
+                        .rounded(px(8.))
+                        .bg(palette.chip)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(palette.strong)
+                        .child(activity)
+                        .into_any_element()
+                })
+                .collect(),
+            ProfileTab::Friends if mutual_friends.is_empty() => {
+                vec![empty("No friends in common.")]
+            }
+            ProfileTab::Friends => mutual_friends
+                .iter()
+                .map(|(url, name)| list_row(Some(url.clone()), name.clone()))
+                .collect(),
+            ProfileTab::Servers if mutual_guilds.is_empty() => vec![empty("No servers in common.")],
+            ProfileTab::Servers => mutual_guilds
+                .iter()
+                .map(|(url, name)| list_row(url.clone(), name.clone()))
+                .collect(),
+        };
+        let right = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .pt_8()
+            .px_8()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(
+                div()
+                    .flex()
+                    .gap_6()
+                    .border_b_1()
+                    .border_color(palette.chip)
+                    .child(tab(
+                        "tab-activity",
+                        "Activity".to_owned(),
+                        ProfileTab::Activity,
+                        cx,
+                    ))
+                    .when(!me, |s| {
+                        s.child(tab(
+                            "tab-friends",
+                            count_label(
+                                mutual_friends.len(),
+                                "Mutual Friend",
+                                "Mutual Friends",
+                                "No Mutual Friends",
+                            ),
+                            ProfileTab::Friends,
+                            cx,
+                        ))
+                        .child(tab(
+                            "tab-servers",
+                            count_label(
+                                mutual_guilds.len(),
+                                "Mutual Server",
+                                "Mutual Servers",
+                                "No Mutual Servers",
+                            ),
+                            ProfileTab::Servers,
+                            cx,
+                        ))
                     }),
             )
-            .children(effect)
+            .child(
+                div()
+                    .id("full-profile-tab")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .children(body),
+            );
+        div()
+            .w_full()
+            .h(px(FULL_HEIGHT))
+            .flex()
+            .rounded(px(8.))
+            .overflow_hidden()
+            .bg(palette.panel)
+            .child(left)
+            .child(right)
             .into_any_element()
     }
 }

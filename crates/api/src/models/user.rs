@@ -144,6 +144,8 @@ pub struct UserProfile {
     pub premium_type: Option<u8>,
     pub mutual_guilds: Option<Vec<MutualGuild>>,
     pub mutual_friends_count: Option<u32>,
+    /// Asked for with `with_mutual_friends`.
+    pub mutual_friends: Option<Vec<User>>,
     pub badges: Vec<ProfileBadge>,
 }
 
