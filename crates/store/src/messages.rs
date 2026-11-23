@@ -72,17 +72,15 @@ impl MessageCache {
     pub fn set_latest(&mut self, mut page: Vec<Message>, limit: usize) {
         self.has_more_before = page.len() >= limit;
         let newest = page.first().map(|m| m.id);
-        let live: Vec<Message> = if self.has_more_after {
-            Vec::new()
-        } else {
-            self.messages
-                .drain(..)
-                .filter(|m| newest.is_none_or(|newest| m.id > newest))
-                .collect()
-        };
-        self.has_more_after = false;
         page.reverse();
-        page.extend(live);
+        if !self.has_more_after {
+            page.extend(
+                self.messages
+                    .drain(..)
+                    .filter(|m| newest.is_none_or(|newest| m.id > newest)),
+            );
+        }
+        self.has_more_after = false;
         self.messages = page.into();
         self.trim_front();
         self.loaded = true;

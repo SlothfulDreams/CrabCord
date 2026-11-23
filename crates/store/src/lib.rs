@@ -7,7 +7,7 @@
 mod messages;
 mod permissions;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use chrono::{DateTime, Utc};
 use crabcord_api::models::*;
@@ -110,7 +110,7 @@ pub struct Store {
     pub messages: HashMap<Snowflake, MessageCache>,
     /// Channels by when they were last opened, most recent first; only the
     /// first [`MAX_CACHED_CHANNELS`] keep their history.
-    recent_channels: std::collections::VecDeque<Snowflake>,
+    recent_channels: VecDeque<Snowflake>,
     /// Channel → (user, started at).
     pub typing: HashMap<Snowflake, Vec<(Snowflake, DateTime<Utc>)>>,
     /// Voice states for DM calls, keyed by user.
@@ -438,23 +438,7 @@ impl Store {
                     return Change::None;
                 };
                 if update.partial {
-                    // Partial updates only contain the changed sub-messages.
-                    if !settings.guild_folders.is_empty() {
-                        self.settings.guild_folders = settings.guild_folders;
-                    }
-                    if settings.status.is_some() {
-                        self.settings.status = settings.status;
-                    }
-                    if settings.custom_status.is_some() {
-                        self.settings.custom_status = settings.custom_status;
-                    }
-                    if settings.show_current_game.is_some() {
-                        self.settings.show_current_game = settings.show_current_game;
-                    }
-                    if settings.locale.is_some() {
-                        self.settings.locale = settings.locale;
-                    }
-                    self.settings.privacy.merge(settings.privacy);
+                    self.merge_partial_settings(settings);
                 } else {
                     self.settings = settings;
                 }
@@ -510,6 +494,27 @@ impl Store {
             self.settings = settings;
         }
         self.apply_guild_order();
+    }
+
+    /// Partial updates only contain the changed sub-messages, so anything
+    /// absent keeps its current value.
+    fn merge_partial_settings(&mut self, settings: UserSettings) {
+        if !settings.guild_folders.is_empty() {
+            self.settings.guild_folders = settings.guild_folders;
+        }
+        if settings.status.is_some() {
+            self.settings.status = settings.status;
+        }
+        if settings.custom_status.is_some() {
+            self.settings.custom_status = settings.custom_status;
+        }
+        if settings.show_current_game.is_some() {
+            self.settings.show_current_game = settings.show_current_game;
+        }
+        if settings.locale.is_some() {
+            self.settings.locale = settings.locale;
+        }
+        self.settings.privacy.merge(settings.privacy);
     }
 
     /// Orders guilds by the user's folders. Guilds missing from the folder
@@ -699,37 +704,35 @@ impl Store {
             if placed.contains(id) {
                 continue;
             }
-            let folder = folders.iter().find(|f| f.guild_ids.contains(id));
-            match folder {
-                Some(folder) if folder.id.is_some() => {
-                    let guilds: Vec<Snowflake> = folder
-                        .guild_ids
-                        .iter()
-                        .copied()
-                        .filter(|g| self.guilds.contains_key(g))
-                        .collect();
-                    placed.extend(guilds.iter().copied());
-                    entries.push(RailEntry::Folder {
-                        id: folder.id.unwrap_or_default(),
-                        name: folder.name.clone(),
-                        color: folder.color,
-                        guilds,
-                    });
-                }
-                _ => {
-                    placed.insert(*id);
-                    entries.push(RailEntry::Guild(*id));
-                }
+            if let Some(folder) = folders.iter().find(|f| f.guild_ids.contains(id))
+                && let Some(folder_id) = folder.id
+            {
+                let guilds: Vec<Snowflake> = folder
+                    .guild_ids
+                    .iter()
+                    .copied()
+                    .filter(|g| self.guilds.contains_key(g))
+                    .collect();
+                placed.extend(guilds.iter().copied());
+                entries.push(RailEntry::Folder {
+                    id: folder_id,
+                    name: folder.name.clone(),
+                    color: folder.color,
+                    guilds,
+                });
+            } else {
+                placed.insert(*id);
+                entries.push(RailEntry::Guild(*id));
             }
         }
         entries
     }
 
     fn load_supplemental(&mut self, supplemental: ReadySupplemental) {
-        let guild_ids: Vec<Snowflake> = supplemental.guilds.iter().map(|g| g.id).collect();
-        for (guild_id, members) in guild_ids.iter().zip(supplemental.merged_members) {
+        let guild_ids = supplemental.guilds.iter().map(|g| g.id);
+        for (guild_id, members) in guild_ids.zip(supplemental.merged_members) {
             for member in members {
-                self.insert_member(*guild_id, member);
+                self.insert_member(guild_id, member);
             }
         }
         for guild in supplemental.guilds {
@@ -1192,8 +1195,6 @@ impl Store {
         });
     }
 
-    // --- Queries -----------------------------------------------------------
-
     pub fn user(&self, id: Snowflake) -> Option<&User> {
         self.users.get(&id)
     }
@@ -1324,8 +1325,9 @@ impl Store {
             }
             return permissions;
         };
+        let thread = channel.kind.is_thread();
         // Threads inherit permissions from their parent channel.
-        let source = if channel.kind.is_thread() {
+        let source = if thread {
             channel
                 .parent_id
                 .and_then(|parent| self.channels.get(&parent))
@@ -1345,7 +1347,6 @@ impl Store {
             me,
             member,
         );
-        let thread = channel.kind.is_thread();
         permissions::channel_permissions(base, guild_id, source, me, member, thread)
     }
 
@@ -1491,8 +1492,7 @@ impl Store {
     }
 
     pub fn is_channel_muted(&self, channel: &Channel) -> bool {
-        let settings = self.guild_settings.get(&channel.guild_id);
-        let Some(settings) = settings else {
+        let Some(settings) = self.guild_settings.get(&channel.guild_id) else {
             return false;
         };
         let muted = |id: Snowflake| {
