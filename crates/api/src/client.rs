@@ -7,7 +7,7 @@ use wreq::header;
 use wreq::{Method, StatusCode};
 
 use crate::Snowflake;
-use crate::error::{ApiErrorBody, Error, Result};
+use crate::error::{ApiErrorBody, Error, MfaChallenge, Result};
 use crate::http;
 use crate::models::*;
 use crate::properties::{self, ClientProperties};
@@ -108,12 +108,7 @@ impl Client {
         body: Body,
     ) -> Result<T> {
         let bytes = self.request_raw(method, path, body).await?;
-        let bytes = if bytes.is_empty() {
-            &b"null"[..]
-        } else {
-            &bytes
-        };
-        Ok(serde_json::from_slice(bytes)?)
+        parse_reply(&bytes)
     }
 
     async fn request_raw(&self, method: Method, path: &str, body: Body) -> Result<Vec<u8>> {
@@ -140,26 +135,7 @@ impl Client {
             attempt += 1;
             self.inner.limiter.acquire(&route).await;
 
-            let mut builder = self
-                .inner
-                .http
-                .request(method.clone(), format!("{API_BASE}{path}"))
-                .header(header::AUTHORIZATION, self.token())
-                .header("x-super-properties", &self.inner.super_properties);
-            // Browsers only send Origin on same-origin requests that can
-            // change state.
-            if !matches!(method, Method::GET | Method::HEAD) {
-                builder = builder.header(header::ORIGIN, "https://discord.com");
-            }
-            if let Some(mfa) = mfa {
-                builder = builder.header("x-discord-mfa-authorization", mfa);
-            }
-            builder = match &body {
-                Body::None => builder,
-                Body::Json(json) => builder.json(json),
-                Body::Multipart(form) => builder.multipart(form()),
-            };
-
+            let builder = self.build_request(&method, path, &body, mfa);
             let response = match builder.send().await {
                 Ok(response) => response,
                 Err(err)
@@ -177,7 +153,7 @@ impl Client {
                 // A request needing MFA is refused with 401 too, but that
                 // doesn't mean the token is bad.
                 let bytes = response.bytes().await?;
-                return Err(match crate::error::MfaChallenge::parse(&bytes) {
+                return Err(match MfaChallenge::parse(&bytes) {
                     Some(challenge) => Error::MfaRequired(challenge),
                     None => Error::Unauthorized,
                 });
@@ -217,6 +193,35 @@ impl Client {
                 });
             }
             return Ok(bytes.into());
+        }
+    }
+
+    /// One attempt at a request, with the headers the web client sends.
+    fn build_request(
+        &self,
+        method: &Method,
+        path: &str,
+        body: &Body,
+        mfa: Option<&str>,
+    ) -> wreq::RequestBuilder {
+        let mut builder = self
+            .inner
+            .http
+            .request(method.clone(), format!("{API_BASE}{path}"))
+            .header(header::AUTHORIZATION, self.token())
+            .header("x-super-properties", &self.inner.super_properties);
+        // Browsers only send Origin on same-origin requests that can
+        // change state.
+        if !matches!(*method, Method::GET | Method::HEAD) {
+            builder = builder.header(header::ORIGIN, "https://discord.com");
+        }
+        if let Some(mfa) = mfa {
+            builder = builder.header("x-discord-mfa-authorization", mfa);
+        }
+        match body {
+            Body::None => builder,
+            Body::Json(json) => builder.json(json),
+            Body::Multipart(form) => builder.multipart(form()),
         }
     }
 
@@ -637,10 +642,7 @@ impl Client {
         let bytes = self
             .request_raw_with_mfa(method, path, Body::Json(body), mfa)
             .await?;
-        if bytes.is_empty() {
-            return Ok(serde_json::Value::Null);
-        }
-        Ok(serde_json::from_slice(&bytes)?)
+        parse_reply(&bytes)
     }
 
     /// Switches to the new token in a reply (account changes replace it),
@@ -1029,7 +1031,6 @@ impl Client {
         .await
     }
 
-    /// Previews an invite: its server or group, and member counts.
     /// Featured discoverable servers, or those in `category`.
     pub async fn discoverable_guilds(
         &self,
@@ -1250,6 +1251,7 @@ impl Client {
         .await
     }
 
+    /// Previews an invite: its server or group, and member counts.
     pub async fn invite(&self, code: &str) -> Result<Invite> {
         self.get(&format!(
             "/invites/{code}?with_counts=true&with_expiration=true"
@@ -1534,30 +1536,27 @@ impl Client {
             SearchScope::Guild(guild) => format!("/guilds/{guild}/messages/search?"),
             SearchScope::Channel(channel) => format!("/channels/{channel}/messages/search?"),
         };
-        let mut params: Vec<(String, String)> = Vec::new();
+        let mut params = Vec::new();
+        let mut param = |key: &str, value: &str| {
+            params.push(format!("{key}={}", encode_path(value)));
+        };
         if !query.content.is_empty() {
-            params.push(("content".into(), query.content.clone()));
+            param("content", &query.content);
         }
         for has in &query.has {
-            params.push(("has".into(), has.clone()));
+            param("has", has);
         }
         for author in &query.author_ids {
-            params.push(("author_id".into(), author.to_string()));
+            param("author_id", &author.to_string());
         }
         for channel in &query.channel_ids {
-            params.push(("channel_id".into(), channel.to_string()));
+            param("channel_id", &channel.to_string());
         }
         if query.offset > 0 {
-            params.push(("offset".into(), query.offset.to_string()));
+            param("offset", &query.offset.to_string());
         }
-        params.push(("include_nsfw".into(), "true".into()));
-        path.push_str(
-            &params
-                .iter()
-                .map(|(k, v)| format!("{k}={}", encode_path(v)))
-                .collect::<Vec<_>>()
-                .join("&"),
-        );
+        param("include_nsfw", "true");
+        path.push_str(&params.join("&"));
         self.get(&path).await
     }
 
@@ -1651,7 +1650,6 @@ impl Client {
 
     // Server settings, as the web client's Server Settings pages send them.
 
-    /// Changes server fields: `name`, `icon` (a data URI) and the like.
     /// Uploads a sticker: a PNG, APNG, GIF or Lottie file of at most
     /// 512 KB, with the emoji that describes it as `tags`.
     pub async fn create_sticker(
@@ -1739,6 +1737,7 @@ impl Client {
         .await
     }
 
+    /// Changes server fields: `name`, `icon` (a data URI) and the like.
     pub async fn update_guild(&self, guild: Snowflake, fields: serde_json::Value) -> Result<()> {
         self.send_json_discard(Method::PATCH, &format!("/guilds/{guild}"), fields)
             .await
@@ -2011,6 +2010,16 @@ impl Client {
     pub async fn guilds(&self) -> Result<Vec<PartialGuild>> {
         self.get("/users/@me/guilds?with_counts=true").await
     }
+}
+
+/// Parses a reply body; an empty one reads as JSON null.
+fn parse_reply<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+    let bytes = if bytes.is_empty() {
+        &b"null"[..]
+    } else {
+        bytes
+    };
+    Ok(serde_json::from_slice(bytes)?)
 }
 
 fn backoff(attempt: u32) -> Duration {
@@ -2374,6 +2383,12 @@ mod tests {
         let limit = RateLimit::parse(br#"{"global":false}"#, Some(3.0));
         assert_eq!(limit.retry_after, Duration::from_secs(3));
         assert!(!limit.global);
+    }
+
+    #[test]
+    fn an_empty_reply_reads_as_null() {
+        let reply: serde_json::Value = parse_reply(b"").unwrap();
+        assert_eq!(reply, serde_json::Value::Null);
     }
 
     #[test]
