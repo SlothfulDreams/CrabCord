@@ -435,6 +435,7 @@ impl Store {
                     return Change::None;
                 }
                 let Some(settings) = UserSettings::from_base64(&update.settings.proto) else {
+                    tracing::warn!("couldn't read a user settings update");
                     return Change::None;
                 };
                 if update.partial {

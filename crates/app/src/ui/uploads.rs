@@ -1,6 +1,6 @@
 //! Files queued in the composer before sending, and the image viewer.
 
-use std::path::PathBuf;
+use std::path::Path;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, WindowExt as _};
@@ -23,7 +23,7 @@ pub struct Upload {
 }
 
 impl Upload {
-    pub fn from_path(path: &PathBuf) -> std::io::Result<Self> {
+    pub fn from_path(path: &Path) -> std::io::Result<Self> {
         Ok(Self {
             name: path
                 .file_name()

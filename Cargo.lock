@@ -1946,6 +1946,7 @@ dependencies = [
  "crabcord-api",
  "crabcord-gateway",
  "serde_json",
+ "tracing",
 ]
 
 [[package]]
