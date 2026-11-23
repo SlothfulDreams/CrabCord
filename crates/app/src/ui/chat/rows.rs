@@ -394,17 +394,41 @@ fn history_start(store: &Store, channel: Snowflake, more: bool) -> impl IntoElem
         }
         None => (String::new(), String::new()),
     };
+    // Discord leads a channel's history with its icon in a large circle.
+    let channel_mark = target
+        .filter(|c| !c.kind.is_private())
+        .map(|c| crate::ui::sidebar::channel_icon_in(store, c));
     div()
         .px_4()
         .pt_16()
         .pb_4()
         .flex()
         .flex_col()
-        .gap_1()
+        .gap_2()
         .when_some(dm_avatar, |s, url| {
-            s.child(div().mb_3().child(avatar(url, px(80.), None)))
+            s.child(div().mb_2().child(avatar(url, px(80.), None)))
         })
-        .child(div().text_3xl().font_weight(FontWeight::BOLD).child(title))
+        .when_some(channel_mark, |s, icon| {
+            s.child(
+                div()
+                    .mb_2()
+                    .size(px(68.))
+                    .rounded_full()
+                    .bg(palette.chip_strong)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(Icon::new(icon).size_10().text_color(palette.strong)),
+            )
+        })
+        .child(
+            div()
+                .text_3xl()
+                .line_height(px(40.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(palette.strong)
+                .child(title),
+        )
         .child(div().text_color(palette.text_muted).child(subtitle))
 }
 
