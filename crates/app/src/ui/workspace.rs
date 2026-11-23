@@ -2,27 +2,27 @@
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use crabcord_api::Snowflake;
-use crabcord_store::{Change, Store};
+use crabcord_store::Store;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Icon, TitleBar, WindowExt as _};
+use gpui_kit::component::{Icon, TitleBar};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::chat::{ChatEvent, ChatView};
-use super::forum::{ForumEvent, ForumView};
-use super::friends::{FriendsEvent, FriendsView};
+use super::chat::ChatView;
+use super::forum::ForumView;
+use super::friends::FriendsView;
 use super::guild_rail::{OnOpenDm, OnSelectGuild, OnToggleFolder, RailView};
-use super::members::{MemberListView, MemberSource, OnUser};
+use super::members::{MemberListView, OnUser};
 use super::menus::{channel_menu, guild_menu};
-use super::panel::{MessagePanel, PanelEvent, PanelKind, parse_search};
+use super::panel::{MessagePanel, PanelEvent, PanelKind};
 use super::profile::open_profile;
 use super::server_settings::{ServerSettingsEvent, ServerSettingsView};
-use super::sidebar::{OnFriends, SelectChannel, SidebarHandlers, SidebarSelection, SidebarView};
-use super::switcher::{QuickSwitcher, SwitcherEvent, Target as SwitcherTarget};
+use super::sidebar::{OnFriends, SelectChannel, SidebarHandlers, SidebarView};
+use super::switcher::QuickSwitcher;
 use super::user_panel::render_user_panel;
 use super::user_settings::voice::VoiceSettingsView;
 use super::user_settings::{SettingsEvent, SettingsView};
@@ -31,19 +31,16 @@ use crate::actions::{
     NextMentionChannel, NextServer, NextUnreadChannel, OpenEmojiPicker, OpenHelp, OpenSettings,
     PreviousChannel, PreviousMentionChannel, PreviousServer, PreviousUnreadChannel, ReturnToCall,
     ShowShortcuts, StartCall, ToggleDeafen, ToggleInbox, ToggleMemberList, ToggleMute, TogglePins,
-    ToggleQuickSwitcher, ToggleStreamerMode, UploadFile,
+    ToggleStreamerMode, UploadFile,
 };
 use crate::session::VoiceStatus;
-use crate::session::{ConnectionState, Session, SessionEvent};
+use crate::session::{ConnectionState, Session};
 use crate::settings::AppSettings;
 use crate::theme::palette;
-use crabcord_api::SearchScope;
-use crabcord_api::models::{ChannelType, Status};
+use crabcord_api::models::Status;
 
-/// Forum-style channels open a thread list instead of a chat.
-fn is_forum(kind: ChannelType) -> bool {
-    matches!(kind, ChannelType::GuildForum | ChannelType::GuildMedia)
-}
+mod events;
+mod navigation;
 
 pub struct Workspace {
     session: Entity<Session>,
@@ -294,324 +291,6 @@ impl Workspace {
         this
     }
 
-    fn on_session_event(
-        &mut self,
-        _: &Entity<Session>,
-        event: &SessionEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match event {
-            SessionEvent::Changed(Change::Ready) => {
-                // The selected guild or channel may be gone after a re-identify.
-                let store = &self.session.read(cx).store;
-                if self
-                    .selected_guild
-                    .is_some_and(|g| !store.guilds.contains_key(&g))
-                {
-                    self.selected_guild = None;
-                }
-                if let Some(chat) = &self.chat
-                    && !store.channels.contains_key(&chat.read(cx).channel())
-                {
-                    self.chat = None;
-                }
-                self.recent_chats
-                    .retain(|chat| store.channels.contains_key(&chat.read(cx).channel()));
-                // Reopen where the last session left off, once.
-                if !self.restored {
-                    self.restored = true;
-                    if let Some(channel) = AppSettings::get(cx).last_channel {
-                        self.open_channel_anywhere(channel, window, cx);
-                    }
-                }
-                cx.notify();
-            }
-            // The open channel was deleted or the DM closed.
-            SessionEvent::Changed(Change::Channels(_)) => {
-                let store = &self.session.read(cx).store;
-                self.recent_chats
-                    .retain(|chat| store.channels.contains_key(&chat.read(cx).channel()));
-                let gone = self
-                    .current_channel(cx)
-                    .is_some_and(|c| !store.channels.contains_key(&c));
-                if gone {
-                    self.chat = None;
-                    self.forum = None;
-                    if self.selected_guild.is_none() {
-                        self.show_friends(window, cx);
-                    }
-                }
-                // Names in the user panel's call details may have changed.
-                cx.notify();
-            }
-            // The user panel shows the user's name, avatar and call location.
-            SessionEvent::Changed(Change::User | Change::Guild(_) | Change::Guilds) => {
-                cx.notify();
-            }
-            SessionEvent::OpenServerSettings(guild) => {
-                self.open_server_settings(*guild, window, cx);
-            }
-            SessionEvent::OpenModal(modal) => {
-                super::dialogs::app_modal::open_app_modal(
-                    self.session.clone(),
-                    modal.clone(),
-                    window,
-                    cx,
-                );
-            }
-            SessionEvent::AuthorizeActivity {
-                app,
-                scopes,
-                nonce,
-                args,
-            } => open_activity_authorize(
-                self.session.clone(),
-                app.clone(),
-                scopes,
-                nonce.clone(),
-                args.clone(),
-                window,
-                cx,
-            ),
-            SessionEvent::OpenActivityLink(url) => {
-                super::links::open_masked(url.to_string(), window, cx);
-            }
-            SessionEvent::Speak {
-                channel,
-                text,
-                tts,
-                notifies,
-            } => {
-                let settings = AppSettings::get(cx);
-                let open = self
-                    .shown_chat()
-                    .is_some_and(|chat| chat.read(cx).channel() == *channel);
-                let read = settings.tts_notifications.reads(open, *notifies);
-                if settings.sounds_enabled() && (read || *tts && settings.tts && open) {
-                    crate::tts::speak(text);
-                }
-            }
-            SessionEvent::Notify {
-                channel,
-                title,
-                body,
-            } => {
-                let enabled = AppSettings::get(cx).notifications_enabled();
-                let viewing = !enabled
-                    || window.is_window_active()
-                        && self
-                            .shown_chat()
-                            .is_some_and(|chat| chat.read(cx).channel() == *channel);
-                if !viewing {
-                    cx.show_system_notification(SystemNotification {
-                        tag: format!("channel-{channel}").into(),
-                        title: title.clone(),
-                        body: body.clone(),
-                        actions: Vec::new(),
-                    });
-                }
-            }
-            SessionEvent::Error(message) | SessionEvent::Notice(message) => {
-                window.push_notification(message.clone(), cx);
-            }
-            SessionEvent::OpenChannel(channel) => {
-                self.open_channel_anywhere(*channel, window, cx);
-            }
-            SessionEvent::Mention(user) => {
-                if let Some(chat) = self.shown_chat().cloned() {
-                    let mention = format!("<@{user}> ");
-                    chat.update(cx, |chat, cx| chat.insert_text(&mention, window, cx));
-                }
-            }
-            SessionEvent::ShowPreview(guild) => {
-                // Discovery, where it was asked for, makes way for it.
-                window.close_dialog(cx);
-                self.select_guild(Some(*guild), window, cx);
-            }
-            _ => {}
-        }
-    }
-
-    fn select_guild(
-        &mut self,
-        guild: Option<Snowflake>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.leave_preview_for(guild, cx);
-        self.selected_guild = guild;
-        if guild.is_none() && !self.last_channel.contains_key(&None) {
-            self.show_friends(window, cx);
-            return;
-        }
-        let channel = self
-            .last_channel
-            .get(&guild)
-            .copied()
-            .or_else(|| self.default_channel(guild, cx));
-        match channel {
-            Some(channel) => self.open_channel(channel, window, cx),
-            None => {
-                self.chat = None;
-                cx.notify();
-            }
-        }
-    }
-
-    /// The first text channel the user can read.
-    fn default_channel(&self, guild: Option<Snowflake>, cx: &App) -> Option<Snowflake> {
-        let store = &self.session.read(cx).store;
-        match guild {
-            Some(guild) => store
-                .channel_groups(guild)
-                .into_iter()
-                .flat_map(|group| group.channels)
-                .find(|c| c.kind.is_text_based() && !c.kind.is_voice())
-                .map(|c| c.id),
-            None => store.private_channels.first().copied(),
-        }
-    }
-
-    fn toggle_switcher(
-        &mut self,
-        _: &ToggleQuickSwitcher,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.switcher.take().is_some() {
-            cx.notify();
-            return;
-        }
-        let session = self.session.clone();
-        let switcher = cx.new(|cx| QuickSwitcher::new(session, window, cx));
-        let subscription = cx.subscribe_in(
-            &switcher,
-            window,
-            |this, _, event: &SwitcherEvent, window, cx| {
-                this.switcher = None;
-                if let SwitcherEvent::Open(target) = event {
-                    match target {
-                        SwitcherTarget::Channel(channel) => {
-                            this.open_channel_anywhere(*channel, window, cx);
-                        }
-                        SwitcherTarget::Guild(guild) => this.select_guild(Some(*guild), window, cx),
-                    }
-                }
-                window.focus(&this.focus_handle, cx);
-                cx.notify();
-            },
-        );
-        self.switcher = Some((switcher, subscription));
-        cx.notify();
-    }
-
-    /// Text channels in sidebar order for the current guild (or DMs).
-    fn navigable_channels(&self, cx: &App) -> Vec<Snowflake> {
-        let store = &self.session.read(cx).store;
-        match self.selected_guild {
-            Some(guild) => store
-                .channel_groups(guild)
-                .into_iter()
-                .filter(|g| {
-                    g.category
-                        .is_none_or(|c| !self.collapsed_categories.contains(&c.id))
-                })
-                .flat_map(|g| g.channels)
-                // Stepping onto a voice channel would join the call.
-                .filter(|c| !c.kind.is_voice() && (c.kind.is_text_based() || is_forum(c.kind)))
-                .map(|c| c.id)
-                .collect(),
-            None => store.private_channels.clone(),
-        }
-    }
-
-    fn step_channel(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
-        let channels = self.navigable_channels(cx);
-        if channels.is_empty() {
-            return;
-        }
-        let current = self
-            .current_channel(cx)
-            .and_then(|c| channels.iter().position(|id| *id == c));
-        let next = match current {
-            Some(index) => (index as isize + delta).rem_euclid(channels.len() as isize) as usize,
-            None => 0,
-        };
-        self.open_channel(channels[next], window, cx);
-    }
-
-    /// Opens the nearest sidebar channel in `delta`'s direction that
-    /// `wanted` picks, wrapping around.
-    fn step_to(
-        &mut self,
-        delta: isize,
-        wanted: fn(&Store, Snowflake) -> bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let channels = self.navigable_channels(cx);
-        let len = channels.len() as isize;
-        let current = self.current_channel(cx);
-        let start = current
-            .and_then(|c| channels.iter().position(|id| *id == c))
-            .map_or(if delta > 0 { -1 } else { 0 }, |i| i as isize);
-        let store = &self.session.read(cx).store;
-        let found = (1..=len)
-            .map(|step| channels[(start + step * delta).rem_euclid(len) as usize])
-            .find(|id| Some(*id) != current && wanted(store, *id));
-        if let Some(channel) = found {
-            self.open_channel(channel, window, cx);
-        }
-    }
-
-    /// Selects the server above or below in the rail, Home first.
-    fn step_server(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
-        let order: Vec<Option<Snowflake>> = std::iter::once(None)
-            .chain(
-                self.session
-                    .read(cx)
-                    .store
-                    .guilds_in_order()
-                    .map(|g| Some(g.id())),
-            )
-            .collect();
-        let current = order
-            .iter()
-            .position(|g| *g == self.selected_guild)
-            .unwrap_or(0) as isize;
-        let next = order[(current + delta).rem_euclid(order.len() as isize) as usize];
-        self.select_guild(next, window, cx);
-    }
-
-    /// Goes back (or forward) through the channels viewed.
-    fn navigate(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let current = self.current_channel(cx);
-        let (from, to) = if back {
-            (&mut self.back, &mut self.forward)
-        } else {
-            (&mut self.forward, &mut self.back)
-        };
-        let Some(target) = from.pop() else {
-            return;
-        };
-        to.extend(current);
-        self.navigating = true;
-        self.open_channel_anywhere(target, window, cx);
-        self.navigating = false;
-    }
-
-    /// Runs `f` on the chat on screen, if there is one.
-    fn with_shown_chat(
-        &mut self,
-        cx: &mut Context<Self>,
-        f: impl FnOnce(&mut ChatView, &mut Context<ChatView>),
-    ) {
-        if let Some(chat) = self.shown_chat().cloned() {
-            chat.update(cx, f);
-        }
-    }
-
     fn open_settings(&mut self, _: &OpenSettings, window: &mut Window, cx: &mut Context<Self>) {
         let session = self.session.clone();
         let control = session.read(cx).voice_settings.control.clone();
@@ -647,13 +326,6 @@ impl Workspace {
         cx.stop_propagation();
     }
 
-    fn current_channel(&self, cx: &App) -> Option<Snowflake> {
-        self.chat
-            .as_ref()
-            .map(|chat| chat.read(cx).channel())
-            .or_else(|| self.forum.as_ref().map(|forum| forum.read(cx).channel()))
-    }
-
     fn open_panel(&mut self, kind: PanelKind, window: &mut Window, cx: &mut Context<Self>) {
         if self
             .panel
@@ -681,55 +353,6 @@ impl Workspace {
         ));
         self.panel = Some(panel);
         cx.notify();
-    }
-
-    /// A server that was only being previewed goes once something else
-    /// is opened, as in Discord.
-    fn leave_preview_for(&mut self, next: Option<Snowflake>, cx: &mut Context<Self>) {
-        if let Some(previewed) = self.selected_guild.filter(|guild| Some(*guild) != next) {
-            self.session
-                .update(cx, |session, cx| session.stop_previewing(previewed, cx));
-        }
-    }
-
-    fn show_friends(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.leave_preview_for(None, cx);
-        window.focus(&self.focus_handle, cx);
-        self.selected_guild = None;
-        self.showing_friends = true;
-        if self.friends.is_none() {
-            let session = self.session.clone();
-            let friends = cx.new(|cx| FriendsView::new(session, window, cx));
-            self._friends_subscription = Some(cx.subscribe_in(
-                &friends,
-                window,
-                |this, _, event: &FriendsEvent, window, cx| match event {
-                    FriendsEvent::OpenDm(user) => this.open_dm(*user, window, cx),
-                    FriendsEvent::OpenProfile(user) => {
-                        open_profile(this.session.clone(), *user, None, window, cx);
-                    }
-                },
-            ));
-            self.friends = Some(friends);
-        }
-        cx.notify();
-    }
-
-    fn open_dm(&mut self, user: Snowflake, window: &mut Window, cx: &mut Context<Self>) {
-        let this = cx.weak_entity();
-        let window_handle = window.window_handle();
-        self.session.update(cx, |session, cx| {
-            session.open_dm(user, cx, move |channel, cx| {
-                window_handle
-                    .update(cx, |_, window, cx| {
-                        this.update(cx, |this, cx| {
-                            this.open_channel_anywhere(channel, window, cx);
-                        })
-                        .ok();
-                    })
-                    .ok();
-            });
-        });
     }
 
     /// The card for a DM call ringing you, with Accept and Decline.
@@ -870,254 +493,7 @@ impl Workspace {
         self.server_settings = Some((view, subscription));
         cx.notify();
     }
-
-    fn on_friends_page(&self) -> bool {
-        self.showing_friends && self.selected_guild.is_none()
-    }
-
-    /// The chat on screen: none while Friends or Settings covers it.
-    fn shown_chat(&self) -> Option<&Entity<ChatView>> {
-        self.chat.as_ref().filter(|_| {
-            !self.on_friends_page() && self.settings.is_none() && self.server_settings.is_none()
-        })
-    }
-
-    fn open_channel(&mut self, channel: Snowflake, window: &mut Window, cx: &mut Context<Self>) {
-        self.showing_friends = false;
-        let target = self.session.read(cx).store.channels.get(&channel);
-        let is_voice = target.is_some_and(|c| c.kind.is_voice());
-        let is_forum = target.is_some_and(|c| is_forum(c.kind));
-        let guild = target.and_then(|c| c.guild_id);
-        let known = target.is_some();
-        // Threads have no member list of their own; keep the parent's.
-        let list_channel = target
-            .filter(|c| c.kind.is_thread())
-            .and_then(|c| c.parent_id)
-            .unwrap_or(channel);
-        if known {
-            self.leave_preview_for(guild, cx);
-        }
-        if is_voice {
-            self.session.update(cx, |s, cx| s.join_voice(channel, cx));
-        }
-        if self.current_channel(cx) == Some(channel) {
-            // Still redraw: this may be leaving the Friends page for it.
-            cx.notify();
-            return;
-        }
-        if !self.navigating
-            && let Some(previous) = self.current_channel(cx)
-        {
-            self.back.push(previous);
-            if self.back.len() > MAX_HISTORY {
-                self.back.remove(0);
-            }
-            self.forward.clear();
-        }
-        self.last_channel.insert(guild, channel);
-        // Reopening a voice channel on start would join the call, and a
-        // thread may not be loaded yet then, so its parent stands in.
-        if !is_voice {
-            AppSettings::remember_channel(cx, list_channel);
-        }
-        if let Some(guild) = guild {
-            self.session.update(cx, |session, _| {
-                session.subscribe_guild(guild, Some(list_channel));
-            });
-        }
-        let session = self.session.clone();
-        if is_forum {
-            // Going back to a forum from one of its posts reuses the list
-            // (and its scroll position) instead of fetching it again.
-            self.recent_forums
-                .retain(|_, (opened, _)| opened.elapsed() < FORUM_REUSE);
-            let forum = match self.recent_forums.get(&channel) {
-                Some((_, forum)) => forum.clone(),
-                None => {
-                    let forum = cx.new(|cx| ForumView::new(session, channel, window, cx));
-                    self.recent_forums
-                        .insert(channel, (Instant::now(), forum.clone()));
-                    forum
-                }
-            };
-            self._chat_subscription = Some(cx.subscribe_in(
-                &forum,
-                window,
-                |this, _, event: &ForumEvent, window, cx| match event {
-                    ForumEvent::OpenThread(thread) => this.open_channel(*thread, window, cx),
-                },
-            ));
-            self.forum = Some(forum);
-            self.chat = None;
-            window.focus(&self.focus_handle, cx);
-            cx.notify();
-            return;
-        }
-        self.forum = None;
-        // Recently left channels keep their view, so drafts and scroll
-        // positions survive switching away and back.
-        let chat = match self
-            .recent_chats
-            .iter()
-            .position(|chat| chat.read(cx).channel() == channel)
-        {
-            Some(index) => {
-                let chat = self.recent_chats.remove(index);
-                chat.update(cx, |chat, cx| chat.reactivate(window, cx));
-                chat
-            }
-            None => cx.new(|cx| ChatView::new(session, channel, window, cx)),
-        };
-        self.recent_chats.push(chat.clone());
-        if self.recent_chats.len() > KEPT_CHATS {
-            self.recent_chats.remove(0);
-        }
-        self._chat_subscription = Some(cx.subscribe_in(
-            &chat,
-            window,
-            move |this, _, event: &ChatEvent, window, cx| match event {
-                ChatEvent::OpenChannel(channel) => this.open_channel_anywhere(*channel, window, cx),
-                ChatEvent::Jump { channel, message } => {
-                    this.jump_to_message(*channel, *message, window, cx);
-                }
-                ChatEvent::OpenProfile(user) => {
-                    open_profile(this.session.clone(), *user, guild, window, cx);
-                }
-                ChatEvent::Notify(message) => {
-                    window.push_notification(message.clone(), cx);
-                }
-                ChatEvent::StartCall => {
-                    this.session.update(cx, |s, cx| s.start_call(channel, cx));
-                }
-                ChatEvent::ShowPins => this.open_panel(PanelKind::Pins(channel), window, cx),
-                ChatEvent::Search(text) => {
-                    let store = &this.session.read(cx).store;
-                    let scope = match guild {
-                        Some(guild) => SearchScope::Guild(guild),
-                        None => SearchScope::Channel(channel),
-                    };
-                    let query = parse_search(store, guild, text);
-                    this.open_panel(PanelKind::Search { scope, query }, window, cx);
-                }
-                ChatEvent::ToggleMembers => {
-                    this.panel = None;
-                    this.show_members = !this.show_members;
-                    cx.notify();
-                }
-            },
-        ));
-        self.chat = Some(chat);
-        // Without a composer to type in, keep focus here so shortcuts work.
-        let can_send = self
-            .session
-            .read(cx)
-            .store
-            .permissions_in(channel)
-            .contains(crabcord_api::Permissions::SEND_MESSAGES);
-        if !can_send {
-            window.focus(&self.focus_handle, cx);
-        }
-        cx.notify();
-    }
-
-    /// Opens a channel anywhere and scrolls to one of its messages.
-    fn jump_to_message(
-        &mut self,
-        channel: Snowflake,
-        message: Snowflake,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_channel_anywhere(channel, window, cx);
-        if let Some(chat) = &self.chat {
-            chat.update(cx, |chat, cx| chat.jump_to(channel, message, cx));
-        }
-    }
-
-    /// Opens a channel from a link, switching guilds if needed.
-    fn open_channel_anywhere(
-        &mut self,
-        channel: Snowflake,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let store = &self.session.read(cx).store;
-        let Some(target) = store.channels.get(&channel) else {
-            return;
-        };
-        if !store.can_view(channel) && target.guild_id.is_some() {
-            return;
-        }
-        // Show the server even when it sits in a closed folder.
-        let folder = target.guild_id.and_then(|guild| {
-            store
-                .settings
-                .guild_folders
-                .iter()
-                .find(|f| f.guild_ids.contains(&guild))?
-                .id
-        });
-        self.expanded_folders.extend(folder);
-        self.selected_guild = target.guild_id;
-        self.open_channel(channel, window, cx);
-    }
-
-    fn toggle_category(&mut self, category: Snowflake, cx: &mut Context<Self>) {
-        if !self.collapsed_categories.remove(&category) {
-            self.collapsed_categories.insert(category);
-        }
-        cx.notify();
-    }
 }
-
-impl Workspace {
-    fn sidebar_selection(&self, cx: &App) -> SidebarSelection {
-        // The last chat stays alive behind the Friends page; it isn't shown.
-        let selected_channel = self.current_channel(cx).filter(|_| !self.on_friends_page());
-        let store = &self.session.read(cx).store;
-        // A forum post isn't in the channel list; its forum is.
-        let highlighted = selected_channel.map(|id| {
-            store
-                .channels
-                .get(&id)
-                .filter(|c| c.kind.is_thread())
-                .and_then(|c| c.parent_id)
-                .filter(|parent| store.channels.get(parent).is_some_and(|p| is_forum(p.kind)))
-                .unwrap_or(id)
-        });
-        SidebarSelection {
-            guild: self.selected_guild,
-            highlighted,
-            showing_friends: self.showing_friends,
-            collapsed: self.collapsed_categories.clone(),
-        }
-    }
-
-    /// Whose members to show beside the chat, if the list is visible.
-    fn member_source(&self, window: &Window, cx: &App) -> Option<MemberSource> {
-        // Like Discord, give a narrow window's width to the chat.
-        let fits = window.viewport_size().width >= px(MEMBER_LIST_MIN_WINDOW_WIDTH);
-        if !self.show_members || !fits || self.on_friends_page() || self.panel.is_some() {
-            return None;
-        }
-        let channel = self.current_channel(cx)?;
-        let channel = self.session.read(cx).store.channels.get(&channel)?;
-        match channel.guild_id {
-            Some(guild) if !channel.kind.is_voice() => Some(MemberSource::Guild(guild)),
-            None if channel.kind == ChannelType::GroupDm => Some(MemberSource::Group(channel.id)),
-            _ => None,
-        }
-    }
-}
-
-/// How many channels back the back shortcut remembers.
-const MAX_HISTORY: usize = 50;
-
-/// How many recently opened chats keep their view.
-const KEPT_CHATS: usize = 8;
-
-/// How long a forum's post list is reused before it's fetched again.
-const FORUM_REUSE: Duration = Duration::from_secs(120);
 
 /// Below this window width the member list is hidden to keep the chat
 /// readable.
@@ -1453,65 +829,4 @@ impl Render for Workspace {
                 },
             )
     }
-}
-
-/// What an OAuth2 scope lets an app do, in words.
-fn scope_description(scope: &str) -> &str {
-    match scope {
-        "identify" => "Know your username, avatar and banner",
-        "email" => "Know your email address",
-        "guilds" => "Know what servers you're in",
-        "guilds.members.read" => "Read your member details in servers",
-        "connections" => "Know your linked accounts",
-        "rpc.voice.read" => "Know who's talking in your calls",
-        "rpc.activities.write" | "activities.write" => "Show what you're doing in it",
-        "applications.commands" => "Use its commands",
-        "relationships.read" => "Know who your friends are",
-        other => other,
-    }
-}
-
-/// Asks whether an activity may access your account, like Discord's
-/// authorization screen; the answer goes back to the activity either way.
-fn open_activity_authorize(
-    session: Entity<Session>,
-    app: String,
-    scopes: &[String],
-    nonce: String,
-    args: serde_json::Value,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let lines: Vec<String> = scopes
-        .iter()
-        .map(|s| format!("• {}", scope_description(s)))
-        .collect();
-    let answered = Rc::new(std::cell::Cell::new(false));
-    window.open_alert_dialog(cx, move |dialog, _, _| {
-        let (approve, decline) = (session.clone(), session.clone());
-        let (nonce_ok, args_ok) = (nonce.clone(), args.clone());
-        let (nonce_no, args_no) = (nonce.clone(), args.clone());
-        let (answered_ok, answered_no) = (answered.clone(), answered.clone());
-        dialog
-            .title(format!("{app} wants to access your Discord account"))
-            .description(format!("It will be able to:\n{}", lines.join("\n")))
-            .ok_text("Authorize")
-            .show_cancel(true)
-            .on_ok(move |_, _, cx| {
-                answered_ok.set(true);
-                let (nonce, args) = (nonce_ok.clone(), args_ok.clone());
-                approve.update(cx, |s, cx| {
-                    s.answer_activity_authorize(nonce, args, true, cx);
-                });
-                true
-            })
-            .on_close(move |_, _, cx| {
-                if !answered_no.replace(true) {
-                    let (nonce, args) = (nonce_no.clone(), args_no.clone());
-                    decline.update(cx, |s, cx| {
-                        s.answer_activity_authorize(nonce, args, false, cx);
-                    });
-                }
-            })
-    });
 }
