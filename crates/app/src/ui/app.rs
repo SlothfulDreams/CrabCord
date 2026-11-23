@@ -1,0 +1,378 @@
+//! The main window: the login screen until there's a session, then the
+//! workspace. Closing it into the tray keeps the session running.
+
+use crabcord_api::{Client, ClientProperties, Snowflake};
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+
+use super::login::{LoginEvent, LoginView};
+use super::workspace::Workspace;
+use crate::accounts::{Account, Accounts};
+use crate::session::{Session, SessionEvent, on_tokio};
+use crate::theme::palette;
+
+enum Screen {
+    Starting,
+    Login(Entity<LoginView>),
+    Main(Entity<Workspace>),
+}
+
+/// The root view: shows the login screen until a session exists.
+pub struct CrabCordApp {
+    screen: Screen,
+    /// The running session and its account, once there is one.
+    current: Option<(Entity<Session>, Snowflake)>,
+    /// Every image in the window loads through this bounded cache.
+    images: Entity<super::image_cache::LruImageCache>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl CrabCordApp {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut this = Self {
+            screen: Screen::Starting,
+            current: None,
+            images: {
+                let images = super::image_cache::LruImageCache::new(cx);
+                cx.set_global(super::image_cache::SharedImageCache(images.clone()));
+                images
+            },
+            _subscriptions: Vec::new(),
+        };
+        if cx.has_global::<Backgrounded>() {
+            let kept = cx.remove_global::<Backgrounded>();
+            this.show_session(kept.session, kept.account, window, cx);
+            return this;
+        }
+        let accounts = Accounts::load();
+        match accounts.active.zip(accounts.active_token()) {
+            Some((account, token)) => this.open_saved(account, token, window, cx),
+            None => this.show_login(None, window, cx),
+        }
+        this
+    }
+
+    /// Opens a saved account's session: straight away when last launch's
+    /// build number is known, otherwise once the token is verified.
+    fn open_saved(
+        &mut self,
+        account: Snowflake,
+        token: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match crate::build_number::load() {
+            Some(build) => self.resume_session(account, token, build, window, cx),
+            None => self.start_session(token, Some(account), window, cx),
+        }
+    }
+
+    /// Opens the workspace for a saved token right away, connecting with
+    /// the build number seen last time; the gateway reports a token that
+    /// stopped working, which logs out. The page is still loaded alongside,
+    /// as the web app would, and its build number kept for next launch.
+    fn resume_session(
+        &mut self,
+        account: Snowflake,
+        token: String,
+        build: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = Client::new(token, ClientProperties::new(build));
+        let refresh = client.clone();
+        crate::session::runtime().spawn(async move {
+            if let Some(build) = refresh.fetch_build_number().await {
+                crate::build_number::save(build);
+            }
+        });
+        self.show_workspace(client, account, window, cx);
+    }
+
+    fn show_login(
+        &mut self,
+        error: Option<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.current = None;
+        let login = cx.new(|cx| LoginView::new(error, window, cx));
+        self._subscriptions =
+            vec![
+                cx.subscribe_in(&login, window, |this, _, event: &LoginEvent, window, cx| {
+                    match event {
+                        LoginEvent::Token(token) => {
+                            this.start_session(token.clone(), None, window, cx);
+                        }
+                        LoginEvent::UseSaved(account) => this.switch_to(*account, window, cx),
+                    }
+                }),
+            ];
+        self.screen = Screen::Login(login);
+        cx.notify();
+    }
+
+    /// Verifies the token, saves the account and opens the main workspace.
+    /// `saved` is the account the token was loaded from, if any; it's
+    /// forgotten if Discord rejects the token.
+    fn start_session(
+        &mut self,
+        token: String,
+        saved: Option<Snowflake>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(self.screen, Screen::Login(_)) {
+            self.screen = Screen::Starting;
+        }
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = on_tokio(async move {
+                let client = Client::connect(token.clone()).await;
+                client
+                    .current_user()
+                    .await
+                    .map(|user| (client, user, token))
+            })
+            .await;
+            this.update_in(cx, |this, window, cx| match result {
+                Ok((client, user, token)) => {
+                    crate::build_number::save(client.properties().client_build_number);
+                    let mut accounts = Accounts::load();
+                    let account = Account {
+                        id: user.user.id,
+                        name: user.user.tag(),
+                    };
+                    if let Err(err) = accounts.add(account, &token) {
+                        tracing::warn!("could not save account: {err:#}");
+                    }
+                    this.show_workspace(client, user.user.id, window, cx);
+                }
+                Err(err) => {
+                    let message = match err {
+                        crabcord_api::Error::Unauthorized => {
+                            if let Some(account) = saved {
+                                forget_account(account);
+                            }
+                            "That token is invalid or expired.".to_owned()
+                        }
+                        other => other.to_string(),
+                    };
+                    match &this.screen {
+                        Screen::Login(login) => {
+                            login.update(cx, |login, cx| login.set_error(Some(message.into()), cx));
+                        }
+                        _ => this.show_login(Some(message.into()), window, cx),
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Opens a saved account in place of the current one.
+    fn switch_to(&mut self, account: Snowflake, window: &mut Window, cx: &mut Context<Self>) {
+        match Accounts::load().activate(account) {
+            Ok(token) => self.open_saved(account, token, window, cx),
+            Err(err) => {
+                tracing::warn!("couldn't open a saved account: {err:#}");
+                self.show_login(
+                    Some("That account needs logging in again.".into()),
+                    window,
+                    cx,
+                );
+            }
+        }
+    }
+
+    /// Opens the workspace for `account`, which is forgotten if Discord
+    /// logs it out (even before READY says who it is).
+    fn show_workspace(
+        &mut self,
+        client: Client,
+        account: Snowflake,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let session = cx.new(|cx| Session::new(client, cx));
+        self.show_session(session, account, window, cx);
+    }
+
+    fn show_session(
+        &mut self,
+        session: Entity<Session>,
+        account: Snowflake,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.current = Some((session.clone(), account));
+        let workspace = cx.new(|cx| Workspace::new(session.clone(), window, cx));
+        crate::tray::set_unread(session.read(cx).store.total_mentions(), cx);
+        self._subscriptions = vec![
+            cx.observe(&session, |_, session, cx| {
+                crate::tray::set_unread(session.read(cx).store.total_mentions(), cx);
+            }),
+            cx.subscribe_in(
+                &session,
+                window,
+                move |this, _, event: &SessionEvent, window, cx| match event {
+                    SessionEvent::LoggedOut => {
+                        forget_account(account);
+                        this.show_login(Some("You have been logged out.".into()), window, cx);
+                    }
+                    SessionEvent::SwitchAccount(Some(other)) => this.switch_to(*other, window, cx),
+                    SessionEvent::SwitchAccount(None) => this.show_login(None, window, cx),
+                    _ => {}
+                },
+            ),
+        ];
+        self.screen = Screen::Main(workspace);
+        cx.notify();
+    }
+
+    /// Hands the session to the app, to keep running (calls and all)
+    /// once the window is gone, still notifying and keeping the tray's
+    /// count. The next window picks it up.
+    fn keep_in_background(&mut self, cx: &mut App) {
+        let Some((session, account)) = self.current.take() else {
+            return;
+        };
+        let events = cx.subscribe(&session, move |_, event: &SessionEvent, cx| match event {
+            SessionEvent::Notify {
+                channel,
+                title,
+                body,
+            } if crate::settings::AppSettings::get(cx).notifications_enabled() => {
+                cx.show_system_notification(SystemNotification {
+                    tag: format!("channel-{channel}").into(),
+                    title: title.clone(),
+                    body: body.clone(),
+                    actions: Vec::new(),
+                });
+            }
+            SessionEvent::LoggedOut => {
+                forget_account(account);
+                cx.defer(|cx| {
+                    if cx.has_global::<Backgrounded>() {
+                        cx.remove_global::<Backgrounded>();
+                    }
+                });
+            }
+            _ => {}
+        });
+        let unread = cx.observe(&session, |session, cx| {
+            crate::tray::set_unread(session.read(cx).store.total_mentions(), cx);
+        });
+        cx.set_global(Backgrounded {
+            session,
+            account,
+            _subscriptions: [events, unread],
+        });
+    }
+}
+
+/// The session kept running while the window is closed into the tray.
+struct Backgrounded {
+    session: Entity<Session>,
+    account: Snowflake,
+    _subscriptions: [Subscription; 2],
+}
+
+impl Global for Backgrounded {}
+
+/// The main window, to bring back rather than open twice.
+struct MainWindow(WeakEntity<CrabCordApp>, AnyWindowHandle);
+
+impl Global for MainWindow {}
+
+/// Opens the main window, or brings it forward if it's open.
+pub fn open_main_window(cx: &mut App) {
+    if let Some(MainWindow(app, window)) = cx.try_global::<MainWindow>()
+        && app.upgrade().is_some()
+    {
+        window
+            .update(cx, |_, window, _| window.activate_window())
+            .ok();
+        return;
+    }
+    let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
+    // CrabCord draws its own title bar, as Discord does.
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_min_size: Some(size(px(940.), px(500.))),
+        // Matches the desktop entry, which portals look the app up by.
+        app_id: Some("io.github.slothfuldreams.crabcord".into()),
+        window_decorations: Some(WindowDecorations::Client),
+        ..component::TitleBar::window_options()
+    };
+    let opened = open_window(options, cx, |window, cx| {
+        cx.new(|cx| CrabCordApp::new(window, cx))
+    });
+    let (window, app) = match opened {
+        Ok(opened) => opened,
+        Err(err) => {
+            tracing::error!("couldn't open the window: {err:#}");
+            return;
+        }
+    };
+    cx.set_global(MainWindow(app.downgrade(), window));
+    window
+        .update(cx, |_, window, cx| {
+            // On the root so menus, tooltips and dialogs get them too.
+            base::Root::update(window, cx, |root, _, _| {
+                root.text_style().font_fallbacks = Some(crate::theme::font_fallbacks());
+            });
+            window.on_window_should_close(cx, |_, cx| {
+                closing_main_window(cx);
+                true
+            });
+        })
+        .ok();
+}
+
+/// The main window is closing: into the tray if there is one and that's
+/// chosen, leaving the session running; otherwise CrabCord quits.
+pub fn closing_main_window(cx: &mut App) {
+    let into_tray = crate::settings::AppSettings::get(cx).close_to_tray && crate::tray::shown();
+    if !into_tray {
+        cx.quit();
+        return;
+    }
+    if let Some(MainWindow(app, _)) = cx.try_global::<MainWindow>()
+        && let Some(app) = app.upgrade()
+    {
+        app.update(cx, |app, cx| app.keep_in_background(cx));
+    }
+}
+
+impl Render for CrabCordApp {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        super::chat::set_image_scale(window.scale_factor());
+        let palette = palette();
+        let content = match &self.screen {
+            Screen::Starting => div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(palette.text_muted)
+                .child("Connecting…")
+                .into_any_element(),
+            Screen::Login(login) => login.clone().into_any_element(),
+            Screen::Main(workspace) => workspace.clone().into_any_element(),
+        };
+        image_cache(self.images.clone())
+            .size_full()
+            .bg(palette.rail)
+            .text_color(palette.text)
+            .child(content)
+    }
+}
+
+/// Removes a saved account and its token.
+fn forget_account(account: Snowflake) {
+    if let Err(err) = Accounts::load().remove(account) {
+        tracing::warn!("could not remove account: {err:#}");
+    }
+}
