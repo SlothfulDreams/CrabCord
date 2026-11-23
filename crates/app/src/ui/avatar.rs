@@ -62,23 +62,50 @@ pub fn decorated_avatar(
         )
         .children(decoration)
         .when_some(status, |this, status| {
+            let ring = (dot * 0.3).round();
             this.child(
                 div()
                     .absolute()
-                    .right(-px(2.))
-                    .bottom(-px(2.))
-                    .size(dot + px(4.))
+                    .right(-ring / 2.)
+                    .bottom(-ring / 2.)
+                    .size(dot + ring * 2.)
                     .rounded_full()
                     .bg(background)
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(
-                        div()
-                            .size(dot)
-                            .rounded_full()
-                            .bg(status_color(palette, status)),
-                    ),
+                    .child(status_shape(status, dot, background)),
             )
+        })
+}
+
+/// Discord's presence marks: a dot when online, a moon when idle, a dot with
+/// a bar when busy, a ring when offline. The cut-outs are drawn in the
+/// background's colour.
+pub fn status_shape(status: Status, dot: Pixels, background: Hsla) -> Div {
+    let palette = palette();
+    let cutout = || div().absolute().rounded_full().bg(background);
+    div()
+        .relative()
+        .flex_none()
+        .size(dot)
+        .rounded_full()
+        .bg(status_color(palette, status))
+        .map(|s| match status {
+            Status::Online => s,
+            Status::Idle => s.child(
+                cutout()
+                    .top(-dot * 0.125)
+                    .left(-dot * 0.125)
+                    .size(dot * 0.75),
+            ),
+            Status::Dnd => s.child(
+                cutout()
+                    .top(dot * 0.375)
+                    .left(dot * 0.125)
+                    .w(dot * 0.75)
+                    .h(dot * 0.25),
+            ),
+            _ => s.child(cutout().top(dot * 0.25).left(dot * 0.25).size(dot * 0.5)),
         })
 }

@@ -42,22 +42,60 @@ pub fn tip(text: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView + 's
 /// The tag after a bot's name ("APP") or Discord's own account
 /// ("OFFICIAL").
 fn author_tag(user: &crabcord_api::models::User) -> Option<Div> {
-    let (label, bg) = if user.system {
-        ("OFFICIAL", crate::theme::hex(0x5865f2))
+    /// Discord's verified-app flag, which puts a tick in the tag.
+    const VERIFIED_BOT: u64 = 1 << 16;
+    let (label, verified) = if user.system {
+        ("OFFICIAL", true)
     } else if user.bot {
-        ("APP", palette().accent)
+        ("APP", user.public_flags & VERIFIED_BOT != 0)
     } else {
         return None;
     };
     Some(
         div()
+            .flex_none()
+            .h_4()
             .px_1()
-            .rounded_sm()
-            .bg(bg)
+            .flex()
+            .items_center()
+            .rounded(px(4.))
+            .bg(palette().accent)
             .text_xs()
-            .font_weight(FontWeight::BOLD)
+            .line_height(px(16.))
+            .font_weight(FontWeight::SEMIBOLD)
             .text_color(white())
+            .when(verified, |s| {
+                s.child(
+                    gpui_kit::component::Icon::new(gpui_kit::assets::IconName::Check)
+                        .size_4()
+                        .ml(-px(2.)),
+                )
+            })
             .child(label),
+    )
+}
+
+/// The server tag a user wears beside their name: its badge and a few
+/// letters on a grey chip.
+pub fn guild_tag(user: &crabcord_api::models::User) -> Option<Div> {
+    let (tag, badge) = user.primary_guild.as_ref()?.shown()?;
+    let palette = palette();
+    Some(
+        div()
+            .flex_none()
+            .h_4()
+            .px_1()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .rounded(px(4.))
+            .bg(palette.chip_strong)
+            .text_xs()
+            .line_height(px(16.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(palette.text)
+            .children(badge.map(|url| media::media(url).flex_none().size(px(14.))))
+            .child(tag.to_owned()),
     )
 }
 

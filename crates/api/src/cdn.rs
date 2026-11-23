@@ -47,6 +47,11 @@ pub fn guild_icon(guild: Snowflake, hash: &str, size: u32, animate: bool) -> Str
     )
 }
 
+/// A server tag's badge, the small picture before the tag.
+pub fn clan_badge(guild: Snowflake, hash: &str, size: u32) -> String {
+    format!("{CDN_BASE}/clan-badges/{guild}/{hash}.png?size={size}")
+}
+
 pub fn app_icon(app: Snowflake, hash: &str, size: u32) -> String {
     format!("{CDN_BASE}/app-icons/{app}/{hash}.png?size={size}")
 }

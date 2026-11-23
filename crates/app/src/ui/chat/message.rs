@@ -291,6 +291,7 @@ impl ChatView {
                     )
                     .context_menu(self.author_menu(author_id, guild, cx)),
             )
+            .children(crate::ui::guild_tag(&message.author))
             .children(author_tag(&message.author))
             .when(!AppSettings::get(cx).compact, |s| {
                 s.child({
@@ -750,6 +751,7 @@ impl ChatView {
                     .font_weight(FontWeight::MEDIUM)
                     .child(format!("@{}", store.author_name(reply))),
             )
+            .children(crate::ui::guild_tag(&reply.author).map(|tag| tag.opacity(0.64)))
             .child(
                 div()
                     .truncate()

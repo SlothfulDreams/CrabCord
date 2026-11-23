@@ -81,6 +81,22 @@ pub struct PrimaryGuild {
     pub badge: Option<String>,
 }
 
+impl PrimaryGuild {
+    /// The tag shown beside the name, and its badge's picture, when the
+    /// user shows one.
+    pub fn shown(&self) -> Option<(&str, Option<String>)> {
+        if self.identity_enabled != Some(true) {
+            return None;
+        }
+        let tag = self.tag.as_deref().filter(|t| !t.is_empty())?;
+        let badge = self
+            .identity_guild_id
+            .zip(self.badge.as_deref())
+            .map(|(guild, hash)| cdn::clan_badge(guild, hash, 32));
+        Some((tag, badge))
+    }
+}
+
 /// The user returned by `GET /users/@me` and in READY.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]

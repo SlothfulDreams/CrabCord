@@ -34,7 +34,11 @@ pub fn activity_text(store: &Store, user: Snowflake) -> Option<String> {
         .activities
         .iter()
         .find(|a| a.kind != ActivityType::Custom)
-        .map(activity_line)
+        // Lists name the game alone, as Discord's do.
+        .map(|a| match a.kind {
+            ActivityType::Playing => a.name.clone(),
+            _ => activity_line(a),
+        })
 }
 
 /// "Playing Minecraft", "Listening to Spotify".
@@ -60,7 +64,7 @@ fn group_label(store: &Store, guild: Snowflake, id: &str, count: u32) -> String 
             .and_then(|role| store.guilds.get(&guild)?.roles.get(&Snowflake(role)))
             .map_or_else(|| "Members".to_owned(), |role| role.name.clone()),
     };
-    format!("{} — {count}", name.to_uppercase())
+    format!("{name} — {count}")
 }
 
 fn member_row(
@@ -88,25 +92,57 @@ fn member_row(
         }
     });
     let tag = store.user(user).and_then(super::author_tag);
+    let guild_tag = store.user(user).and_then(super::guild_tag);
     let activity = activity_text(store, user);
+    // Discord marks someone in a game with a controller before the line,
+    // the game's name standing in for "Playing …" when there's no status.
+    let presence = store.presences.get(&user);
+    let game = presence.and_then(|p| {
+        p.activities
+            .iter()
+            .find(|a| a.kind == ActivityType::Playing)
+    });
+    let custom =
+        presence.and_then(|p| p.activities.iter().find(|a| a.kind == ActivityType::Custom));
+    let has_status = custom.is_some_and(|c| c.state.is_some());
+    let activity = match game {
+        Some(game) if !has_status => Some(game.name.clone()),
+        _ => activity,
+    };
+    // Apps don't get the controller.
+    let game = game.filter(|_| !store.user(user).is_some_and(|u| u.bot));
+    let status_emoji = custom
+        .filter(|_| has_status)
+        .and_then(|c| c.emoji.as_ref())
+        .map(|emoji| match emoji.url(32) {
+            Some(url) => super::media::media(url)
+                .flex_none()
+                .size_4()
+                .into_any_element(),
+            None => div()
+                .flex_none()
+                .font_family(crate::theme::EMOJI_FONT)
+                .child(emoji.name.clone().unwrap_or_default())
+                .into_any_element(),
+        });
     let on_user = on_user.clone();
     div()
         .id(ElementId::Name(format!("member-{user}").into()))
         .h(px(ROW_HEIGHT))
         .px_2()
         .mx_2()
-        .rounded_md()
+        .rounded(px(8.))
         .flex()
         .items_center()
         .gap_3()
         .cursor_pointer()
-        .when(offline, |s| s.opacity(0.4))
+        .when(offline, |s| s.opacity(0.3))
         .hover(|s| s.bg(palette.hover).opacity(1.))
         .child(decorated_avatar(
             url,
             px(32.),
             Some(status),
-            palette.sidebar,
+            palette.chat,
             store
                 .user(user)
                 .and_then(|u| u.avatar_decoration_data.as_ref()),
@@ -129,15 +165,32 @@ fn member_row(
                                 .text_color(name_color)
                                 .child(store.display_name(guild, user)),
                         )
+                        .children(guild_tag)
                         .children(tag),
                 )
                 .when_some(activity.filter(|_| !offline), |s, activity| {
                     s.child(
                         div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
                             .text_xs()
-                            .truncate()
+                            .line_height(px(16.))
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(palette.text_faint)
-                            .child(activity),
+                            .when(game.is_some(), |s| {
+                                s.child(
+                                    gpui_kit::component::Icon::new(
+                                        gpui_kit::assets::IconName::Gamepad2,
+                                    )
+                                    .size_4()
+                                    .flex_none()
+                                    .text_color(palette.online),
+                                )
+                                .when(has_status, |s| s.child("•"))
+                            })
+                            .children(status_emoji)
+                            .child(div().min_w_0().truncate().child(activity)),
                     )
                 }),
         )
@@ -159,8 +212,9 @@ fn header(label: String) -> AnyElement {
         .items_end()
         .pb_1()
         .px_4()
-        .text_xs()
-        .font_weight(FontWeight::SEMIBOLD)
+        .text_sm()
+        .line_height(px(18.))
+        .font_weight(FontWeight::MEDIUM)
         .text_color(palette.text_faint)
         .child(label)
         .into_any_element()
@@ -196,7 +250,7 @@ fn group_rows(store: &Store, channel: Snowflake) -> Vec<MemberRow> {
     let mut users: Vec<Snowflake> = channel.recipient_ids.clone();
     users.push(store.my_id());
     users.sort_by_key(|u| store.display_name(None, *u).to_lowercase());
-    let mut rows = vec![MemberRow::Header(format!("MEMBERS — {}", users.len()))];
+    let mut rows = vec![MemberRow::Header(format!("Members — {}", users.len()))];
     rows.extend(users.into_iter().map(MemberRow::Member));
     rows
 }

@@ -147,6 +147,8 @@ pub struct Palette {
     /// Discord's "mod subtle" wash: reactions and other chips, translucent
     /// so they read on any background.
     pub chip: Hsla,
+    /// A stronger wash, for server tags.
+    pub chip_strong: Hsla,
     /// A chip you've picked, like your own reaction.
     pub chip_selected: Hsla,
 }
@@ -182,6 +184,7 @@ impl Palette {
         highlight_bg: hexa(0xf8a300, 0.08),
         highlight_hover_bg: hexa(0xf8a300, 0.04),
         chip: hexa(0x97979f, 0.12),
+        chip_strong: hexa(0x97979f, 0.2),
         chip_selected: hexa(0x5865f2, 0.24),
     };
 }
@@ -217,6 +220,7 @@ impl Palette {
         highlight_bg: hexa(0xf8a300, 0.1),
         highlight_hover_bg: hexa(0xf8a300, 0.06),
         chip: hexa(0x5c5e66, 0.08),
+        chip_strong: hexa(0x5c5e66, 0.14),
         chip_selected: hexa(0x5865f2, 0.16),
     };
 }

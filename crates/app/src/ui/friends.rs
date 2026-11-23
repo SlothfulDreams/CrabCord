@@ -8,8 +8,8 @@ use crabcord_api::models::{RelationshipType, Status};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::menu::ContextMenuExt as _;
-use gpui_kit::component::{Disableable as _, Icon};
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::{Disableable as _, Icon, Sizable as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -37,6 +37,8 @@ pub struct FriendsView {
     session: Entity<Session>,
     tab: Tab,
     username: Entity<InputState>,
+    /// Filters the list by name.
+    search: Entity<InputState>,
     request_result: Option<Result<String, String>>,
     sending: bool,
     /// Each friend's right-click menu.
@@ -52,8 +54,14 @@ impl FriendsView {
             InputState::new(window, cx)
                 .placeholder("You can add friends with their Discord username.")
         });
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
         let subscriptions = vec![
             cx.observe(&session, |_, _, cx| cx.notify()),
+            cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
             cx.subscribe(&username, |this, _, event: &InputEvent, cx| match event {
                 InputEvent::PressEnter { .. } => this.send_request(cx),
                 // The send button enables once there's a name.
@@ -79,6 +87,7 @@ impl FriendsView {
             menu,
             tab: Tab::Online,
             username,
+            search,
             request_result: None,
             sending: false,
             _subscriptions: subscriptions,
@@ -147,19 +156,24 @@ impl FriendsView {
         let is_add = tab == Tab::Add;
         div()
             .id(label)
-            .px_2()
-            .py_0p5()
-            .rounded_md()
+            .h_8()
+            .mx_2()
+            .px_3()
+            .rounded(px(8.))
             .cursor_pointer()
             .flex()
             .items_center()
             .gap_1()
+            .font_weight(FontWeight::MEDIUM)
             .text_color(if selected {
-                palette.text
+                palette.strong
             } else {
                 palette.text_muted
             })
-            .when(selected && !is_add, |s| s.bg(palette.selected))
+            .when(!is_add, |s| {
+                s.when(selected, |s| s.bg(palette.chip_strong))
+                    .hover(|s| s.bg(palette.chip).text_color(palette.strong))
+            })
             .when(is_add, |s| {
                 s.bg(if selected {
                     transparent_black()
@@ -172,7 +186,6 @@ impl FriendsView {
                     white()
                 })
             })
-            .hover(|s| s.bg(palette.hover))
             .child(label)
             .when(badge > 0, |s| {
                 s.child(super::sidebar::mention_badge(badge as u32))
@@ -211,7 +224,7 @@ impl FriendsView {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .size(px(36.))
                 .rounded_full()
-                .bg(palette.panel)
+                .bg(palette.chat)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -226,37 +239,74 @@ impl FriendsView {
                 action("message", "Message", IconName::MessageCircle, false)
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(FriendsEvent::OpenDm(user))))
                     .into_any_element(),
-                action("remove", "Remove Friend", IconName::X, true)
-                    .on_click(cx.listener({
-                        let name = name.clone();
-                        move |this, _, window, cx| {
-                            this.confirm(
-                                format!("Remove '{name}'"),
-                                format!(
-                                    "Are you sure you want to remove {name} from your friends?"
-                                ),
-                                "Remove Friend",
-                                RelationshipAction::Remove(user),
-                                window,
-                                cx,
-                            );
-                        }
-                    }))
-                    .into_any_element(),
-                action("block", "Block", IconName::Ban, true)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.confirm(
-                            format!("Block '{name}'"),
-                            format!(
-                                "You won't see {name}'s messages, and blocking removes them \
-                                 from your friends."
-                            ),
-                            "Block",
-                            RelationshipAction::Block(user),
-                            window,
-                            cx,
-                        );
-                    }))
+                // Discord keeps removing and blocking behind a "More" menu.
+                div()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .rounded_full()
+                    .bg(palette.chat)
+                    .child(
+                        Button::new(SharedString::from(format!("more-{user}")))
+                            .text()
+                            .size(px(36.))
+                            .child(
+                                Icon::new(IconName::EllipsisVertical)
+                                    .size_5()
+                                    .flex_none()
+                                    .text_color(palette.text_subtle),
+                            )
+                            .tooltip("More")
+                            .dropdown_menu({
+                                let this = cx.weak_entity();
+                                move |menu, _, _| {
+                                    let (remove, block, name) =
+                                        (this.clone(), this.clone(), name.clone());
+                                    let block_name = name.clone();
+                                    menu.item(PopupMenuItem::new("Remove Friend").on_click(
+                                        move |_, window, cx| {
+                                            let name = name.clone();
+                                            remove
+                                                .update(cx, |this, cx| {
+                                                    this.confirm(
+                                                        format!("Remove '{name}'"),
+                                                        format!(
+                                                            "Are you sure you want to remove \
+                                                             {name} from your friends?"
+                                                        ),
+                                                        "Remove Friend",
+                                                        RelationshipAction::Remove(user),
+                                                        window,
+                                                        cx,
+                                                    );
+                                                })
+                                                .ok();
+                                        },
+                                    ))
+                                    .item(
+                                        PopupMenuItem::new("Block").on_click(
+                                            move |_, window, cx| {
+                                                let name = block_name.clone();
+                                                block
+                                                    .update(cx, |this, cx| {
+                                                        this.confirm(
+                                                            format!("Block '{name}'"),
+                                                            format!(
+                                                                "You won't see {name}'s messages, \
+                                                             and blocking removes them from \
+                                                             your friends."
+                                                            ),
+                                                            "Block",
+                                                            RelationshipAction::Block(user),
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    })
+                                                    .ok();
+                                            },
+                                        ),
+                                    )
+                                }
+                            }),
+                    )
                     .into_any_element(),
             ],
             RelationshipType::IncomingRequest => vec![
@@ -280,19 +330,22 @@ impl FriendsView {
             ],
         };
 
+        let group = SharedString::from(format!("friend-{user}"));
         div()
-            .id(ElementId::Name(format!("friend-{user}").into()))
-            .h(px(62.))
-            .mx_4()
-            .px_2()
+            .id(ElementId::Name(group.clone()))
+            .group(group.clone())
+            .h(px(61.))
+            .ml(px(14.))
+            .mr(px(10.))
+            .px(px(10.))
             .border_t_1()
             .border_color(palette.divider)
-            .rounded_md()
+            .rounded(px(8.))
             .flex()
             .items_center()
             .gap_3()
             .cursor_pointer()
-            .hover(|s| s.bg(palette.hover))
+            .hover(|s| s.bg(palette.chip).border_color(transparent_black()))
             .child(avatar_on(url, px(32.), Some(status), palette.chat))
             .child(
                 div()
@@ -303,18 +356,32 @@ impl FriendsView {
                     .child(
                         div()
                             .flex()
+                            .items_center()
                             .gap_1()
-                            .items_baseline()
+                            .line_height(px(20.))
                             .child(
                                 div()
                                     .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(palette.strong)
                                     .child(store.display_name(None, user)),
                             )
-                            .child(div().text_sm().text_color(palette.text_faint).child(tag)),
+                            .children(profile.and_then(super::guild_tag))
+                            // The username only shows on hover, as in Discord.
+                            .child(
+                                div()
+                                    .ml(px(1.))
+                                    .text_sm()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(palette.text)
+                                    .invisible()
+                                    .group_hover(group, |s| s.visible())
+                                    .child(tag),
+                            ),
                     )
                     .child(
                         div()
                             .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
                             .truncate()
                             .text_color(palette.text_muted)
                             .child(subtitle),
@@ -380,6 +447,7 @@ impl Render for FriendsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = palette();
         let store = &self.session.read(cx).store;
+        let query = self.search.read(cx).value().trim().to_lowercase();
         let mut rows: Vec<(Snowflake, RelationshipType, String)> = store
             .relationships
             .values()
@@ -399,42 +467,73 @@ impl Render for FriendsView {
                 };
                 include.then(|| (user, r.kind, store.display_name(None, user).to_lowercase()))
             })
+            .filter(|(user, _, name)| {
+                query.is_empty()
+                    || name.contains(&query)
+                    || store
+                        .user(*user)
+                        .is_some_and(|u| u.username.to_lowercase().contains(&query))
+            })
             .collect();
         rows.sort_by(|a, b| a.2.cmp(&b.2));
-        let pending = store
-            .relationships
-            .values()
-            .filter(|r| r.kind == RelationshipType::IncomingRequest)
-            .count();
+        let count = |kinds: &[RelationshipType]| {
+            store
+                .relationships
+                .values()
+                .filter(|r| kinds.contains(&r.kind))
+                .count()
+        };
+        let pending = count(&[RelationshipType::IncomingRequest]);
+        // Like Discord, the Pending and Blocked tabs only show when there's
+        // something on them (or you're on one).
+        let any_pending = count(&[
+            RelationshipType::IncomingRequest,
+            RelationshipType::OutgoingRequest,
+        ]) > 0
+            || self.tab == Tab::Pending;
+        let any_blocked = count(&[RelationshipType::Blocked]) > 0 || self.tab == Tab::Blocked;
 
         let heading = match self.tab {
-            Tab::Online => format!("ONLINE — {}", rows.len()),
-            Tab::All => format!("ALL FRIENDS — {}", rows.len()),
-            Tab::Pending => format!("PENDING — {}", rows.len()),
-            Tab::Blocked => format!("BLOCKED — {}", rows.len()),
+            Tab::Online => format!("Online — {}", rows.len()),
+            Tab::All => format!("All friends — {}", rows.len()),
+            Tab::Pending => format!("Pending — {}", rows.len()),
+            Tab::Blocked => format!("Blocked — {}", rows.len()),
             Tab::Add => String::new(),
         };
 
         let header = div()
             .flex_none()
-            .h(px(48.))
-            .px_4()
+            .h(px(49.))
+            .pl_4()
+            .pr_2()
             .flex()
             .items_center()
-            .gap_3()
             .border_b_1()
-            .border_color(palette.rail)
+            .border_color(palette.divider)
             .child(
-                Icon::new(IconName::Users)
-                    .size_5()
-                    .text_color(palette.text_faint),
+                div().size_8().flex().items_center().justify_center().child(
+                    Icon::new(IconName::Users)
+                        .size_5()
+                        .text_color(palette.text_faint),
+                ),
             )
-            .child(div().font_weight(FontWeight::SEMIBOLD).child("Friends"))
-            .child(div().w(px(1.)).h(px(24.)).bg(palette.divider))
+            .child(
+                div()
+                    .ml_1()
+                    .mr_2()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(palette.strong)
+                    .child("Friends"),
+            )
+            .child(div().mx_1().size_1().rounded_full().bg(palette.chip_strong))
             .child(self.render_tab(Tab::Online, "Online", 0, cx))
             .child(self.render_tab(Tab::All, "All", 0, cx))
-            .child(self.render_tab(Tab::Pending, "Pending", pending, cx))
-            .child(self.render_tab(Tab::Blocked, "Blocked", 0, cx))
+            .when(any_pending, |s| {
+                s.child(self.render_tab(Tab::Pending, "Pending", pending, cx))
+            })
+            .when(any_blocked, |s| {
+                s.child(self.render_tab(Tab::Blocked, "Blocked", 0, cx))
+            })
             .child(self.render_tab(Tab::Add, "Add Friend", 0, cx));
 
         let empty = match self.tab {
@@ -444,9 +543,29 @@ impl Render for FriendsView {
             Tab::Blocked => "You haven't blocked anyone.",
             Tab::Add => "",
         };
+        let search = div()
+            .flex_none()
+            .mt_4()
+            .ml_6()
+            .mr_5()
+            .h_10()
+            .px_2()
+            .flex()
+            .items_center()
+            .rounded(px(8.))
+            .bg(black().opacity(0.08))
+            .border_1()
+            .border_color(palette.text_faint.opacity(0.2))
+            .child(
+                Input::new(&self.search).appearance(false).large().prefix(
+                    Icon::new(IconName::Search)
+                        .size_5()
+                        .text_color(palette.text_subtle),
+                ),
+            );
         let body = if self.tab == Tab::Add {
             self.render_add(cx).into_any_element()
-        } else if rows.is_empty() {
+        } else if rows.is_empty() && query.is_empty() {
             div()
                 .flex_1()
                 .flex()
@@ -462,12 +581,13 @@ impl Render for FriendsView {
                 .overflow_y_scroll()
                 .child(
                     div()
-                        .px_6()
-                        .pt_4()
-                        .pb_2()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(palette.text_muted)
+                        .ml_6()
+                        .mr_5()
+                        .my_4()
+                        .text_sm()
+                        .line_height(px(18.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(palette.text)
                         .child(heading),
                 )
                 .children(
@@ -488,7 +608,15 @@ impl Render for FriendsView {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .child(div().flex_1().min_w_0().flex().flex_col().child(body))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .when(self.tab != Tab::Add, |s| s.child(search))
+                            .child(body),
+                    )
                     .child(self.render_active_now(cx)),
             )
     }
@@ -555,29 +683,48 @@ impl FriendsView {
             .map_or(0, |d| d.as_millis() as u64);
         div()
             .id("active-now")
-            .w(px(340.))
+            .w(px(360.))
             .flex_none()
             .h_full()
             .overflow_y_scroll()
             .border_l_1()
-            .border_color(palette.divider)
-            .p_4()
+            .border_color(palette.rail)
+            .pt(px(14.))
+            .pl(px(16.))
+            .pr_4()
+            .pb_4()
             .flex()
             .flex_col()
-            .gap_3()
-            .child(div().text_lg().font_weight(FontWeight::BOLD).child("Active Now"))
+            .gap_2()
+            .child(
+                div()
+                    .mb(px(1.))
+                    .text_xl()
+                    .line_height(px(24.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(palette.strong)
+                    .child("Active Now"),
+            )
             .when(doing.is_empty(), |s| {
                 s.child(
                     div()
-                        .pt_4()
+                        .p_4()
+                        .rounded(px(8.))
+                        .bg(palette.panel)
                         .flex()
                         .flex_col()
                         .items_center()
                         .gap_1()
                         .text_center()
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child("It's quiet for now..."))
-                        .child(div().text_sm().text_color(palette.text_muted).child(
-                            "When a friend starts an activity, like playing a game or hanging out in voice, it shows here.",
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(palette.strong)
+                                .child("It's quiet for now..."),
+                        )
+                        .child(div().text_sm().text_color(palette.text_subtle).child(
+                            "When a friend starts an activity—like playing a game or hanging \
+                             out on voice—we'll show it here!",
                         )),
                 )
             })
@@ -600,30 +747,45 @@ impl FriendsView {
                     .border_color(palette.divider)
                     .cursor_pointer()
                     .hover(|s| s.bg(palette.hover))
-                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(FriendsEvent::OpenProfile(user))))
+                    .on_click(
+                        cx.listener(move |_, _, _, cx| cx.emit(FriendsEvent::OpenProfile(user))),
+                    )
                     .context_menu({
                         let menu = self.menu.clone();
                         move |popup, window, cx| menu(popup, user, window, cx)
                     })
                     .flex()
                     .gap_3()
-                    .child(
-                        img(d.avatar)
-                            .size(px(40.))
-                            .rounded_full()
-                            .flex_none(),
-                    )
+                    .child(img(d.avatar).size(px(40.)).rounded_full().flex_none())
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(d.name))
-                            .child(div().text_sm().text_color(palette.text_muted).truncate().child(d.what))
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .truncate()
+                                    .child(d.name),
+                            )
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(palette.text_muted)
+                                    .truncate()
+                                    .child(d.what),
+                            )
                             .children(d.detail.map(|detail| {
-                                div().text_xs().text_color(palette.text_faint).truncate().child(detail)
+                                div()
+                                    .text_xs()
+                                    .text_color(palette.text_faint)
+                                    .truncate()
+                                    .child(detail)
                             }))
                             .children(elapsed.map(|elapsed| {
-                                div().text_xs().text_color(palette.text_faint).child(elapsed)
+                                div()
+                                    .text_xs()
+                                    .text_color(palette.text_faint)
+                                    .child(elapsed)
                             })),
                     )
             }))

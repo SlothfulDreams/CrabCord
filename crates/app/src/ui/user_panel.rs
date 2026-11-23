@@ -3,6 +3,7 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::{Mutex, OnceLock};
 
 use crabcord_api::models::{ActivityType, Status};
 use crabcord_api::proto::CustomStatus;
@@ -40,6 +41,97 @@ fn icon_button(id: &'static str, icon: IconName, color: Hsla, hover_color: Hsla)
         .child(Icon::new(icon).size_5())
 }
 
+/// The audio devices, listed once in the background (listing can block) for
+/// the mute and deafen buttons' device menus.
+fn audio_devices() -> (Vec<String>, Vec<String>) {
+    static DEVICES: OnceLock<Mutex<(Vec<String>, Vec<String>)>> = OnceLock::new();
+    let devices = DEVICES.get_or_init(|| {
+        std::thread::spawn(|| {
+            let listed = (
+                crabcord_voice::audio::input_devices(),
+                crabcord_voice::audio::output_devices(),
+            );
+            if let Some(devices) = DEVICES.get()
+                && let Ok(mut devices) = devices.lock()
+            {
+                *devices = listed;
+            }
+        });
+        Mutex::new((Vec::new(), Vec::new()))
+    });
+    devices.lock().map_or_default(|d| d.clone())
+}
+
+/// The chevron beside mute or deafen: picks the input or output device.
+fn device_menu(id: &'static str, output: bool, active: bool) -> impl IntoElement {
+    let palette = palette();
+    // The text variant has no padding, which would squeeze the chevron out
+    // of a button this narrow.
+    let button = Button::new(id)
+        .text()
+        .w_4()
+        .h_8()
+        .child(
+            Icon::new(IconName::ChevronDown)
+                .size_4()
+                .flex_none()
+                .text_color(if active {
+                    palette.danger
+                } else {
+                    palette.text_subtle
+                }),
+        )
+        .dropdown_menu_with_anchor(Anchor::BottomLeft, move |mut menu, _, cx| {
+            let (inputs, outputs) = audio_devices();
+            let devices = if output { outputs } else { inputs };
+            let settings = AppSettings::get(cx);
+            let selected = if output {
+                settings.output_device.clone()
+            } else {
+                settings.input_device.clone()
+            };
+            menu = menu.label(if output {
+                "OUTPUT DEVICE"
+            } else {
+                "INPUT DEVICE"
+            });
+            let options = std::iter::once(("Default".to_owned(), None))
+                .chain(devices.into_iter().map(|d| (d.clone(), Some(d))));
+            for (label, value) in options {
+                let checked = value == selected;
+                menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
+                    move |_, _, cx| {
+                        let value = value.clone();
+                        AppSettings::update(cx, move |s| {
+                            if output {
+                                s.output_device = value;
+                            } else {
+                                s.input_device = value;
+                            }
+                        });
+                    },
+                ));
+            }
+            menu
+        });
+    div()
+        .flex_none()
+        .rounded_r(px(8.))
+        .when(active, |s| s.bg(palette.chip))
+        .hover(|s| s.bg(palette.chip))
+        .child(button)
+}
+
+/// What Discord calls each status, under your name.
+fn status_label(status: Status) -> &'static str {
+    match status {
+        Status::Online => "Online",
+        Status::Idle => "Idle",
+        Status::Dnd => "Do Not Disturb",
+        _ => "Invisible",
+    }
+}
+
 /// The status and custom status text the panel shows for the user.
 pub fn my_status(state: &Session) -> (Status, Option<String>) {
     let store = &state.store;
@@ -75,11 +167,17 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
     let (status, custom_text) = my_status(state);
 
     let menu_session = session.clone();
+    // Under the name: the custom status, or else the status; the username
+    // while hovered.
+    let subtext = custom_text.unwrap_or_else(|| status_label(status).to_owned());
     let status_button = Button::new("status-menu")
         .ghost()
+        .h(px(42.))
         .px_1()
+        .rounded(px(4.))
         .child(
             div()
+                .group("user-panel-name")
                 .flex()
                 .items_center()
                 .gap_2()
@@ -87,20 +185,21 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
                     user.avatar_url(80),
                     px(32.),
                     Some(status),
-                    palette.sidebar,
+                    palette.panel,
                     user.avatar_decoration_data.as_ref(),
                 ))
                 .child(
                     div()
-                        .w(px(132.))
+                        .w(px(72.))
                         .flex()
                         .flex_col()
                         .items_start()
                         .child(
                             div()
                                 .w_full()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .line_height(px(18.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(palette.strong)
                                 .truncate()
                                 .child(user.display_name().to_owned()),
                         )
@@ -108,9 +207,23 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
                             div()
                                 .w_full()
                                 .text_xs()
-                                .text_color(palette.text_faint)
+                                .line_height(px(13.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(palette.text_subtle)
                                 .truncate()
-                                .child(custom_text.unwrap_or_else(|| user.tag())),
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .group_hover("user-panel-name", |s| s.hidden())
+                                        .child(subtext),
+                                )
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .hidden()
+                                        .group_hover("user-panel-name", |s| s.block())
+                                        .child(user.tag()),
+                                ),
                         ),
                 ),
         )
@@ -174,9 +287,14 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
         let color = if active {
             palette.danger
         } else {
-            palette.text_muted
+            palette.text_subtle
         };
-        icon_button(id, icon, color, color)
+        // Discord pairs mute and deafen with a device menu, and tints the
+        // pair while it's on.
+        icon_button(id, icon, color, if active { color } else { palette.strong })
+            .rounded_l(px(8.))
+            .rounded_r(px(0.))
+            .when(active, |s| s.bg(palette.chip))
             .tooltip(tip(label))
             .on_click(move |_, _, cx| session.update(cx, action))
     };
@@ -203,23 +321,37 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
         Session::toggle_deafen,
     );
 
+    let pair = |button: Stateful<Div>, menu: AnyElement| {
+        div().flex().gap(px(1.)).child(button).child(menu)
+    };
     let strip = div()
         .flex_none()
         .h(px(56.))
-        .px_2()
+        .pl(px(11.))
+        .pr(px(11.))
         .flex()
         .items_center()
         .child(status_button)
         .child(div().flex_1())
-        .child(mute_button)
-        .child(deafen_button)
+        .child(pair(
+            mute_button,
+            device_menu("input-devices", false, muted).into_any_element(),
+        ))
+        .child(
+            pair(
+                deafen_button,
+                device_menu("output-devices", true, deafened).into_any_element(),
+            )
+            .ml_2(),
+        )
         .child(
             icon_button(
                 "open-settings",
                 IconName::Settings,
-                palette.text_muted,
-                palette.text,
+                palette.text_subtle,
+                palette.strong,
             )
+            .ml_2()
             .tooltip(tip("User Settings"))
             .on_click(|_, window, cx| {
                 window.dispatch_action(Box::new(crate::actions::OpenSettings), cx);
@@ -231,9 +363,9 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
         .m_2()
         .flex()
         .flex_col()
-        .rounded_lg()
+        .rounded(px(8.))
         .border_1()
-        .border_color(palette.divider)
+        .border_color(palette.chip.opacity(0.33))
         .bg(palette.panel)
         .overflow_hidden()
         .children(render_voice_panel(session, cx))

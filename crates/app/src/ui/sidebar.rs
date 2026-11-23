@@ -720,18 +720,20 @@ pub fn render_dm_sidebar(
         div()
             .id("find-conversation")
             .w_full()
-            .h(px(28.))
-            .px_2()
+            .h_8()
             .flex()
             .items_center()
-            .rounded_md()
-            .bg(palette.chat)
+            .justify_center()
+            .rounded(px(8.))
+            .bg(palette.hover)
             .border_1()
-            .border_color(palette.divider)
+            .border_color(palette.chip.opacity(0.33))
             .text_sm()
-            .text_color(palette.text_faint)
+            .line_height(px(18.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(palette.text)
             .cursor_pointer()
-            .hover(|s| s.text_color(palette.text_muted))
+            .hover(|s| s.bg(palette.selected))
             .child("Find or start a conversation")
             .on_click(|_, window, cx| {
                 window.dispatch_action(Box::new(crate::actions::ToggleQuickSwitcher), cx);
@@ -743,33 +745,64 @@ pub fn render_dm_sidebar(
         .values()
         .filter(|r| r.kind == crabcord_api::models::RelationshipType::IncomingRequest)
         .count() as u32;
-    let friends_row = div()
-        .id("friends-entry")
-        .h(px(42.))
-        .px_2()
-        .rounded_md()
-        .flex()
-        .items_center()
-        .gap_3()
-        .cursor_pointer()
-        .text_color(if friends_selected {
-            palette.text
-        } else {
-            palette.text_muted
-        })
-        .when(friends_selected, |s| s.bg(palette.selected))
-        .when(!friends_selected, |s| {
-            s.hover(|s| s.bg(palette.hover).text_color(palette.text))
-        })
-        .child(Icon::new(IconName::Users).size_5())
-        .child(
-            div()
-                .flex_1()
-                .font_weight(FontWeight::MEDIUM)
-                .child("Friends"),
-        )
-        .when(pending > 0, |s| s.child(mention_badge(pending)))
-        .on_click(move |_, window, cx| on_friends(window, cx));
+    // Discord's links above the conversations: Friends, then its store
+    // pages, which open in the browser.
+    let nav_row = |id: &'static str, icon: IconName, label: &'static str, selected: bool| {
+        div()
+            .id(id)
+            .h(px(38.))
+            .my(px(1.))
+            .pl_2()
+            .pr_4()
+            .rounded(px(8.))
+            .flex()
+            .items_center()
+            .gap_3()
+            .cursor_pointer()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(if selected {
+                palette.text
+            } else {
+                palette.text_muted
+            })
+            .when(selected, |s| s.bg(palette.selected))
+            .when(!selected, |s| {
+                s.hover(|s| s.bg(palette.hover).text_color(palette.text))
+            })
+            .child(Icon::new(icon).size_5().flex_none())
+            .child(div().flex_1().child(label))
+    };
+    let friends_row = nav_row(
+        "friends-entry",
+        IconName::Users,
+        "Friends",
+        friends_selected,
+    )
+    .when(pending > 0, |s| s.child(mention_badge(pending)))
+    .on_click(move |_, window, cx| on_friends(window, cx));
+    let store_rows = [
+        (
+            "nitro-entry",
+            IconName::Gem,
+            "Nitro",
+            "https://discord.com/nitro",
+        ),
+        (
+            "shop-entry",
+            IconName::ShoppingBag,
+            "Shop",
+            "https://discord.com/shop",
+        ),
+        (
+            "quests-entry",
+            IconName::Trophy,
+            "Quests",
+            "https://discord.com/quest-home",
+        ),
+    ]
+    .map(|(id, icon, label, url)| {
+        nav_row(id, icon, label, false).on_click(move |_, _, cx| cx.open_url(url))
+    });
 
     let row = |channel: &Channel| {
         let id = channel.id;
@@ -778,20 +811,32 @@ pub fn render_dm_sidebar(
         let mentions = store.mention_count(id);
         let is_group = channel.kind == ChannelType::GroupDm;
         let (url, status) = private_channel_avatar(store, channel);
-        let subtitle = is_group.then(|| format!("{} Members", channel.recipient_ids.len() + 1));
+        let recipient = (!is_group)
+            .then(|| channel.recipient_ids.first().and_then(|u| store.user(*u)))
+            .flatten();
+        // Under the name: a group's size, or what the other person is up to.
+        let subtitle = if is_group {
+            Some(format!("{} Members", channel.recipient_ids.len() + 1))
+        } else if recipient.is_some_and(|u| u.system) {
+            Some("Official Discord Message".to_owned())
+        } else {
+            recipient.and_then(|u| super::members::activity_text(store, u.id))
+        };
+        let tags = recipient.map_or_default(|u| (super::guild_tag(u), super::author_tag(u)));
         let on_select = on_select.clone();
         div()
             .id(ElementId::Integer(id.0))
             .h(px(42.))
             .px_2()
             .my(px(1.))
-            .rounded_md()
+            .rounded(px(8.))
             .flex()
             .items_center()
             .gap_3()
             .cursor_pointer()
+            .font_weight(FontWeight::MEDIUM)
             .text_color(if is_selected || unread {
-                palette.text
+                palette.strong
             } else {
                 palette.text_muted
             })
@@ -808,14 +853,25 @@ pub fn render_dm_sidebar(
                     .flex_col()
                     .child(
                         div()
-                            .truncate()
-                            .when(unread, |s| s.font_weight(FontWeight::SEMIBOLD))
-                            .child(store.private_channel_name(channel)),
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .line_height(px(20.))
+                                    .child(store.private_channel_name(channel)),
+                            )
+                            .children(tags.0)
+                            .children(tags.1),
                     )
                     .when_some(subtitle, |s, subtitle| {
                         s.child(
                             div()
+                                .truncate()
                                 .text_xs()
+                                .line_height(px(16.))
                                 .text_color(palette.text_faint)
                                 .child(subtitle),
                         )
@@ -848,31 +904,33 @@ pub fn render_dm_sidebar(
             .px_2()
             .py_2()
             .child(friends_row)
+            .children(store_rows)
+            .child(div().mx_2().my_2().h(px(1.)).bg(palette.hover))
             .when(!request_rows.is_empty(), |s| {
-                s.child(
-                    div()
-                        .pt_4()
-                        .pb_1()
-                        .px_2()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(palette.text_faint)
-                        .child(format!("MESSAGE REQUESTS — {}", request_rows.len())),
-                )
+                s.child(dm_section_header(format!(
+                    "Message Requests — {}",
+                    request_rows.len()
+                )))
                 .children(request_rows)
             })
-            .child(
-                div()
-                    .pt_4()
-                    .pb_1()
-                    .px_2()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(palette.text_faint)
-                    .child("DIRECT MESSAGES"),
-            )
+            .child(dm_section_header("Direct Messages".to_owned()))
             .children(rows),
     )
+}
+
+/// A heading in the DM list, in Discord's sentence case.
+fn dm_section_header(label: String) -> Div {
+    let palette = palette();
+    div()
+        .pt_2()
+        .pb_1()
+        .pl_2()
+        .text_sm()
+        .line_height(px(18.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(palette.text_faint)
+        .hover(|s| s.text_color(palette.text))
+        .child(label)
 }
 
 fn dm_statuses(store: &Store) -> Vec<Status> {
