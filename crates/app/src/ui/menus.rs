@@ -195,6 +195,21 @@ fn thread_items(
     menu
 }
 
+/// Where a server's invites go: the first channel you can invite people
+/// into, if any.
+pub fn invite_channel(store: &crabcord_store::Store, guild: Snowflake) -> Option<Snowflake> {
+    store
+        .channel_groups(guild)
+        .iter()
+        .flat_map(|group| group.channels.iter())
+        .find(|c| {
+            store
+                .permissions_in(c.id)
+                .contains(Permissions::CREATE_INSTANT_INVITE)
+        })
+        .map(|c| c.id)
+}
+
 pub fn guild_menu(session: Entity<Session>) -> MenuFor {
     Rc::new(move |menu, guild_id, _, cx| {
         let store = &session.read(cx).store;
@@ -276,18 +291,7 @@ pub fn guild_menu(session: Entity<Session>) -> MenuFor {
                     }),
                 );
         }
-        // Invites go to the first channel you can invite people into.
-        let invite_channel = store
-            .channel_groups(guild_id)
-            .iter()
-            .flat_map(|group| group.channels.iter())
-            .find(|c| {
-                store
-                    .permissions_in(c.id)
-                    .contains(Permissions::CREATE_INSTANT_INVITE)
-            })
-            .map(|c| c.id);
-        if let Some(channel) = invite_channel {
+        if let Some(channel) = invite_channel(store, guild_id) {
             let session = session.clone();
             menu = menu
                 .separator()

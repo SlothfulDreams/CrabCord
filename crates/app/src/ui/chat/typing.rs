@@ -116,6 +116,7 @@ impl Render for TypingIndicator {
         let text = typing_text(store, guild, &store.typing_users(self.channel));
         div()
             .h(px(24.))
+            .when(text.is_some(), |s| s.bg(palette.chat))
             .text_xs()
             .text_color(palette.text_muted)
             .flex()

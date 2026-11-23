@@ -143,7 +143,18 @@ impl ChatView {
                 .placeholder(placeholder)
         });
 
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
+        let search_placeholder = {
+            let store = &session.read(cx).store;
+            match store
+                .channels
+                .get(&channel)
+                .and_then(|c| store.guilds.get(&c.guild_id?))
+            {
+                Some(guild) => format!("Search {}", guild.properties.name),
+                None => "Search".to_owned(),
+            }
+        };
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(search_placeholder));
         let list = ListState::new(0, ListAlignment::Bottom, px(800.));
         list.set_follow_mode(FollowMode::Tail);
         let weak = cx.weak_entity();
@@ -442,11 +453,23 @@ impl Render for ChatView {
                             )
                             .children(self.render_present_bar(cx))
                             .child(
+                                // The typing line floats over the bottom of the
+                                // messages, so the composer sits 8px off the
+                                // window's edge as Discord's does.
                                 div()
                                     .flex_none()
-                                    .px_4()
-                                    .child(self.render_composer(cx))
-                                    .child(self.typing.clone()),
+                                    .relative()
+                                    .px_2()
+                                    .pb_2()
+                                    .child(
+                                        div()
+                                            .absolute()
+                                            .left_4()
+                                            .right_4()
+                                            .bottom_full()
+                                            .child(self.typing.clone()),
+                                    )
+                                    .child(self.render_composer(cx)),
                             ),
                     )
                     .children(self.aside.clone().map(|aside| {

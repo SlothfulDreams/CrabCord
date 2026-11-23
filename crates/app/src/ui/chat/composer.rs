@@ -9,8 +9,9 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::input::{self, Position};
 use gpui_kit::component::Icon;
 use gpui_kit::component::Sizable as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -507,12 +508,12 @@ impl ChatView {
         let permissions = self.store(cx).permissions_in(self.channel);
         if !permissions.contains(Permissions::SEND_MESSAGES) {
             return div()
-                .h(px(56.))
-                .rounded_lg()
+                .h(px(58.))
+                .rounded(px(8.))
                 .border_1()
-                .border_color(palette.divider)
+                .border_color(palette.chip.opacity(0.33))
                 .bg(palette.input)
-                .px_4()
+                .pl(px(15.))
                 .flex()
                 .items_center()
                 .text_color(palette.text_faint)
@@ -553,6 +554,7 @@ impl ChatView {
         });
         let textarea = Textarea::new(&self.composer)
             .appearance(false)
+            .large()
             .context_menu({
                 let this = cx.weak_entity();
                 move |mut menu, _, cx| {
@@ -617,34 +619,17 @@ impl ChatView {
             })
             .child(
                 div()
-                    .rounded_lg()
+                    .rounded(px(8.))
                     .border_1()
-                    .border_color(palette.divider)
+                    .border_color(palette.chip.opacity(0.33))
                     .bg(palette.input)
-                    .px_2()
-                    .py(px(6.))
+                    .min_h(px(58.))
+                    .pl(px(11.))
+                    .pr(px(12.))
+                    .py(px(10.))
                     .flex()
                     .items_start()
-                    .gap_1()
-                    .child(
-                        composer_button("attach", IconName::CirclePlus)
-                            .tooltip(tip("Upload a File"))
-                            .on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))),
-                    )
-                    .when(can_poll, |s| {
-                        s.child(
-                            composer_button("create-poll", IconName::ChartBar)
-                                .tooltip(tip("Create Poll"))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    super::message::poll::open_create_poll(
-                                        this.session.clone(),
-                                        this.channel,
-                                        window,
-                                        cx,
-                                    );
-                                })),
-                        )
-                    })
+                    .child(self.attach_menu(can_poll, can_record, cx))
                     .capture_action(Self::composer_key_listener::<input::MoveUp>(
                         ComposerKey::Up,
                         cx,
@@ -702,22 +687,13 @@ impl ChatView {
                             .relative()
                             .flex_1()
                             .min_w_0()
+                            .ml(px(20.))
+                            .mr_2()
                             .child(textarea)
                             .when(!self.misspelled.is_empty(), |s| {
                                 s.child(self.spelling_underlines())
                             }),
                     )
-                    .when(can_record, |s| {
-                        s.child(
-                            composer_button("record-voice", IconName::Mic)
-                                .tooltip(tip("Record a Voice Message"))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    let channel = this.channel;
-                                    this.session
-                                        .update(cx, |s, cx| s.start_recording(channel, cx));
-                                })),
-                        )
-                    })
                     .child(
                         composer_button("gif-button", IconName::ImagePlay)
                             .tooltip(tip("Open GIF Picker"))
@@ -727,13 +703,15 @@ impl ChatView {
                     )
                     .child(
                         composer_button("sticker-button", IconName::Sticker)
+                            .ml_2()
                             .tooltip(tip("Open Sticker Picker"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_media_picker(MediaTab::Stickers, window, cx);
                             })),
                     )
                     .child(
-                        composer_button("emoji-button", IconName::FaceSlightlySmilingPlus)
+                        composer_button("emoji-button", Icon::empty().path(crate::assets::SMILE))
+                            .ml_2()
                             .tooltip(tip("Select Emoji"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_picker(PickerTarget::Composer, window, cx);
@@ -741,6 +719,69 @@ impl ChatView {
                     ),
             )
             .into_any_element()
+    }
+
+    /// The plus at the composer's left: Discord's menu for adding files,
+    /// polls and (CrabCord's addition) voice messages.
+    fn attach_menu(
+        &self,
+        can_poll: bool,
+        can_record: bool,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let palette = palette();
+        let this = cx.weak_entity();
+        Button::new("attach")
+            .custom(
+                ButtonCustomVariant::new(cx)
+                    .foreground(palette.text_subtle)
+                    .hover(transparent_black())
+                    .active(transparent_black()),
+            )
+            .flex_none()
+            .size_8()
+            .rounded(px(8.))
+            // Flex-none, or the button's own padding squeezes the icon.
+            .child(Icon::new(IconName::Plus).size_5().flex_none())
+            .dropdown_menu(move |mut menu, _, _| {
+                let upload = this.clone();
+                menu = menu.item(
+                    PopupMenuItem::new("Upload a File").on_click(move |_, _, cx| {
+                        upload.update(cx, |this, cx| this.pick_files(cx)).ok();
+                    }),
+                );
+                if can_poll {
+                    let poll = this.clone();
+                    menu = menu.item(PopupMenuItem::new("Create Poll").on_click(
+                        move |_, window, cx| {
+                            poll.update(cx, |this, cx| {
+                                super::message::poll::open_create_poll(
+                                    this.session.clone(),
+                                    this.channel,
+                                    window,
+                                    cx,
+                                );
+                            })
+                            .ok();
+                        },
+                    ));
+                }
+                if can_record {
+                    let record = this.clone();
+                    menu = menu.item(PopupMenuItem::new("Record a Voice Message").on_click(
+                        move |_, _, cx| {
+                            record
+                                .update(cx, |this, cx| {
+                                    let channel = this.channel;
+                                    this.session
+                                        .update(cx, |s, cx| s.start_recording(channel, cx));
+                                })
+                                .ok();
+                        },
+                    ));
+                }
+                menu
+            })
     }
 
     /// The composer while a voice message records: a timer, and buttons to
@@ -814,17 +855,20 @@ fn reply_reference(channel: Snowflake, message: Snowflake) -> MessageReference {
 }
 
 /// The round icon buttons either side of the composer text area.
-fn composer_button(id: &'static str, icon: IconName) -> Stateful<Div> {
+fn composer_button(id: &'static str, icon: impl Into<Icon>) -> Stateful<Div> {
     let palette = palette();
     div()
         .id(id)
-        .mt(px(6.))
-        .p_1()
-        .rounded_full()
+        .flex_none()
+        .size_8()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(8.))
         .cursor_pointer()
-        .text_color(palette.text_muted)
-        .hover(|s| s.text_color(palette.text))
-        .child(Icon::new(icon).size_6())
+        .text_color(palette.text_subtle)
+        .hover(|s| s.text_color(palette.strong))
+        .child(Icon::new(icon).size_5())
 }
 
 /// Composer keys with chat-level meaning (completions, editing).

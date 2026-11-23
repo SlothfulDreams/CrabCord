@@ -117,14 +117,21 @@ pub struct Palette {
     /// Selected row background.
     pub selected: Hsla,
     pub text: Hsla,
+    /// Text that stands out from `text`: the open channel, unread ones,
+    /// names in headers.
+    pub strong: Hsla,
     pub text_muted: Hsla,
     /// Icons and other secondary controls.
     pub text_subtle: Hsla,
     pub text_faint: Hsla,
+    /// Muted channels in the channel list.
+    pub muted_channel: Hsla,
     pub accent: Hsla,
     pub mention_bg: Hsla,
     pub mention_text: Hsla,
     pub danger: Hsla,
+    /// Mention and unread-count badges.
+    pub badge: Hsla,
     pub online: Hsla,
     pub idle: Hsla,
     pub dnd: Hsla,
@@ -132,7 +139,16 @@ pub struct Palette {
     pub divider: Hsla,
     pub link: Hsla,
     pub unread_pill: Hsla,
+    /// Behind messages that mention you; translucent, so it tints whatever
+    /// is under it.
     pub highlight_bg: Hsla,
+    /// [`Self::highlight_bg`] under the pointer, which Discord lightens.
+    pub highlight_hover_bg: Hsla,
+    /// Discord's "mod subtle" wash: reactions and other chips, translucent
+    /// so they read on any background.
+    pub chip: Hsla,
+    /// A chip you've picked, like your own reaction.
+    pub chip_selected: Hsla,
 }
 
 impl Palette {
@@ -146,13 +162,16 @@ impl Palette {
         hover: hex(0x393a3f),
         selected: hex(0x414248),
         text: hex(0xf3f3f4),
+        strong: hex(0xffffff),
         text_muted: hex(0xabacb2),
         text_subtle: hex(0xc5c6ca),
         text_faint: hex(0x999aa1),
+        muted_channel: hex(0x4f505a),
         accent: hex(0x5865f2),
         mention_bg: hex(0x3b3f65),
         mention_text: hex(0xcdd7ff),
         danger: hex(0xda3e44),
+        badge: hex(0xd22d39),
         online: hex(0x3d9e60),
         idle: hex(0xfdb833),
         dnd: hex(0xda3e44),
@@ -160,7 +179,10 @@ impl Palette {
         divider: hex(0x3e3f45),
         link: hex(0x76aff6),
         unread_pill: hex(0xf3f3f4),
-        highlight_bg: hex(0x464038),
+        highlight_bg: hexa(0xf8a300, 0.08),
+        highlight_hover_bg: hexa(0xf8a300, 0.04),
+        chip: hexa(0x97979f, 0.12),
+        chip_selected: hexa(0x5865f2, 0.24),
     };
 }
 
@@ -175,13 +197,16 @@ impl Palette {
         hover: hex(0xe8e8ea),
         selected: hex(0xe1e1e3),
         text: hex(0x2e2e34),
+        strong: hex(0x000000),
         text_muted: hex(0x6c6d76),
         text_subtle: hex(0x595a63),
         text_faint: hex(0x666770),
+        muted_channel: hex(0xb4b5bb),
         accent: hex(0x5865f2),
         mention_bg: hex(0xd4d7f9),
         mention_text: hex(0x2e3c88),
         danger: hex(0xd6363f),
+        badge: hex(0xd22d39),
         online: hex(0x269153),
         idle: hex(0xbb7300),
         dnd: hex(0xd6363f),
@@ -189,7 +214,10 @@ impl Palette {
         divider: hex(0xe4e4e7),
         link: hex(0x006dd4),
         unread_pill: hex(0x2e2e34),
-        highlight_bg: hex(0xf5ede2),
+        highlight_bg: hexa(0xf8a300, 0.1),
+        highlight_hover_bg: hexa(0xf8a300, 0.06),
+        chip: hexa(0x5c5e66, 0.08),
+        chip_selected: hexa(0x5865f2, 0.16),
     };
 }
 
@@ -228,6 +256,13 @@ pub const fn hex(value: u32) -> Hsla {
         l,
         a: 1.0,
     }
+}
+
+/// `0xRRGGBB` at an opacity, usable in consts.
+pub const fn hexa(value: u32, alpha: f32) -> Hsla {
+    let mut color = hex(value);
+    color.a = alpha;
+    color
 }
 
 static LIGHT: AtomicBool = AtomicBool::new(false);

@@ -10,7 +10,11 @@ gpui_kit::assets::icon_assets!(
         Inbox,
         ExternalLink,
         Bell,
+        BellOff,
+        MessageSquareText,
+        SquareCheckBig,
         Calendar,
+        CircleQuestionMark,
         CirclePlus,
         Compass,
         Copy,
@@ -103,6 +107,7 @@ const FILLED: &[(&str, &[u8])] = &[
     filled!("send"),
     filled!("settings"),
     filled!("shield-check"),
+    filled!("smile"),
     filled!("sticker"),
     filled!("trash"),
     filled!("user-plus"),
@@ -111,6 +116,10 @@ const FILLED: &[(&str, &[u8])] = &[
     filled!("volume-2"),
     filled!("volume-x"),
 ];
+
+/// Discord's emoji button: a filled face with no Lucide counterpart, served
+/// from [`FILLED`] at this path.
+pub const SMILE: &str = "icons/smile.svg";
 
 /// The CrabCord glyph (the app icon without its tile), tinted like an icon.
 pub const LOGO: &str = "icons/crabcord.svg";

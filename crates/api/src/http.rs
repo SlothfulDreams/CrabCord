@@ -62,6 +62,22 @@ const NAVIGATION_HEADER_ORDER: &[&str] = &[
 ];
 
 /// The order Chrome sends headers in for an `<img>` from another site.
+const PAGE_ASSET_HEADER_ORDER: &[&str] = &[
+    "sec-ch-ua-platform",
+    "user-agent",
+    "sec-ch-ua",
+    "sec-ch-ua-mobile",
+    "accept",
+    "origin",
+    "sec-fetch-site",
+    "sec-fetch-mode",
+    "sec-fetch-dest",
+    "referer",
+    "accept-encoding",
+    "accept-language",
+    "priority",
+];
+
 const IMAGE_HEADER_ORDER: &[&str] = &[
     "sec-ch-ua-platform",
     "user-agent",
@@ -267,6 +283,41 @@ static MEDIA_CLIENT: LazyLock<wreq::Client> = LazyLock::new(media_client);
 /// Downloads a file from Discord's CDN, as the web app's media requests do.
 pub async fn fetch_media(url: &str) -> wreq::Result<Vec<u8>> {
     let response = MEDIA_CLIENT.get(url).send().await?.error_for_status()?;
+    Ok(response.bytes().await?.into())
+}
+
+/// What the web app's page loads from discord.com besides images.
+#[derive(Clone, Copy)]
+pub(crate) enum PageAsset {
+    Stylesheet,
+    Font,
+}
+
+/// Downloads one of discord.com's own stylesheets or fonts, with the
+/// headers its `<link>` and `@font-face` loads carry.
+pub(crate) async fn fetch_page_asset(url: &str, kind: PageAsset) -> wreq::Result<Vec<u8>> {
+    let mut headers = browser_headers();
+    let (accept, mode, dest) = match kind {
+        PageAsset::Stylesheet => ("text/css,*/*;q=0.1", "no-cors", "style"),
+        PageAsset::Font => ("*/*", "cors", "font"),
+    };
+    insert(&mut headers, "accept", accept);
+    if matches!(kind, PageAsset::Font) {
+        insert(&mut headers, "origin", "https://discord.com");
+    }
+    insert(&mut headers, "sec-fetch-site", "same-origin");
+    insert(&mut headers, "sec-fetch-mode", mode);
+    insert(&mut headers, "sec-fetch-dest", dest);
+    insert(&mut headers, "referer", "https://discord.com/app");
+    insert(&mut headers, "priority", "u=0");
+    let response = MEDIA_CLIENT
+        .get(url)
+        .default_headers(false)
+        .headers(headers)
+        .orig_headers(order(PAGE_ASSET_HEADER_ORDER))
+        .send()
+        .await?
+        .error_for_status()?;
     Ok(response.bytes().await?.into())
 }
 

@@ -132,7 +132,7 @@ fn guild_face(item: &RailItem, selected: bool, radius: Pixels, animate: bool) ->
             .bg(if selected {
                 palette.accent
             } else {
-                palette.input
+                palette.hover
             })
             .text_sm()
             .font_weight(FontWeight::SEMIBOLD)
@@ -148,10 +148,55 @@ struct RailState {
     mentions: u32,
 }
 
+impl RailState {
+    const fn new(radius: Pixels) -> Self {
+        Self {
+            selected: false,
+            radius,
+            unread: false,
+            mentions: 0,
+        }
+    }
+}
+
+/// Folders are a size up from servers: their 40px preview sits in a 4px
+/// border.
+const FOLDER_SIZE: f32 = 48.;
+
+/// The plain rounded square behind the home, add and discover buttons,
+/// turning blurple on hover like Discord's.
+fn rail_tile(selected: bool) -> Div {
+    let palette = palette();
+    div()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .map(|s| {
+            if selected {
+                s.bg(palette.accent).text_color(white())
+            } else {
+                s.bg(palette.hover).text_color(palette.text)
+            }
+        })
+        .group_hover(RAIL_GROUP, |s| s.bg(palette.accent).text_color(white()))
+}
+
 fn rail_button(
     id: impl Into<ElementId>,
     name: SharedString,
     state: RailState,
+    face: Div,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    sized_rail_button(id, name, state, ICON_SIZE, face, on_click)
+}
+
+fn sized_rail_button(
+    id: impl Into<ElementId>,
+    name: SharedString,
+    state: RailState,
+    size: f32,
     face: Div,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
@@ -181,7 +226,7 @@ fn rail_button(
                 div()
                     .absolute()
                     .left_0()
-                    .top(px(ICON_SIZE / 2.) - height / 2.)
+                    .top(px(size / 2.) - height / 2.)
                     .w(px(4.))
                     .h(height)
                     .rounded_r(px(4.))
@@ -191,7 +236,7 @@ fn rail_button(
         .child(
             div()
                 .relative()
-                .size(px(ICON_SIZE))
+                .size(px(size))
                 .child(
                     face.rounded(radius)
                         .overflow_hidden()
@@ -200,22 +245,25 @@ fn rail_button(
                 )
                 .when(mentions > 0, |this| {
                     this.child(
+                        // A 16px badge in a 2px ring of the rail's colour,
+                        // which cuts it out of the icon.
                         div()
                             .absolute()
-                            .right(-px(4.))
-                            .bottom(-px(4.))
+                            .right(-px(6.))
+                            .bottom(-px(6.))
                             .min_w(px(20.))
                             .h(px(20.))
-                            .px_1()
+                            .px(px(4.))
                             .rounded_full()
-                            .border_4()
+                            .border_2()
                             .border_color(palette.rail)
-                            .bg(palette.danger)
+                            .bg(palette.badge)
                             .flex()
                             .items_center()
                             .justify_center()
                             .text_xs()
-                            .font_weight(FontWeight::BOLD)
+                            .line_height(px(16.))
+                            .font_weight(FontWeight::SEMIBOLD)
                             .text_color(white())
                             .child(if mentions > 99 {
                                 "99+".to_owned()
@@ -309,23 +357,17 @@ impl RailView {
                 unread: false,
                 mentions: rail.home_mentions,
             },
-            div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(if selected.is_none() {
-                    palette.accent
-                } else {
-                    palette.input
-                })
-                .child(svg().path(crate::assets::LOGO).size(px(28.)).text_color(
-                    if selected.is_none() {
+            rail_tile(selected.is_none()).child(
+                svg()
+                    .path(crate::assets::LOGO)
+                    .size_6()
+                    .text_color(if selected.is_none() {
                         white()
                     } else {
                         palette.text
-                    },
-                )),
+                    })
+                    .group_hover(RAIL_GROUP, |s| s.text_color(white())),
+            ),
             {
                 let on_select = on_select.clone();
                 move |window, cx| on_select(None, window, cx)
@@ -403,8 +445,8 @@ impl RailView {
                     // Uncoloured folders get a neutral backing, which reads in
                     // both themes; tinting it with the accent turns pink in light.
                     let (closed_bg, open_bg) = match color {
-                        Some(_) => (folder_color.opacity(0.3), folder_color.opacity(0.15)),
-                        None => (palette.input, palette.input.opacity(0.6)),
+                        Some(_) => (folder_color.opacity(0.4), folder_color.opacity(0.2)),
+                        None => (palette.hover, palette.hover),
                     };
                     let is_expanded = expanded.contains(id);
                     let unread = items.iter().any(|i| i.unread);
@@ -429,40 +471,37 @@ impl RailView {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .bg(palette.input)
                             .child(
                                 Icon::new(IconName::Folder)
-                                    .size_6()
+                                    .size(px(18.))
                                     .text_color(folder_color),
                             )
                     } else {
                         // A 2×2 preview of the first four servers.
-                        div()
-                            .size_full()
-                            .p(px(6.))
-                            .bg(closed_bg)
-                            .flex()
-                            .flex_wrap()
-                            .gap(px(4.))
-                            .children(items.iter().take(4).map(|item| {
-                                guild_face(item, false, px(8.), false)
-                                    .size(px(16.))
-                                    .rounded_full()
-                                    .overflow_hidden()
-                                    .text_xs()
-                            }))
+                        div().size_full().p(px(4.)).bg(closed_bg).child(
+                            div().size_full().flex().flex_wrap().gap(px(2.)).children(
+                                items.iter().take(4).map(|item| {
+                                    guild_face(item, false, px(6.), false)
+                                        .size(px(19.))
+                                        .rounded(px(6.))
+                                        .overflow_hidden()
+                                        .text_xs()
+                                }),
+                            ),
+                        )
                     };
                     let label_for_drag = label.clone();
                     // Folders are always rounded squares, like Discord's.
-                    let header = rail_button(
+                    let header = sized_rail_button(
                         ElementId::Name(format!("folder-{folder_id}").into()),
                         label,
                         RailState {
                             selected: contains_selected && !is_expanded,
-                            radius: ICON_RADIUS,
+                            radius: px(16.),
                             unread: unread && !is_expanded,
                             mentions: if is_expanded { 0 } else { mentions },
                         },
+                        FOLDER_SIZE,
                         face,
                         move |window, cx| toggle(folder_id, window, cx),
                     )
@@ -488,16 +527,23 @@ impl RailView {
                     if is_expanded {
                         children.push(
                             div()
-                                .w(px(ICON_SIZE + 8.))
-                                .py_1()
+                                .w(px(FOLDER_SIZE))
+                                .pb_1()
                                 .rounded(px(16.))
                                 .bg(open_bg)
                                 .flex()
                                 .flex_col()
                                 .items_center()
-                                .gap_2()
                                 .child(header)
-                                .children(items.into_iter().map(&guild_button))
+                                .child(
+                                    div()
+                                        .pt_1()
+                                        .flex()
+                                        .flex_col()
+                                        .items_center()
+                                        .gap_2()
+                                        .children(items.into_iter().map(&guild_button)),
+                                )
                                 .into_any_element(),
                         );
                     } else {
@@ -514,7 +560,7 @@ impl RailView {
             .h_full()
             .bg(palette.rail)
             .overflow_y_scroll()
-            .py_3()
+            .pb_3()
             .flex()
             .flex_col()
             .items_center()
@@ -544,10 +590,11 @@ impl RailView {
             }))
             .child(
                 div()
+                    .flex_none()
                     .w(px(32.))
-                    .h(px(2.))
+                    .h(px(1.))
                     .rounded_full()
-                    .bg(palette.divider),
+                    .bg(palette.hover),
             )
             .children(children)
             .child({
@@ -555,19 +602,8 @@ impl RailView {
                 rail_button(
                     "add-server",
                     "Add a Server".into(),
-                    RailState {
-                        selected: false,
-                        radius: px(ICON_SIZE / 2.),
-                        unread: false,
-                        mentions: 0,
-                    },
-                    div()
-                        .size_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_color(palette.online)
-                        .child(Icon::new(IconName::Plus).size_6()),
+                    RailState::new(ICON_RADIUS),
+                    rail_tile(false).child(Icon::new(IconName::CirclePlus).size_5()),
                     move |window, cx| {
                         super::dialogs::add_server::open_add_server(session.clone(), window, cx);
                     },
@@ -578,19 +614,8 @@ impl RailView {
                 rail_button(
                     "discover",
                     "Discover".into(),
-                    RailState {
-                        selected: false,
-                        radius: px(ICON_SIZE / 2.),
-                        unread: false,
-                        mentions: 0,
-                    },
-                    div()
-                        .size_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_color(palette.online)
-                        .child(Icon::new(IconName::Compass).size_6()),
+                    RailState::new(ICON_RADIUS),
+                    rail_tile(false).child(Icon::new(IconName::Compass).size_5()),
                     move |window, cx| {
                         super::dialogs::discovery::open_discovery(session.clone(), window, cx);
                     },

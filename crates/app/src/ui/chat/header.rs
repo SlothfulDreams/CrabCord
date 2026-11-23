@@ -6,8 +6,9 @@ use crabcord_api::Snowflake;
 use crabcord_api::models::ChannelType;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Sizable as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::input::Input;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Icon, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -17,7 +18,7 @@ use crate::session::Session;
 use crate::theme::palette;
 use crate::ui::avatar::avatar_on;
 use crate::ui::markdown::{LinkTarget, MarkdownContext, render_markdown};
-use crate::ui::sidebar::channel_icon;
+use crate::ui::sidebar::channel_icon_in;
 use crate::ui::tip;
 
 impl ChatView {
@@ -41,22 +42,34 @@ impl ChatView {
         let (icon, title, topic) = match channel {
             Some(c) if c.kind.is_private() => (None, store.private_channel_name(c), None),
             Some(c) => (
-                Some(channel_icon(c.kind)),
+                Some(channel_icon_in(store, c)),
                 c.name.clone().unwrap_or_default(),
                 c.topic.clone(),
             ),
             None => (None, String::new(), None),
         };
         let topic_title = title.clone();
+        let guild_channel = channel
+            .filter(|c| c.guild_id.is_some() && !c.kind.is_thread())
+            .map(|c| (c.id, store.is_channel_muted(c)));
+        let threads: Vec<(Snowflake, String)> = guild_channel.map_or_default(|(id, _)| {
+            store
+                .threads_of(id)
+                .into_iter()
+                .map(|t| (t.id, t.name.clone().unwrap_or_default()))
+                .collect()
+        });
+        let members_shown = self.aside.is_some();
         div()
             .flex_none()
-            .h(px(48.))
-            .px_4()
+            .h(px(49.))
+            .pl_4()
+            .pr_2()
             .flex()
             .items_center()
             .gap_2()
             .border_b_1()
-            .border_color(palette.rail)
+            .border_color(palette.divider)
             .when_some(icon, |s, icon| {
                 s.child(Icon::new(icon).size_5().text_color(palette.text_faint))
             })
@@ -100,7 +113,8 @@ impl ChatView {
                     .id("chat-title")
                     .min_w_0()
                     .truncate()
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(palette.strong)
                     .child(title)
                     .when_some(dm_recipient, |s, user| {
                         s.cursor_pointer().on_click(
@@ -134,6 +148,85 @@ impl ChatView {
                     )
             })
             .child(div().flex_1())
+            .when_some(guild_channel, |s, (channel, muted)| {
+                let session = self.session.clone();
+                let open = threads.clone();
+                s.child(
+                    header_menu_button("threads", IconName::MessageSquareText, cx)
+                        .tooltip("Threads")
+                        .dropdown_menu(move |mut menu, _, _| {
+                            if open.is_empty() {
+                                return menu
+                                    .item(PopupMenuItem::new("No threads yet").disabled(true));
+                            }
+                            for (thread, name) in &open {
+                                let (thread, session) = (*thread, session.clone());
+                                menu = menu.item(PopupMenuItem::new(name.clone()).on_click(
+                                    move |_, _, cx| {
+                                        session.update(cx, |_, cx| {
+                                            cx.emit(crate::session::SessionEvent::OpenChannel(
+                                                thread,
+                                            ));
+                                        });
+                                    },
+                                ));
+                            }
+                            menu
+                        }),
+                )
+                .child({
+                    let session = self.session.clone();
+                    header_menu_button(
+                        "notifications",
+                        if muted {
+                            IconName::BellOff
+                        } else {
+                            IconName::Bell
+                        },
+                        cx,
+                    )
+                    .tooltip("Notification Settings")
+                    .dropdown_menu(move |menu, _, _| {
+                        let (mute_session, session) = (session.clone(), session.clone());
+                        menu.item(
+                            PopupMenuItem::new(if muted {
+                                "Unmute Channel"
+                            } else {
+                                "Mute Channel"
+                            })
+                            .on_click(move |_, _, cx| {
+                                mute_session.update(cx, |s, cx| {
+                                    s.set_channel_muted(channel, !muted, cx);
+                                });
+                            }),
+                        )
+                        .item(
+                            PopupMenuItem::new("Notification Settings").on_click(
+                                move |_, window, cx| {
+                                    let Some(guild) = session
+                                        .read(cx)
+                                        .store
+                                        .channels
+                                        .get(&channel)
+                                        .and_then(|c| c.guild_id)
+                                    else {
+                                        return;
+                                    };
+                                    crate::ui::dialogs::notifications::open_notification_settings(
+                                        session.clone(),
+                                        crate::ui::dialogs::notifications::Notifying::Channel {
+                                            guild,
+                                            channel,
+                                        },
+                                        window,
+                                        cx,
+                                    );
+                                },
+                            ),
+                        )
+                    })
+                })
+            })
             .when(channel.is_some_and(|c| c.kind.is_private()), |s| {
                 s.child(
                     header_button("call", IconName::Phone)
@@ -149,16 +242,40 @@ impl ChatView {
             .when(show_members_button, |s| {
                 s.child(
                     header_button("toggle-members", IconName::Users)
-                        .tooltip(tip("Member List"))
+                        .when(members_shown, |s| s.text_color(palette.strong))
+                        .tooltip(tip(if members_shown {
+                            "Hide Member List"
+                        } else {
+                            "Show Member List"
+                        }))
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ToggleMembers))),
                 )
             })
             .child(
                 div()
                     .flex_none()
-                    .w(px(220.))
-                    .ml_2()
-                    .child(Input::new(&self.search).small()),
+                    .w(px(244.))
+                    .h_8()
+                    .ml_1()
+                    .px_1p5()
+                    .flex()
+                    .items_center()
+                    .rounded(px(8.))
+                    .bg(black().opacity(0.08))
+                    .border_1()
+                    .border_color(palette.text_faint.opacity(0.2))
+                    .text_sm()
+                    .child(
+                        Input::new(&self.search)
+                            .appearance(false)
+                            .small()
+                            .text_sm()
+                            .suffix(
+                                Icon::new(IconName::Search)
+                                    .size_4()
+                                    .text_color(palette.text_subtle),
+                            ),
+                    ),
             )
     }
 
@@ -273,14 +390,34 @@ fn open_topic(
     });
 }
 
+/// One of the icons along the header's right side, like Discord's: no
+/// backing, brightening on hover.
 fn header_button(id: &'static str, icon: IconName) -> Stateful<Div> {
     let palette = palette();
     div()
         .id(id)
-        .p_1p5()
-        .rounded_md()
+        .flex_none()
+        .size_8()
+        .flex()
+        .items_center()
+        .justify_center()
         .cursor_pointer()
-        .text_color(palette.text_subtle)
-        .hover(|s| s.text_color(palette.text))
+        .text_color(palette.text_muted)
+        .hover(|s| s.text_color(palette.strong))
         .child(Icon::new(icon).size_5())
+}
+
+/// A [`header_button`] that opens a menu.
+fn header_menu_button(id: &'static str, icon: IconName, cx: &App) -> Button {
+    let palette = palette();
+    Button::new(id)
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .foreground(palette.text_muted)
+                .hover(transparent_black())
+                .active(transparent_black()),
+        )
+        .size_8()
+        // Flex-none, or the button's own padding squeezes the icon.
+        .child(Icon::new(icon).size_5().flex_none())
 }

@@ -404,8 +404,7 @@ impl Workspace {
                 }
                 ChatEvent::ToggleMembers => {
                     this.panel = None;
-                    this.show_members = !this.show_members;
-                    cx.notify();
+                    this.toggle_members(cx);
                 }
             },
         ));

@@ -506,6 +506,7 @@ impl AppSettings {
             flag.store(on, Ordering::Relaxed);
         }
         self.theme.apply(cx);
+        crate::web_font::apply(cx);
         // Everything is sized in rems, which follow the theme's font size.
         let zoom = self.zoom.clamp(0.5, 2.0);
         gpui_kit::component::Theme::global_mut(cx).font_size = gpui_kit::px(16.0 * zoom);

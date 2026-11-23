@@ -18,6 +18,7 @@ crabcord-rpc.workspace = true
 crabcord-store.workspace = true
 crabcord-voice.workspace = true
 dirs = "7.0.0"
+wuff = { version = "0.2.10", default-features = false, features = ["brotli"] }
 emojis = "0.9.1"
 futures = "0.3.34"
 gpui-kit.workspace = true

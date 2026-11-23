@@ -87,26 +87,43 @@ impl ChatView {
         // Compact messages each carry their time and author on one line.
         let compact = settings.compact;
         let grouped = grouped && !compact;
+        // The tint, mention bar and hover toolbar cover the whole message,
+        // the line it replies to included.
+        let decorate = |s: Div| {
+            s.relative()
+                .when(mentioned, |s| {
+                    s.bg(if hovered {
+                        palette.highlight_hover_bg
+                    } else {
+                        palette.highlight_bg
+                    })
+                    .border_l_2()
+                    .border_color(palette.idle)
+                })
+                .when(hovered && !mentioned, |s| s.bg(palette.chip))
+                .when(highlighted, |s| s.bg(palette.mention_bg.opacity(0.4)))
+                .when(hovered, |s| {
+                    s.child(self.render_toolbar(store, message, cx))
+                })
+        };
+        let replying = !grouped
+            && (message.referenced_message.is_some()
+                || message.kind == MessageType::Reply
+                || message
+                    .interaction_metadata
+                    .as_ref()
+                    .is_some_and(|i| i.get("user").is_some()));
         let row = div()
-            .relative()
             .w_full()
-            .px_4()
-            .py(px(2.))
+            .pl_4()
+            .pr_6()
+            .pt(if replying { px(0.) } else { px(2.) })
+            .pb(px(2.))
             .flex()
             .gap_4()
             .text_size(rems(settings.chat_font_size / 16.0))
-            .when(!grouped && !compact, |s| s.mt_4())
-            .when(compact, |s| s.gap_2())
-            .when(mentioned, |s| {
-                s.bg(palette.highlight_bg)
-                    .border_l_2()
-                    .border_color(palette.idle)
-            })
-            .when(highlighted, |s| s.bg(palette.mention_bg.opacity(0.4)))
-            .when(hovered, |s| {
-                s.bg(palette.hover.opacity(0.5))
-                    .child(self.render_toolbar(store, message, cx))
-            });
+            .line_height(relative(1.375))
+            .when(compact, |s| s.gap_2());
 
         if grouped {
             // Follow-ups show their time in the gutter on hover.
@@ -117,7 +134,7 @@ impl ChatView {
                     .format(crate::settings::time_format(false))
                     .to_string()
             });
-            return row
+            return decorate(row)
                 .child(
                     div()
                         .w(px(40.))
@@ -151,7 +168,7 @@ impl ChatView {
                 .format(crate::settings::time_format(false))
                 .to_string();
             let header = self.render_author_header(store, message, guild, cx);
-            return div()
+            return decorate(div())
                 .w_full()
                 .flex()
                 .flex_col()
@@ -174,6 +191,7 @@ impl ChatView {
         let avatar_button = div()
             .id(ElementId::Name(format!("avatar-{}", message.id).into()))
             .flex_none()
+            .mt(px(2.))
             .cursor_pointer()
             .child(crate::ui::avatar::decorated_avatar(
                 // Animated avatars play while the message is hovered.
@@ -191,8 +209,9 @@ impl ChatView {
             .context_menu(self.author_menu(author_id, guild, cx));
         let header = self.render_author_header(store, message, guild, cx);
 
-        div()
+        decorate(div())
             .w_full()
+            .mt(px(17.))
             .flex()
             .flex_col()
             .when_some(reply, |s, reply| s.child(reply))
@@ -262,7 +281,7 @@ impl ChatView {
             .child(
                 div()
                     .id(ElementId::Name(format!("name-{}", message.id).into()))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(name_color)
                     .cursor_pointer()
                     .hover(|s| s.underline())
@@ -286,6 +305,7 @@ impl ChatView {
                     div()
                         .id(ElementId::Name(format!("time-{}", message.id).into()))
                         .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(palette.text_faint)
                         .tooltip(move |window, cx| {
                             component::tooltip::Tooltip::new(full.clone()).build(window, cx)
@@ -554,7 +574,48 @@ impl ChatView {
                     }),
             )
             .when(!message.reactions.is_empty(), |s| {
-                s.child(div().flex().flex_wrap().gap_1().children(reactions))
+                let can_react = store
+                    .permissions_in(channel)
+                    .contains(Permissions::ADD_REACTIONS);
+                let message_id = message.id;
+                s.child(
+                    div()
+                        .pt(px(2.))
+                        .flex()
+                        .flex_wrap()
+                        .gap_1()
+                        .children(reactions)
+                        .when(can_react, |s| {
+                            s.child(
+                                div()
+                                    .id(ElementId::Name(
+                                        format!("add-reaction-{message_id}").into(),
+                                    ))
+                                    .h(px(30.))
+                                    .px(px(7.))
+                                    .rounded(px(8.))
+                                    .flex()
+                                    .items_center()
+                                    .bg(palette.chip)
+                                    .border_1()
+                                    .border_color(transparent_black())
+                                    .hover(|s| s.border_color(palette.text_faint.opacity(0.4)))
+                                    .cursor_pointer()
+                                    .text_color(palette.text_subtle)
+                                    .child(
+                                        Icon::new(IconName::FaceSlightlySmilingPlus).size(px(18.)),
+                                    )
+                                    .tooltip(tip("Add Reaction"))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.open_picker(
+                                            PickerTarget::React(message_id),
+                                            window,
+                                            cx,
+                                        );
+                                    })),
+                            )
+                        }),
+                )
             })
     }
 
@@ -570,7 +631,6 @@ impl ChatView {
         let id = message.id;
         let own = message.author.id == store.my_id();
         let permissions = store.permissions_in(channel);
-        let can_delete = own || permissions.contains(Permissions::MANAGE_MESSAGES);
         let can_react = permissions.contains(Permissions::ADD_REACTIONS);
         let can_reply =
             permissions.contains(Permissions::SEND_MESSAGES) && message.kind.is_regular();
@@ -579,43 +639,34 @@ impl ChatView {
         let button = |name: &'static str, icon: IconName| {
             div()
                 .id(ElementId::Name(format!("{name}-{id}").into()))
-                .size(px(32.))
+                .size(px(28.))
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded_sm()
+                .rounded(px(6.))
                 .cursor_pointer()
-                .text_color(palette.text_muted)
-                .hover(|s| s.bg(palette.hover).text_color(palette.text))
+                .text_color(palette.text_subtle)
+                .hover(|s| s.bg(palette.chip).text_color(palette.strong))
                 .child(Icon::new(icon).size_5())
         };
 
         div()
             .absolute()
-            .top(-px(14.))
-            .right_4()
+            .top(-px(16.))
+            .right(px(14.))
             .flex()
-            .gap_0p5()
             .p_0p5()
-            .rounded_md()
-            .bg(palette.sidebar)
+            .rounded(px(8.))
+            .bg(palette.input)
             .border_1()
-            .border_color(palette.divider)
+            .border_color(palette.chip)
+            .shadow_md()
             .when(can_react, |s| {
                 s.child(
                     button("react", IconName::FaceSlightlySmilingPlus)
                         .tooltip(tip("Add Reaction"))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.open_picker(PickerTarget::React(id), window, cx);
-                        })),
-                )
-            })
-            .when(can_reply, |s| {
-                s.child(
-                    button("reply", IconName::Reply)
-                        .tooltip(tip("Reply"))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.start_reply(id, window, cx);
                         })),
                 )
             })
@@ -628,12 +679,22 @@ impl ChatView {
                         })),
                 )
             })
-            .when(can_delete, |s| {
+            .when(can_reply, |s| {
                 s.child(
-                    button("delete", IconName::Trash)
-                        .tooltip(tip("Delete"))
+                    button("reply", IconName::Reply)
+                        .tooltip(tip("Reply"))
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            this.confirm_delete(id, window, cx);
+                            this.start_reply(id, window, cx);
+                        })),
+                )
+            })
+            .when(message.kind.is_regular(), |s| {
+                s.child(
+                    button("forward", IconName::Forward)
+                        .tooltip(tip("Forward"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            let (session, channel) = (this.session.clone(), this.channel);
+                            forward::open_forward(session, channel, id, window, cx);
                         })),
                 )
             })
@@ -641,6 +702,9 @@ impl ChatView {
             .child(
                 Button::new(SharedString::from(format!("more-{id}")))
                     .ghost()
+                    .size(px(28.))
+                    .rounded(px(6.))
+                    .text_color(palette.text_subtle)
                     .icon(Icon::new(IconName::Ellipsis).size_5())
                     .tooltip("More")
                     .dropdown_menu_with_anchor(Anchor::TopRight, self.message_menu(id, cx)),
@@ -667,7 +731,7 @@ impl ChatView {
             .filter(|_| crate::settings::role_colors())
             .and_then(|g| store.member_color(g, reply.author.id))
             .map_or(palette.text, crate::theme::hex);
-        let text = crabcord_markdown::plain_text(&reply.content);
+        let text = crabcord_markdown::plain_text(&named_mentions(store, guild, &reply.content));
         let snippet: String = text
             .lines()
             .next()
@@ -678,15 +742,21 @@ impl ChatView {
         reply_line()
             .id(ElementId::Name(format!("reply-{target}").into()))
             .cursor_pointer()
-            .hover(|s| s.text_color(palette.text))
             .child(avatar(reply.author.avatar_url(80), px(16.), None))
             .child(
                 div()
-                    .text_color(name_color)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(store.author_name(reply)),
+                    .flex_none()
+                    .text_color(name_color.opacity(0.64))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(format!("@{}", store.author_name(reply))),
             )
-            .child(div().truncate().child(snippet))
+            .child(
+                div()
+                    .truncate()
+                    .text_color(palette.text)
+                    .hover(|s| s.text_color(palette.strong))
+                    .child(snippet),
+            )
             .on_click(cx.listener(move |this, _, _, cx| this.jump_to(channel, target, cx)))
     }
 
@@ -720,29 +790,73 @@ impl ChatView {
 
 /// The line above a message that quotes what it replies to, with the spine
 /// linking it to the avatar below.
+/// `content` with user, role and channel mentions written out by name, so
+/// a one-line preview reads as Discord's does.
+fn named_mentions(store: &Store, guild: Option<Snowflake>, content: &str) -> String {
+    let mut out = String::with_capacity(content.len());
+    let mut rest = content;
+    while let Some(start) = rest.find('<') {
+        out.push_str(&rest[..start]);
+        let tail = &rest[start..];
+        let Some(end) = tail.find('>') else {
+            out.push_str(tail);
+            return out;
+        };
+        let inner = &tail[1..end];
+        let named = if let Some(id) = inner.strip_prefix("@&") {
+            id.parse().ok().map(Snowflake).and_then(|role| {
+                let guild = store.guilds.get(&guild?)?;
+                Some(format!("@{}", guild.roles.get(&role)?.name))
+            })
+        } else if let Some(id) = inner.strip_prefix('@') {
+            id.trim_start_matches('!')
+                .parse()
+                .ok()
+                .map(|id| format!("@{}", store.display_name(guild, Snowflake(id))))
+        } else if let Some(id) = inner.strip_prefix('#') {
+            id.parse().ok().and_then(|id| {
+                let name = store.channels.get(&Snowflake(id))?.name.clone()?;
+                Some(format!("#{name}"))
+            })
+        } else {
+            None
+        };
+        match named {
+            Some(named) => out.push_str(&named),
+            None => out.push_str(&tail[..=end]),
+        }
+        rest = &tail[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
 fn reply_line() -> Div {
     let palette = palette();
     div()
         .relative()
-        .mt_4()
+        .pt(px(2.))
+        .mb_1()
         .pl(px(72.))
-        .pr_4()
+        .pr_6()
+        .h(px(20.))
         .flex()
         .items_center()
         .gap_1()
         .text_sm()
+        .line_height(px(18.))
         .text_color(palette.text_muted)
         .child(
             div()
                 .absolute()
-                .left(px(36.))
+                .left(px(35.))
                 .top(px(10.))
-                .w(px(30.))
-                .h(px(14.))
+                .w(px(33.))
+                .h(px(12.))
                 .border_l_2()
                 .border_t_2()
                 .rounded_tl(px(6.))
-                .border_color(palette.text_faint.opacity(0.5)),
+                .border_color(palette.text_faint.opacity(0.4)),
         )
 }
 
@@ -872,36 +986,53 @@ fn render_reaction(reaction: &Reaction, burst: bool, count: u32) -> Div {
         .map_or(palette.accent, crate::theme::hex);
     let emoji: AnyElement = match reaction.emoji.url(64) {
         Some(url) => crate::ui::media::media(url)
-            .size(px(16.))
+            .size(px(20.))
             .into_any_element(),
         None => div()
+            .h(px(20.))
+            .flex()
+            .items_center()
             .font_family(EMOJI_FONT)
+            .text_size(px(18.))
+            .line_height(px(20.))
             .child(reaction.emoji.name.clone().unwrap_or_default())
             .into_any_element(),
     };
     div()
-        .h(px(24.))
-        .px_1p5()
-        .rounded_md()
+        .h(px(30.))
+        .px(px(7.))
+        .rounded(px(8.))
         .flex()
         .items_center()
-        .gap_1()
+        .gap(px(6.))
         .bg(if mine {
-            palette.mention_bg
+            palette.chip_selected
         } else {
-            palette.input
+            palette.chip
         })
         .border_1()
         .border_color(match (burst, mine) {
             (true, _) => glow,
-            (false, true) => palette.mention_text.opacity(0.5),
-            (false, false) => palette.input,
+            (false, true) => palette.accent,
+            (false, false) => transparent_black(),
         })
-        .text_sm()
+        .hover(|s| {
+            s.border_color(match (burst, mine) {
+                (true, _) => glow,
+                (false, true) => palette.accent,
+                (false, false) => palette.text_faint.opacity(0.4),
+            })
+        })
         .child(emoji)
         .child(
             div()
-                .text_color(palette.text_muted)
+                .font_weight(FontWeight::SEMIBOLD)
+                .line_height(px(16.))
+                .text_color(if mine {
+                    palette.mention_text
+                } else {
+                    palette.text_subtle
+                })
                 .child(count.to_string()),
         )
 }

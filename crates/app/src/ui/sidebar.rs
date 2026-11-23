@@ -8,7 +8,6 @@ use crabcord_api::models::{Channel, ChannelType, Status};
 use crabcord_store::Store;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
-use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::prelude::*;
@@ -27,6 +26,19 @@ pub type SelectChannel = std::rc::Rc<dyn Fn(Snowflake, &mut Window, &mut App)>;
 pub type OnClick = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
 pub type OnFriends = OnClick;
 
+/// A channel's icon, with the server's rules channel marked as Discord does.
+pub fn channel_icon_in(store: &Store, channel: &Channel) -> IconName {
+    let rules = channel
+        .guild_id
+        .and_then(|g| store.guilds.get(&g))
+        .and_then(|g| g.properties.rules_channel_id);
+    if rules == Some(channel.id) {
+        IconName::SquareCheckBig
+    } else {
+        channel_icon(channel.kind)
+    }
+}
+
 pub fn channel_icon(kind: ChannelType) -> IconName {
     match kind {
         ChannelType::GuildVoice => IconName::Volume2,
@@ -40,20 +52,22 @@ pub fn channel_icon(kind: ChannelType) -> IconName {
     }
 }
 
-/// The channel list column's width.
-pub const SIDEBAR_WIDTH: Pixels = px(240.);
+/// The channel list column's width, its left border included.
+pub const SIDEBAR_WIDTH: Pixels = px(236.);
 
-/// The strip above a channel list.
+/// The strip above a channel list, as tall as the chat's header so their
+/// bottom borders line up.
 fn sidebar_header(content: impl IntoElement) -> Div {
     let palette = palette();
     div()
         .flex_none()
-        .h(px(48.))
+        .h(px(49.))
         .px_2()
         .flex()
         .items_center()
+        .gap_1()
         .border_b_1()
-        .border_color(palette.rail)
+        .border_color(palette.hover)
         .child(content)
 }
 
@@ -94,6 +108,8 @@ pub struct ChannelListHandlers {
     pub arrange: Option<ArrangeChannels>,
     /// Shows the server's events.
     pub on_events: OnClick,
+    /// Invites people, when you may.
+    pub on_invite: Option<OnClick>,
 }
 
 /// Moves the dragged channel before the one it's dropped on.
@@ -115,23 +131,59 @@ pub fn render_guild_sidebar(
         voice_menu,
         arrange,
         on_events,
+        on_invite,
     } = handlers;
     let palette = palette();
     let Some(guild) = store.guilds.get(&guild_id) else {
         return div();
     };
+    let invite_width = if on_invite.is_some() { px(36.) } else { px(0.) };
     let header = sidebar_header(
         Button::new("guild-menu")
             .ghost()
-            .large()
+            .h(px(32.))
             // The dropdown wrapper doesn't stretch, so `w_full` can't
             // reach the sidebar's width; fill it explicitly.
-            .w(SIDEBAR_WIDTH - px(16.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .label(guild.properties.name.clone())
-            .dropdown_caret(true)
+            .w(SIDEBAR_WIDTH - px(17.) - invite_width)
+            .px_2()
+            .rounded(px(8.))
+            .justify_start()
+            .child(
+                div()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .text_color(palette.strong)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(guild.properties.name.clone()),
+                    )
+                    .child(Icon::new(IconName::ChevronDown).size_4().flex_none()),
+            )
             .dropdown_menu(move |popup, window, cx| guild_menu(popup, guild_id, window, cx)),
-    );
+    )
+    .when_some(on_invite, |s, on_invite| {
+        s.child(
+            div()
+                .id("invite-people")
+                .flex_none()
+                .size_8()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8.))
+                .cursor_pointer()
+                .text_color(palette.strong)
+                .hover(|s| s.bg(palette.hover))
+                .child(Icon::new(IconName::UserPlus).size_5())
+                .tooltip(super::tip("Invite to Server"))
+                .on_click(move |_, window, cx| on_invite(window, cx)),
+        )
+    });
 
     let mut rows: Vec<AnyElement> = Vec::new();
     if guild.events > 0 {
@@ -189,25 +241,35 @@ pub fn render_guild_sidebar(
                 div()
                     .id(ElementId::Integer(id.0))
                     .pt_4()
-                    .pb_1()
-                    .px_1()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(palette.text_faint)
-                    .hover(|s| s.text_color(palette.text_muted))
-                    .cursor_pointer()
+                    .pl_2()
+                    .pr_1()
                     .child(
-                        Icon::new(if is_collapsed {
-                            IconName::ChevronRight
-                        } else {
-                            IconName::ChevronDown
-                        })
-                        .size_3(),
+                        div()
+                            .h_6()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(palette.text_faint)
+                            .hover(|s| s.text_color(palette.strong))
+                            .cursor_pointer()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(category.name.clone().unwrap_or_default()),
+                            )
+                            .child(
+                                Icon::new(if is_collapsed {
+                                    IconName::ChevronRight
+                                } else {
+                                    IconName::ChevronDown
+                                })
+                                .size_3()
+                                .flex_none(),
+                            ),
                     )
-                    .child(category.name.clone().unwrap_or_default().to_uppercase())
                     .on_click(move |_, window, cx| toggle(id, window, cx))
                     .map(|s| arrangeable(s, id, category.name.clone(), arrange.as_ref()))
                     .context_menu({
@@ -393,6 +455,12 @@ impl Render for SidebarView {
                             super::dialogs::events::open_events(session.clone(), guild, window, cx);
                         })
                     },
+                    on_invite: super::menus::invite_channel(store, guild).map(|channel| {
+                        let session = self.session.clone();
+                        std::rc::Rc::new(move |_: &mut Window, cx: &mut App| {
+                            session.update(cx, |s, cx| s.invite_people(channel, cx));
+                        }) as OnClick
+                    }),
                     arrange: store
                         .guild_permissions(guild)
                         .contains(crabcord_api::Permissions::MANAGE_CHANNELS)
@@ -435,12 +503,14 @@ fn channel_row(
     let unread = !muted && !channel.kind.is_voice() && store.is_unread(id);
     let mentions = store.mention_count(id);
     let is_thread = channel.kind.is_thread();
-    let text_color = if is_selected || unread {
-        palette.text
+    let (text_color, icon_color) = if is_selected {
+        (palette.strong, palette.strong)
+    } else if unread {
+        (palette.strong, palette.text_subtle)
     } else if muted {
-        palette.text_faint
+        (palette.muted_channel, palette.muted_channel)
     } else {
-        palette.text_muted
+        (palette.text_faint, palette.text_faint)
     };
     let on_select = on_select.clone();
     div()
@@ -450,15 +520,16 @@ fn channel_row(
         .when(is_thread, |s| s.ml_6())
         .px_2()
         .my(px(1.))
-        .rounded_md()
+        .rounded(px(8.))
         .flex()
         .items_center()
-        .gap_1p5()
+        .gap_2()
         .cursor_pointer()
+        .font_weight(FontWeight::MEDIUM)
         .text_color(text_color)
         .when(is_selected, |s| s.bg(palette.selected))
         .when(!is_selected, |s| {
-            s.hover(|s| s.bg(palette.hover).text_color(palette.text))
+            s.hover(|s| s.bg(palette.hover).text_color(palette.strong))
         })
         .when(unread && !is_selected, |s| {
             s.child(
@@ -472,15 +543,15 @@ fn channel_row(
             )
         })
         .child(
-            Icon::new(channel_icon(channel.kind))
+            Icon::new(channel_icon_in(store, channel))
                 .size_5()
-                .text_color(palette.text_faint),
+                .flex_none()
+                .text_color(icon_color),
         )
         .child(
             div()
                 .flex_1()
                 .truncate()
-                .when(unread, |s| s.font_weight(FontWeight::SEMIBOLD))
                 .child(channel.name.clone().unwrap_or_default()),
         )
         .when(mentions > 0, |s| s.child(mention_badge(mentions)))

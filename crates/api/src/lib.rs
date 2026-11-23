@@ -13,6 +13,7 @@ pub mod proto;
 mod ratelimit;
 mod snowflake;
 pub mod threads;
+pub mod web_font;
 
 pub use client::*;
 pub use error::*;
