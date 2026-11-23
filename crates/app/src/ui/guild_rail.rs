@@ -416,8 +416,8 @@ impl RailView {
                         .unwrap_or_else(|| {
                             items
                                 .iter()
-                                .map(|i| i.name.to_string())
-                                .collect::<Vec<_>>()
+                                .map(|i| i.name.as_ref())
+                                .collect::<Vec<&str>>()
                                 .join(", ")
                         })
                         .into();

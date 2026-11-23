@@ -118,8 +118,8 @@ fn candidates(store: &Store, query: &str) -> Vec<Entry> {
         }
     }
     for guild in store.guilds_in_order() {
-        let guild_name = guild.properties.name.clone();
-        if let Some(score) = fuzzy_score(&guild_name, query) {
+        let guild_name = &guild.properties.name;
+        if let Some(score) = fuzzy_score(guild_name, query) {
             entries.push(Entry {
                 target: Target::Guild(guild.id()),
                 label: guild_name.clone(),
@@ -178,8 +178,8 @@ impl QuickSwitcher {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        let query = self.input.read(cx).value().trim().to_owned();
-        let query = query.trim_start_matches(['#', '@', '*']);
+        let value = self.input.read(cx).value();
+        let query = value.trim().trim_start_matches(['#', '@', '*']);
         self.entries = candidates(&self.session.read(cx).store, query);
         self.selected = 0;
         cx.notify();

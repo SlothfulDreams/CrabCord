@@ -334,7 +334,7 @@ impl Workspace {
                     .retain(|chat| store.channels.contains_key(&chat.read(cx).channel()));
                 let gone = self
                     .current_channel(cx)
-                    .is_some_and(|c| !self.session.read(cx).store.channels.contains_key(&c));
+                    .is_some_and(|c| !store.channels.contains_key(&c));
                 if gone {
                     self.chat = None;
                     self.forum = None;
@@ -633,8 +633,10 @@ impl Workspace {
         if key != "`" || AppSettings::get(cx).input_mode != crate::settings::InputMode::PushToTalk {
             return;
         }
-        let control = self.session.read(cx).voice_settings.control.clone();
-        control
+        self.session
+            .read(cx)
+            .voice_settings
+            .control
             .ptt_active
             .store(pressed, std::sync::atomic::Ordering::Relaxed);
         cx.stop_propagation();
@@ -725,8 +727,6 @@ impl Workspace {
         });
     }
 
-    /// Discord's top bar: where the user is, the inbox, and on Linux and
-    /// Windows the window controls.
     /// The card for a DM call ringing you, with Accept and Decline.
     fn render_incoming_call(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let palette = palette();
@@ -786,6 +786,8 @@ impl Workspace {
         )
     }
 
+    /// Discord's top bar: where the user is, the inbox, and on Linux and
+    /// Windows the window controls.
     fn render_title_bar(&self, place: String, cx: &Context<Self>) -> impl IntoElement {
         let palette = palette();
         TitleBar::new()
@@ -864,11 +866,14 @@ impl Workspace {
         cx.notify();
     }
 
+    fn on_friends_page(&self) -> bool {
+        self.showing_friends && self.selected_guild.is_none()
+    }
+
     /// The chat on screen: none while Friends or Settings covers it.
     fn shown_chat(&self) -> Option<&Entity<ChatView>> {
-        let on_friends_page = self.showing_friends && self.selected_guild.is_none();
         self.chat.as_ref().filter(|_| {
-            !on_friends_page && self.settings.is_none() && self.server_settings.is_none()
+            !self.on_friends_page() && self.settings.is_none() && self.server_settings.is_none()
         })
     }
 
@@ -1062,9 +1067,8 @@ impl Workspace {
 
 impl Workspace {
     fn sidebar_selection(&self, cx: &App) -> SidebarSelection {
-        let on_friends_page = self.showing_friends && self.selected_guild.is_none();
         // The last chat stays alive behind the Friends page; it isn't shown.
-        let selected_channel = self.current_channel(cx).filter(|_| !on_friends_page);
+        let selected_channel = self.current_channel(cx).filter(|_| !self.on_friends_page());
         let store = &self.session.read(cx).store;
         // A forum post isn't in the channel list; its forum is.
         let highlighted = selected_channel.map(|id| {
@@ -1088,8 +1092,7 @@ impl Workspace {
     fn member_source(&self, window: &Window, cx: &App) -> Option<MemberSource> {
         // Like Discord, give a narrow window's width to the chat.
         let fits = window.viewport_size().width >= px(MEMBER_LIST_MIN_WINDOW_WIDTH);
-        let on_friends_page = self.showing_friends && self.selected_guild.is_none();
-        if !self.show_members || !fits || on_friends_page || self.panel.is_some() {
+        if !self.show_members || !fits || self.on_friends_page() || self.panel.is_some() {
             return None;
         }
         let channel = self.current_channel(cx)?;
@@ -1118,9 +1121,9 @@ const MEMBER_LIST_MIN_WINDOW_WIDTH: f32 = 1100.;
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = palette();
-        let (selected_guild, expanded) = (self.selected_guild, self.expanded_folders.clone());
+        let (selected_guild, expanded) = (self.selected_guild, &self.expanded_folders);
         self.rail
-            .update(cx, |rail, cx| rail.sync(selected_guild, &expanded, cx));
+            .update(cx, |rail, cx| rail.sync(selected_guild, expanded, cx));
         // Only the chat on screen marks messages read.
         let shown = self.shown_chat().cloned();
         let member_source = self.member_source(window, cx);
@@ -1188,7 +1191,7 @@ impl Render for Workspace {
         window.set_window_title(&title);
 
         let reconnecting = session.connection == ConnectionState::Reconnecting;
-        let on_friends_page = self.showing_friends && self.selected_guild.is_none();
+        let on_friends_page = self.on_friends_page();
         let place = match self.selected_guild.and_then(|g| store.guilds.get(&g)) {
             Some(guild) => guild.properties.name.clone(),
             None if on_friends_page => "Friends".to_owned(),
@@ -1448,18 +1451,18 @@ impl Render for Workspace {
 }
 
 /// What an OAuth2 scope lets an app do, in words.
-fn scope_description(scope: &str) -> String {
+fn scope_description(scope: &str) -> &str {
     match scope {
-        "identify" => "Know your username, avatar and banner".into(),
-        "email" => "Know your email address".into(),
-        "guilds" => "Know what servers you're in".into(),
-        "guilds.members.read" => "Read your member details in servers".into(),
-        "connections" => "Know your linked accounts".into(),
-        "rpc.voice.read" => "Know who's talking in your calls".into(),
-        "rpc.activities.write" | "activities.write" => "Show what you're doing in it".into(),
-        "applications.commands" => "Use its commands".into(),
-        "relationships.read" => "Know who your friends are".into(),
-        other => other.to_owned(),
+        "identify" => "Know your username, avatar and banner",
+        "email" => "Know your email address",
+        "guilds" => "Know what servers you're in",
+        "guilds.members.read" => "Read your member details in servers",
+        "connections" => "Know your linked accounts",
+        "rpc.voice.read" => "Know who's talking in your calls",
+        "rpc.activities.write" | "activities.write" => "Show what you're doing in it",
+        "applications.commands" => "Use its commands",
+        "relationships.read" => "Know who your friends are",
+        other => other,
     }
 }
 
