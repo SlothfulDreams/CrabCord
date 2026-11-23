@@ -166,8 +166,7 @@ fn mention_suggestions(
         None => store
             .channels
             .get(&channel)
-            .map(|c| c.recipient_ids.clone())
-            .unwrap_or_default(),
+            .map_or_default(|c| c.recipient_ids.clone()),
     };
     // People who spoke recently first.
     if let Some(cache) = store.messages(channel) {

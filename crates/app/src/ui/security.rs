@@ -515,8 +515,7 @@ pub fn open_enable_totp(session: Entity<Session>, window: &mut Window, cx: &mut 
         .store
         .me
         .as_ref()
-        .map(|me| me.user.username.clone())
-        .unwrap_or_default();
+        .map_or_default(|me| me.user.username.clone());
     let url = otpauth_url(&account, &secret);
     let code = cx.new(|cx| InputState::new(window, cx).placeholder("6-digit code"));
     window.open_dialog(cx, move |dialog, _, _| {

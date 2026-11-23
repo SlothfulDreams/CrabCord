@@ -454,8 +454,7 @@ fn select_options(select: &Value, markdown: &MarkdownContext) -> Vec<SelectOptio
         Some(kind::CHANNEL_SELECT) => {
             let types: Vec<u64> = select["channel_types"]
                 .as_array()
-                .map(|t| t.iter().filter_map(Value::as_u64).collect())
-                .unwrap_or_default();
+                .map_or_default(|t| t.iter().filter_map(Value::as_u64).collect());
             store
                 .channel_groups(markdown.guild.unwrap_or_default())
                 .iter()

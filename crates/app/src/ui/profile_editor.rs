@@ -233,8 +233,7 @@ impl Render for ProfileEditor {
             .store
             .me
             .as_ref()
-            .map(|me| me.user.avatar_url(160))
-            .unwrap_or_default();
+            .map_or_default(|me| me.user.avatar_url(160));
         let shown = self.avatar.clone().unwrap_or(current);
         let me = self.session.read(cx).store.me.as_ref();
         let nitro = self.session.read(cx).has_nitro();

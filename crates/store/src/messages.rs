@@ -218,14 +218,13 @@ impl MessageCache {
         self.find(message)
             .and_then(|m| m.poll.as_ref())
             .and_then(|p| p["results"]["answer_counts"].as_array())
-            .map(|counts| {
+            .map_or_default(|counts| {
                 counts
                     .iter()
                     .filter(|c| c["me_voted"].as_bool() == Some(true))
                     .filter_map(|c| c["id"].as_u64())
                     .collect()
             })
-            .unwrap_or_default()
     }
 
     pub fn add_reaction(

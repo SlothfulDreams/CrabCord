@@ -2589,8 +2589,7 @@ impl ChatView {
             .store(cx)
             .messages(self.channel)
             .and_then(|m| m.find(message))
-            .map(|m| m.content.clone())
-            .unwrap_or_default();
+            .map_or_default(|m| m.content.clone());
         let suggested = crabcord_api::threads::default_name(&content);
         let name = cx.new(|cx| {
             InputState::new(window, cx)

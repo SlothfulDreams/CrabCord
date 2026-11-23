@@ -168,8 +168,7 @@ impl ServerSettingsView {
             .store
             .guilds
             .get(&guild)
-            .map(|g| g.properties.name.clone())
-            .unwrap_or_default();
+            .map_or_default(|g| g.properties.name.clone());
         let name = cx.new(|cx| InputState::new(window, cx).default_value(current));
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
@@ -208,8 +207,7 @@ impl ServerSettingsView {
         let features = store
             .guilds
             .get(&self.guild)
-            .map(|g| g.properties.features.clone())
-            .unwrap_or_default();
+            .map_or_default(|g| g.properties.features.clone());
         let has = |feature: &str| features.iter().any(|f| f == feature);
         SECTIONS
             .into_iter()
@@ -507,8 +505,7 @@ impl ServerSettingsView {
             .store
             .guilds
             .get(&self.guild)
-            .map(|g| g.properties.name.to_uppercase())
-            .unwrap_or_default();
+            .map_or_default(|g| g.properties.name.to_uppercase());
         div()
             .w(px(218.))
             .flex()
@@ -816,8 +813,7 @@ impl ServerSettingsView {
         let emojis = store
             .guilds
             .get(&guild)
-            .map(|g| g.emojis.clone())
-            .unwrap_or_default();
+            .map_or_default(|g| g.emojis.clone());
         div()
             .flex()
             .flex_col()
@@ -910,8 +906,7 @@ impl ServerSettingsView {
                 let inviter = invite
                     .inviter
                     .as_ref()
-                    .map(|u| u.display_name().to_owned())
-                    .unwrap_or_default();
+                    .map_or_default(|u| u.display_name().to_owned());
                 let uses = match invite.max_uses.filter(|m| *m > 0) {
                     Some(max) => format!("{}/{max} uses", invite.uses.unwrap_or(0)),
                     None => format!("{} uses", invite.uses.unwrap_or(0)),
@@ -920,8 +915,7 @@ impl ServerSettingsView {
                     .channel
                     .as_ref()
                     .and_then(|c| c.name.clone())
-                    .map(|n| format!("#{n}"))
-                    .unwrap_or_default();
+                    .map_or_default(|n| format!("#{n}"));
                 div()
                     .py_2()
                     .flex()

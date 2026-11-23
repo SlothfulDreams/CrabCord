@@ -250,20 +250,17 @@ impl ForumView {
             Some(message) => store.author_name(message),
             None => thread
                 .owner_id
-                .map(|owner| store.display_name(guild, owner))
-                .unwrap_or_default(),
+                .map_or_default(|owner| store.display_name(guild, owner)),
         };
-        let preview: String = first
-            .map(|m| {
-                crabcord_markdown::plain_text(&m.content)
-                    .lines()
-                    .next()
-                    .unwrap_or_default()
-                    .chars()
-                    .take(200)
-                    .collect()
-            })
-            .unwrap_or_default();
+        let preview: String = first.map_or_default(|m| {
+            crabcord_markdown::plain_text(&m.content)
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .chars()
+                .take(200)
+                .collect()
+        });
         let tags: Vec<String> = thread
             .applied_tags
             .iter()

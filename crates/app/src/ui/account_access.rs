@@ -131,8 +131,7 @@ impl Render for DevicesView {
                 let when = device["approx_last_used_time"]
                     .as_str()
                     .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
-                    .map(|t| t.with_timezone(&Local).format("%b %-d, %Y").to_string())
-                    .unwrap_or_default();
+                    .map_or_default(|t| t.with_timezone(&Local).format("%b %-d, %Y").to_string());
                 let place = info["location"].as_str().unwrap_or_default().to_owned();
                 Some(
                     row()
@@ -256,15 +255,12 @@ impl Render for AuthorizedAppsView {
                     .as_str()
                     .unwrap_or_default()
                     .to_owned();
-                let scopes = app["scopes"]
-                    .as_array()
-                    .map(|s| {
-                        s.iter()
-                            .filter_map(Value::as_str)
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    })
-                    .unwrap_or_default();
+                let scopes = app["scopes"].as_array().map_or_default(|s| {
+                    s.iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                });
                 Some(
                     row()
                         .child(

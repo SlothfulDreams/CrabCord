@@ -847,13 +847,10 @@ impl Client {
         self.adopt_token(&reply);
         Ok(reply["backup_codes"]
             .as_array()
-            .map(|codes| {
-                codes
-                    .iter()
-                    .filter_map(|c| Some(c["code"].as_str()?.to_owned()))
-                    .collect()
-            })
-            .unwrap_or_default())
+            .into_iter()
+            .flatten()
+            .filter_map(|c| Some(c["code"].as_str()?.to_owned()))
+            .collect())
     }
 
     /// Turns two-factor off.

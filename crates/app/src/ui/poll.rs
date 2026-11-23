@@ -44,21 +44,21 @@ pub fn render_poll(poll: &Value, actions: Option<PollActions>) -> Option<Div> {
     let question = poll["question"]["text"].as_str()?.to_owned();
     let answers = poll["answers"].as_array()?;
     let results = &poll["results"];
-    let counts: Vec<(u64, u64, bool)> = results["answer_counts"]
-        .as_array()
-        .map(|counts| {
-            counts
-                .iter()
-                .filter_map(|c| {
-                    Some((
-                        c["id"].as_u64()?,
-                        c["count"].as_u64().unwrap_or(0),
-                        c["me_voted"].as_bool().unwrap_or(false),
-                    ))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let counts: Vec<(u64, u64, bool)> =
+        results["answer_counts"]
+            .as_array()
+            .map_or_default(|counts| {
+                counts
+                    .iter()
+                    .filter_map(|c| {
+                        Some((
+                            c["id"].as_u64()?,
+                            c["count"].as_u64().unwrap_or(0),
+                            c["me_voted"].as_bool().unwrap_or(false),
+                        ))
+                    })
+                    .collect()
+            });
     let total: u64 = counts.iter().map(|(_, count, _)| count).sum();
     let voted = counts.iter().any(|(_, _, mine)| *mine);
     let expiry = poll["expiry"]
@@ -85,8 +85,7 @@ pub fn render_poll(poll: &Value, actions: Option<PollActions>) -> Option<Div> {
         let (count, mine) = counts
             .iter()
             .find(|(answer, ..)| *answer == id)
-            .map(|(_, count, mine)| (*count, *mine))
-            .unwrap_or_default();
+            .map_or_default(|(_, count, mine)| (*count, *mine));
         let percent = (count * 100).checked_div(total).unwrap_or(0);
         let picked = voting.is_some_and(|a| a.picked.contains(&id));
         Some(

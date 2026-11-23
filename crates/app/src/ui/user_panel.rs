@@ -572,8 +572,7 @@ fn open_custom_status_dialog(
         .settings
         .custom_status
         .as_ref()
-        .map(|c| c.text.clone())
-        .unwrap_or_default();
+        .map_or_default(|c| c.text.clone());
     let input = cx.new(|cx| {
         InputState::new(window, cx)
             .placeholder("What's on your mind?")

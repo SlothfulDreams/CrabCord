@@ -138,8 +138,7 @@ pub fn open_roles(
         let mine = position_of(me);
         let has: Vec<Snowflake> = store
             .member(guild, user)
-            .map(|m| m.roles.clone())
-            .unwrap_or_default();
+            .map_or_default(|m| m.roles.clone());
         let rows = server
             .sorted_roles()
             .into_iter()

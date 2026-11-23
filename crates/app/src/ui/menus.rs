@@ -393,8 +393,7 @@ pub fn voice_user_menu(session: Entity<Session>, guild: Snowflake) -> MenuFor {
             .and_then(|g| g.voice_states.get(&user));
         let permissions = state
             .and_then(|state| state.channel_id)
-            .map(|channel| store.permissions_in(channel))
-            .unwrap_or_default();
+            .map_or_default(|channel| store.permissions_in(channel));
         let (server_muted, server_deafened) = state.map_or((false, false), |s| (s.mute, s.deaf));
         let act = |label: &'static str, checked: bool, action: VoiceModeration| {
             let session = session.clone();
@@ -494,10 +493,7 @@ pub fn user_menu(
     Rc::new(move |menu, user_id, _, cx| {
         let store = &session.read(cx).store;
         let me = store.my_id();
-        let username = store
-            .user(user_id)
-            .map(|u| u.username.clone())
-            .unwrap_or_default();
+        let username = store.user(user_id).map_or_default(|u| u.username.clone());
         let developer = AppSettings::get(cx).developer_mode;
         let guild_permissions = guild
             .and_then(|g| {

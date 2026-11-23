@@ -203,9 +203,9 @@ impl FriendsView {
             _ => activity_text(store, user).unwrap_or_else(|| status_label(status).to_owned()),
         };
         let profile = store.user(user);
-        let tag = profile.map(|u| u.username.clone()).unwrap_or_default();
+        let tag = profile.map_or_default(|u| u.username.clone());
         let name = store.display_name(None, user);
-        let url = profile.map(|u| u.avatar_url(80)).unwrap_or_default();
+        let url = profile.map_or_default(|u| u.avatar_url(80));
 
         let action = |name: &'static str, tooltip: &'static str, icon: IconName, danger: bool| {
             div()
@@ -543,10 +543,7 @@ fn friends_doing(store: &crabcord_store::Store) -> Vec<Doing> {
             Some(Doing {
                 user,
                 name: store.display_name(None, user),
-                avatar: store
-                    .user(user)
-                    .map(|u| u.avatar_url(80))
-                    .unwrap_or_default(),
+                avatar: store.user(user).map_or_default(|u| u.avatar_url(80)),
                 what,
                 detail,
                 since,

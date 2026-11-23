@@ -6,6 +6,8 @@ default-members = ["crates/app"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+# Option::map_or_default.
+rust-version = "1.100"
 license = "MIT"
 publish = false
 

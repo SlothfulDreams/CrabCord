@@ -97,8 +97,7 @@ fn label(store: &Store, channel: &Channel) -> String {
     let server = channel
         .guild_id
         .and_then(|g| store.guilds.get(&g))
-        .map(|g| g.properties.name.as_str())
-        .unwrap_or_default();
+        .map_or_default(|g| g.properties.name.as_str());
     format!(
         "#{} · {server}",
         channel.name.as_deref().unwrap_or_default()

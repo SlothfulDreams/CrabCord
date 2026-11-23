@@ -98,11 +98,10 @@ fn starts(event: &Value) -> String {
     event["scheduled_start_time"]
         .as_str()
         .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
-        .map(|t| {
+        .map_or_default(|t| {
             let format = format!("%a %b %-d, {}", crate::settings::time_format(false));
             t.with_timezone(&Local).format(&format).to_string()
         })
-        .unwrap_or_default()
 }
 
 impl Render for Events {
@@ -187,7 +186,7 @@ impl Render for Events {
                                     .child(div().text_xs().text_color(palette.text_faint).child(
                                         format!(
                                             "{}{} interested",
-                                            place.map(|p| format!("{p} · ")).unwrap_or_default(),
+                                            place.map_or_default(|p| format!("{p} · ")),
                                             event["user_count"].as_u64().unwrap_or(0)
                                         ),
                                     ))

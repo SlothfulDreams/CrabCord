@@ -73,10 +73,7 @@ pub fn render_call_stage(
                 .items_center()
                 .justify_center()
                 .child(avatar(
-                    store
-                        .user(user)
-                        .map(|u| u.avatar_url(160))
-                        .unwrap_or_default(),
+                    store.user(user).map_or_default(|u| u.avatar_url(160)),
                     px(64.),
                     None,
                 ))
@@ -371,10 +368,7 @@ fn render_stage(session: &Entity<Session>, channel: Snowflake, cx: &App) -> AnyE
     );
     let face = |user: Snowflake, size: f32| {
         avatar(
-            store
-                .user(user)
-                .map(|u| u.avatar_url(160))
-                .unwrap_or_default(),
+            store.user(user).map_or_default(|u| u.avatar_url(160)),
             px(size),
             None,
         )

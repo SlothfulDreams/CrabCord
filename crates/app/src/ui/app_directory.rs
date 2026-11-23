@@ -116,8 +116,7 @@ impl AppDirectory {
         let name = app["name"].as_str()?.to_owned();
         let icon = app["icon"]
             .as_str()
-            .map(|hash| format!("{}/app-icons/{id}/{hash}.png?size=64", cdn::CDN_BASE))
-            .unwrap_or_default();
+            .map_or_default(|hash| format!("{}/app-icons/{id}/{hash}.png?size=64", cdn::CDN_BASE));
         let about = app["directory_entry"]["short_description"]
             .as_str()
             .or_else(|| app["description"].as_str())
@@ -308,12 +307,11 @@ impl InstallParams {
         // Offered with nothing given means just its commands.
         let scopes: Vec<String> = params
             .and_then(|p| p["scopes"].as_array())
-            .map(|s| {
+            .map_or_default(|s| {
                 s.iter()
                     .filter_map(|s| s.as_str().map(str::to_owned))
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         Some(Self {
             scopes: if scopes.is_empty() {
                 vec!["applications.commands".to_owned()]

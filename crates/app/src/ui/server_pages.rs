@@ -160,8 +160,7 @@ fn audit_action(kind: u64) -> &'static str {
 fn id_time(id: Snowflake) -> String {
     let ms = (id.0 >> 22) + 1_420_070_400_000;
     DateTime::<Utc>::from_timestamp_millis(ms as i64)
-        .map(|t| t.with_timezone(&Local).format("%b %-d, %H:%M").to_string())
-        .unwrap_or_default()
+        .map_or_default(|t| t.with_timezone(&Local).format("%b %-d, %H:%M").to_string())
 }
 
 pub fn audit_log(log: &Value) -> AnyElement {
@@ -186,7 +185,7 @@ pub fn audit_log(log: &Value) -> AnyElement {
         .gap_2()
         .children(entries.iter().enumerate().map(|(index, entry)| {
             let what = audit_action(entry["action_type"].as_u64().unwrap_or(0));
-            let when = id(&entry["id"]).map(id_time).unwrap_or_default();
+            let when = id(&entry["id"]).map_or_default(id_time);
             row(ElementId::Integer(index as u64))
                 .child(
                     div()
@@ -281,8 +280,7 @@ pub fn webhooks(
             let channel = id(&hook["channel_id"])
                 .and_then(|c| store.channels.get(&c))
                 .and_then(|c| c.name.clone())
-                .map(|n| format!("#{n}"))
-                .unwrap_or_default();
+                .map_or_default(|n| format!("#{n}"));
             let url = hook["token"]
                 .as_str()
                 .map(|token| format!("https://discord.com/api/webhooks/{hook_id}/{token}"));
@@ -373,12 +371,11 @@ pub fn events(list: &Value, draft: &EventDraft, on_action: &OnAction, cx: &App) 
         let when = event["scheduled_start_time"]
             .as_str()
             .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
-            .map(|t| {
+            .map_or_default(|t| {
                 t.with_timezone(&Local)
                     .format("%a %b %-d, %H:%M")
                     .to_string()
-            })
-            .unwrap_or_default();
+            });
         let going = event["user_count"].as_u64().unwrap_or(0);
         Some(
             row(ElementId::Integer(event_id.0))

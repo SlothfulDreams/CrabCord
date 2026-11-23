@@ -556,10 +556,7 @@ fn voice_member_row(
     let user = state.user_id;
     let muted = state.self_mute || state.mute;
     let deafened = state.self_deaf || state.deaf;
-    let url = store
-        .user(user)
-        .map(|u| u.avatar_url(80))
-        .unwrap_or_default();
+    let url = store.user(user).map_or_default(|u| u.avatar_url(80));
     div()
         .id(ElementId::Name(format!("voice-{}", user.0).into()))
         .context_menu({
@@ -833,9 +830,6 @@ pub fn private_channel_avatar(store: &Store, channel: &Channel) -> (String, Opti
         return (url, None);
     }
     let recipient = channel.recipient_ids.first().copied().unwrap_or_default();
-    let url = store
-        .user(recipient)
-        .map(|u| u.avatar_url(80))
-        .unwrap_or_default();
+    let url = store.user(recipient).map_or_default(|u| u.avatar_url(80));
     (url, Some(store.status(recipient)))
 }

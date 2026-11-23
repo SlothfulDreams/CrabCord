@@ -18,10 +18,7 @@ pub fn base_permissions(
         return Permissions::all();
     }
     // The @everyone role shares the guild's ID.
-    let mut permissions = roles
-        .get(&guild_id)
-        .map(|role| role.permissions)
-        .unwrap_or_default();
+    let mut permissions = roles.get(&guild_id).map_or_default(|role| role.permissions);
     if let Some(member) = member {
         for role in &member.roles {
             if let Some(role) = roles.get(role) {

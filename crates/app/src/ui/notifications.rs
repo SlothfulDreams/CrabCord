@@ -50,8 +50,7 @@ pub fn open_notification_settings(
                 store
                     .guilds
                     .get(&guild)
-                    .map(|g| g.properties.name.clone())
-                    .unwrap_or_default(),
+                    .map_or_default(|g| g.properties.name.clone()),
                 // The server's own default, unless you've picked one.
                 match settings.message_notifications {
                     NotificationLevel::Inherit => NotificationLevel::from(

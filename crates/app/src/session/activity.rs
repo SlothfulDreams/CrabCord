@@ -241,8 +241,7 @@ impl Session {
             .voice
             .as_ref()
             .and_then(|call| call.session_id())
-            .map(str::to_owned)
-            .unwrap_or_default();
+            .map_or_default(str::to_owned);
         self.fire(cx, move |client| async move {
             client
                 .leave_activity(
@@ -514,7 +513,7 @@ impl Session {
                 list.iter()
                     .find(|a| a.application_id == activity.application)
             })
-            .map(|running| {
+            .map_or_default(|running| {
                 running
                     .participants
                     .iter()
@@ -522,7 +521,6 @@ impl Session {
                     .map(user_json)
                     .collect()
             })
-            .unwrap_or_default()
     }
 
     fn channel_json(&self, channel: Snowflake) -> Value {

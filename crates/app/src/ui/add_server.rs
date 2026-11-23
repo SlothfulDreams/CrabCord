@@ -31,8 +31,7 @@ pub fn open_add_server(session: Entity<Session>, window: &mut Window, cx: &mut A
         .store
         .me
         .as_ref()
-        .map(|me| me.user.display_name().to_owned())
-        .unwrap_or_default();
+        .map_or_default(|me| me.user.display_name().to_owned());
     let name = cx.new(|cx| InputState::new(window, cx).default_value(format!("{me}'s server")));
     let invite = cx
         .new(|cx| InputState::new(window, cx).placeholder("https://discord.gg/hTKzmak or hTKzmak"));

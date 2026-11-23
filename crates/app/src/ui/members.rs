@@ -80,16 +80,13 @@ fn member_row(
         .and_then(|g| store.member_color(g, user))
         .map_or(palette.text_muted, hex);
     // Animated avatars play while hovered, as in Discord.
-    let url = store
-        .user(user)
-        .map(|u| {
-            if hovered && crate::settings::animate_avatars() {
-                u.animated_avatar_url(80)
-            } else {
-                u.avatar_url(80)
-            }
-        })
-        .unwrap_or_default();
+    let url = store.user(user).map_or_default(|u| {
+        if hovered && crate::settings::animate_avatars() {
+            u.animated_avatar_url(80)
+        } else {
+            u.avatar_url(80)
+        }
+    });
     let tag = store.user(user).and_then(super::author_tag);
     let activity = activity_text(store, user);
     let on_user = on_user.clone();

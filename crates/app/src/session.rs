@@ -1730,8 +1730,7 @@ impl Session {
                 .store
                 .guilds
                 .get(&guild)
-                .map(|g| g.properties.name.clone())
-                .unwrap_or_default();
+                .map_or_default(|g| g.properties.name.clone());
             if !sounds.is_empty() {
                 groups.push((name, sounds));
             }
@@ -1942,8 +1941,7 @@ impl Session {
                 let confirmed = this
                     .poll_votes
                     .remove(&message)
-                    .map(|votes| votes.confirmed)
-                    .unwrap_or_default();
+                    .map_or_default(|votes| votes.confirmed);
                 if !saved {
                     let cache = this.store.messages_mut(channel);
                     let shown = cache.my_poll_votes(message);
@@ -2017,8 +2015,7 @@ impl Session {
             .store
             .guilds
             .get(&guild)
-            .map(|g| g.channels.iter().chain(&g.threads).copied().collect())
-            .unwrap_or_default();
+            .map_or_default(|g| g.channels.iter().chain(&g.threads).copied().collect());
         let store = &mut self.store;
         let acks: Vec<(Snowflake, Snowflake)> = channels
             .into_iter()
@@ -2865,8 +2862,7 @@ impl Session {
             .store
             .guilds
             .get(&guild)
-            .map(|g| g.properties.name.clone())
-            .unwrap_or_default();
+            .map_or_default(|g| g.properties.name.clone());
         cx.spawn(async move |this, cx| {
             let joined = on_tokio(async move { client.join_guild(guild).await }).await;
             this.update(cx, |this, cx| match joined {
@@ -3288,8 +3284,7 @@ impl Session {
         }
         let wait = self
             .last_game_presence
-            .map(|last| GAME_PRESENCE_INTERVAL.saturating_sub(last.elapsed()))
-            .unwrap_or_default();
+            .map_or_default(|last| GAME_PRESENCE_INTERVAL.saturating_sub(last.elapsed()));
         if wait.is_zero() {
             self.last_game_presence = Some(Instant::now());
             self.push_presence(cx);
@@ -3576,8 +3571,7 @@ async fn resolve_assets(
             let path = proxied
                 .iter()
                 .find(|a| a.url == url)
-                .map(|a| format!("mp:{}", a.external_asset_path))
-                .unwrap_or_default();
+                .map_or_default(|a| format!("mp:{}", a.external_asset_path));
             app.external.insert(url, path);
         }
     }

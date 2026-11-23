@@ -158,7 +158,7 @@ impl Store {
     }
 
     pub fn my_id(&self) -> Snowflake {
-        self.me.as_ref().map(|me| me.user.id).unwrap_or_default()
+        self.me.as_ref().map_or_default(|me| me.user.id)
     }
 
     pub fn apply(&mut self, event: Event) -> Change {
@@ -1544,16 +1544,13 @@ impl Store {
     /// Users currently typing in a channel (stale entries are skipped).
     pub fn typing_users(&self, channel: Snowflake) -> Vec<Snowflake> {
         let now = Utc::now();
-        self.typing
-            .get(&channel)
-            .map(|typers| {
-                typers
-                    .iter()
-                    .filter(|(_, started)| (now - *started).num_seconds() < TYPING_TIMEOUT_SECS)
-                    .map(|(user, _)| *user)
-                    .collect()
-            })
-            .unwrap_or_default()
+        self.typing.get(&channel).map_or_default(|typers| {
+            typers
+                .iter()
+                .filter(|(_, started)| (now - *started).num_seconds() < TYPING_TIMEOUT_SECS)
+                .map(|(user, _)| *user)
+                .collect()
+        })
     }
 
     /// Records that we read a channel up to its latest message.

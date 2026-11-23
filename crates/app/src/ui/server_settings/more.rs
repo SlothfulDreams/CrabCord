@@ -38,23 +38,17 @@ impl ServerSettingsView {
         let store = &self.session.read(cx).store;
         let guild = self.guild;
         let query = self.member_search.read(cx).value().to_lowercase();
-        let mut members: Vec<(Snowflake, String, String)> = store
-            .guilds
-            .get(&guild)
-            .map(|g| {
+        let mut members: Vec<(Snowflake, String, String)> =
+            store.guilds.get(&guild).map_or_default(|g| {
                 g.members
                     .keys()
                     .map(|id| {
                         let name = store.display_name(Some(guild), *id);
-                        let username = store
-                            .user(*id)
-                            .map(|u| u.username.clone())
-                            .unwrap_or_default();
+                        let username = store.user(*id).map_or_default(|u| u.username.clone());
                         (*id, name, username)
                     })
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         members.retain(|(_, name, username)| {
             query.is_empty()
                 || name.to_lowercase().contains(&query)
@@ -70,7 +64,7 @@ impl ServerSettingsView {
                 std::rc::Rc::new(|_, _, _| {}),
                 std::rc::Rc::new(|_, _, _| {}),
             );
-            let avatar = store.user(id).map(|u| u.avatar_url(64)).unwrap_or_default();
+            let avatar = store.user(id).map_or_default(|u| u.avatar_url(64));
             div()
                 .py_2()
                 .flex()
@@ -129,8 +123,7 @@ impl ServerSettingsView {
             .store
             .guilds
             .get(&guild)
-            .map(|g| g.stickers.clone())
-            .unwrap_or_default();
+            .map_or_default(|g| g.stickers.clone());
         div()
             .flex()
             .flex_col()
@@ -320,15 +313,12 @@ impl ServerSettingsView {
             )
             .child(field_label("QUESTIONS"))
             .children(prompts.iter().map(|prompt| {
-                let options = prompt["options"]
-                    .as_array()
-                    .map(|o| {
-                        o.iter()
-                            .filter_map(|o| o["title"].as_str())
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    })
-                    .unwrap_or_default();
+                let options = prompt["options"].as_array().map_or_default(|o| {
+                    o.iter()
+                        .filter_map(|o| o["title"].as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                });
                 div()
                     .py_2()
                     .border_b_1()
@@ -361,8 +351,7 @@ impl ServerSettingsView {
             .store
             .guilds
             .get(&guild)
-            .map(|g| g.properties.clone())
-            .unwrap_or_default();
+            .map_or_default(|g| g.properties.clone());
         let set = |field: &'static str, value: u8| {
             cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
                 this.change(cx, move |client| async move {
