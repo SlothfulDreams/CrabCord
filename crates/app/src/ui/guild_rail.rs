@@ -7,7 +7,6 @@ use crabcord_api::Snowflake;
 use crabcord_store::{Change, RailEntry, Store};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -273,7 +272,7 @@ fn sized_rail_button(
                     )
                 }),
         )
-        .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
+        .tooltip(move |_, cx| crate::ui::rail_tip_view(name.clone(), cx))
         .on_click(move |_, window, cx| on_click(window, cx))
 }
 

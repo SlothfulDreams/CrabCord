@@ -442,9 +442,7 @@ impl ChatView {
                         .text_xs()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(palette.text_faint)
-                        .tooltip(move |window, cx| {
-                            component::tooltip::Tooltip::new(full.clone()).build(window, cx)
-                        })
+                        .tooltip(move |_, cx| crate::ui::tip_view(full.clone(), cx))
                         .child(format_timestamp(message.timestamp))
                 })
             })
@@ -583,9 +581,7 @@ impl ChatView {
                         (Some(_), Some(name)) => format!(":{name}:"),
                         (_, name) => name.unwrap_or_default(),
                     };
-                    move |window, cx| {
-                        component::tooltip::Tooltip::new(name.clone()).build(window, cx)
-                    }
+                    move |_, cx| crate::ui::tip_view(name.clone(), cx)
                 })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let emoji = emoji.clone();

@@ -264,9 +264,7 @@ impl MediaPicker {
                     .child(picture.size_full())
                     .tooltip({
                         let name = sticker.name.clone();
-                        move |window, cx| {
-                            component::tooltip::Tooltip::new(name.clone()).build(window, cx)
-                        }
+                        move |_, cx| crate::ui::tip_view(name.clone(), cx)
                     })
                     .on_click(
                         cx.listener(move |_, _, _, cx| cx.emit(MediaPickerEvent::Sticker(id))),

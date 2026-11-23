@@ -325,11 +325,8 @@ impl ProfileCard {
                                                 ))
                                                 .size_5()
                                                 .child(img(url).size_5())
-                                                .tooltip(move |window, cx| {
-                                                    component::tooltip::Tooltip::new(
-                                                        description.clone(),
-                                                    )
-                                                    .build(window, cx)
+                                                .tooltip(move |_, cx| {
+                                                    crate::ui::tip_view(description.clone(), cx)
                                                 })
                                         },
                                     ),

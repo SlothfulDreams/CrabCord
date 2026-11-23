@@ -351,9 +351,7 @@ fn render_inlines(
                 .id(ElementId::Name(format!("{id}-emoji-{index}").into()))
                 .tooltip({
                     let name = format!(":{name}:");
-                    move |window, cx| {
-                        component::tooltip::Tooltip::new(name.clone()).build(window, cx)
-                    }
+                    move |_, cx| crate::ui::tip_view(name.clone(), cx)
                 })
                 .into_any_element(),
         );

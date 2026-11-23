@@ -649,11 +649,10 @@ fn render_voice_panel(session: &Entity<Session>, cx: &App) -> Option<impl IntoEl
                                         .id("privacy-code")
                                         .text_color(palette.online)
                                         .child(Icon::new(IconName::ShieldCheck).size_3())
-                                        .tooltip(move |window, cx| {
-                                            component::tooltip::Tooltip::new(format!(
+                                        .tooltip(move |_, cx| {
+                                            crate::ui::tip_view(format!(
                                                 "End-to-end encrypted. Verification code: {code}"
-                                            ))
-                                            .build(window, cx)
+                                            ), cx)
                                         }),
                                 )
                             }),

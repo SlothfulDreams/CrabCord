@@ -487,9 +487,7 @@ impl Render for EmojiPicker {
                     ))
                     .tooltip({
                         let title = title.clone();
-                        move |window, cx| {
-                            component::tooltip::Tooltip::new(title.clone()).build(window, cx)
-                        }
+                        move |_, cx| crate::ui::tip_view(title.clone(), cx)
                     })
                     .on_click(move |_, _, _| scroll.scroll_to_item(row, ScrollStrategy::Top))
                     .into_any_element(),

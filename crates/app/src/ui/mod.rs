@@ -36,7 +36,50 @@ pub use app::{closing_main_window, open_main_window};
 
 /// A tooltip builder for `.tooltip()`, naming an icon-only button.
 pub fn tip(text: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    move |window, cx| component::tooltip::Tooltip::new(text).build(window, cx)
+    move |_, cx| tip_view(text, cx)
+}
+
+/// A tooltip drawn as Discord's: a raised card with 14px medium text.
+pub fn tip_view(text: impl Into<SharedString>, cx: &mut App) -> AnyView {
+    let text = text.into();
+    cx.new(|_| Tip(text, false)).into()
+}
+
+/// The larger tooltip naming a server in the rail.
+pub fn rail_tip_view(text: impl Into<SharedString>, cx: &mut App) -> AnyView {
+    let text = text.into();
+    cx.new(|_| Tip(text, true)).into()
+}
+
+/// A tooltip's text, and whether it's the rail's larger kind.
+struct Tip(SharedString, bool);
+
+impl Render for Tip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let palette = palette();
+        div()
+            .max_w(px(190.))
+            .px_3()
+            .py_2()
+            .rounded(px(8.))
+            .bg(palette.input)
+            .border_1()
+            .border_color(palette.chip)
+            .shadow_lg()
+            .map(|s| {
+                if self.1 {
+                    s.max_w(px(240.))
+                        .line_height(px(20.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                } else {
+                    s.text_sm()
+                        .line_height(px(16.))
+                        .font_weight(FontWeight::MEDIUM)
+                }
+            })
+            .text_color(palette.text)
+            .child(self.0.clone())
+    }
 }
 
 /// The tag after a bot's name ("APP") or Discord's own account

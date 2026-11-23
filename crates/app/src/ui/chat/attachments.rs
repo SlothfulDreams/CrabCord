@@ -376,9 +376,7 @@ pub(crate) fn image_tile(
             );
         })
         .when_some(alt, |s, alt| {
-            s.tooltip(move |window, cx| {
-                component::tooltip::Tooltip::new(alt.clone()).build(window, cx)
-            })
+            s.tooltip(move |_, cx| crate::ui::tip_view(alt.clone(), cx))
         })
         .context_menu(move |menu, _, _| crate::ui::media::image_menu(menu, &menu_url, &filename))
         .into_any_element()
