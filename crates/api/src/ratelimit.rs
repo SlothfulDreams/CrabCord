@@ -46,12 +46,8 @@ struct Bucket {
 impl RateLimiter {
     /// Waits until a request on `route` is not expected to be rate limited.
     pub(crate) async fn acquire(&self, route: &str) {
-        loop {
-            let wait = self.delay(route);
-            match wait {
-                Some(wait) => tokio::time::sleep(wait).await,
-                None => return,
-            }
+        while let Some(wait) = self.delay(route) {
+            tokio::time::sleep(wait).await;
         }
     }
 
@@ -121,11 +117,10 @@ fn bucket_key(hash: &str, route: &str) -> String {
 /// `/channels/1/messages/3` share a key but `/channels/4/...` does not.
 pub(crate) fn route_key(method: &wreq::Method, path: &str) -> String {
     let path = path.split('?').next().unwrap_or(path);
-    let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     let mut major = "";
-    let mut normalized = Vec::with_capacity(segments.len());
+    let mut normalized = Vec::new();
     let mut previous = "";
-    for (index, segment) in segments.iter().enumerate() {
+    for (index, segment) in path.trim_start_matches('/').split('/').enumerate() {
         let is_id = !segment.is_empty() && segment.bytes().all(|b| b.is_ascii_digit());
         if is_id && index == 1 && matches!(previous, "channels" | "guilds" | "webhooks") {
             major = segment;

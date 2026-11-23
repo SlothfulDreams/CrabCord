@@ -58,15 +58,20 @@ pub fn guild_banner(guild: Snowflake, hash: &str, size: u32, animate: bool) -> S
     )
 }
 
+/// `size` rounded up to one the CDN serves: a power of two from 16 to 4096.
+fn served_size(size: u32) -> u32 {
+    size.clamp(16, 4096).next_power_of_two()
+}
+
 /// The CDN only serves power-of-two sizes, so `width` is rounded up to one.
 pub fn discovery_splash(guild: Snowflake, hash: &str, width: u32) -> String {
-    let width = width.clamp(16, 4096).next_power_of_two();
+    let width = served_size(width);
     format!("{CDN_BASE}/discovery-splashes/{guild}/{hash}.jpg?size={width}")
 }
 
 /// An invite splash; same size rule as [`discovery_splash`].
 pub fn guild_splash(guild: Snowflake, hash: &str, width: u32) -> String {
-    let width = width.clamp(16, 4096).next_power_of_two();
+    let width = served_size(width);
     format!("{CDN_BASE}/splashes/{guild}/{hash}.jpg?size={width}")
 }
 
@@ -90,7 +95,7 @@ pub fn sticker(id: Snowflake, format_type: u8, size: u32) -> String {
 /// An avatar decoration's still image; Discord animates them only on hover.
 /// The CDN only serves power-of-two sizes, so `size` is rounded up to one.
 pub fn avatar_decoration(asset: &str, size: u32) -> String {
-    let size = size.clamp(16, 4096).next_power_of_two();
+    let size = served_size(size);
     format!("{CDN_BASE}/avatar-decoration-presets/{asset}.png?size={size}")
 }
 

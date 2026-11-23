@@ -84,7 +84,7 @@ pub fn entries(index: &Value) -> Vec<CommandEntry> {
 
 /// `entry` with its subcommands spelled out, or itself if it has none.
 fn expand(entry: CommandEntry, options: &Value, out: &mut Vec<CommandEntry>) {
-    let options: Vec<Value> = options.as_array().cloned().unwrap_or_default();
+    let options = options.as_array().map_or_default(Vec::as_slice);
     let subs: Vec<&Value> = options
         .iter()
         .filter(|o| {
@@ -95,7 +95,10 @@ fn expand(entry: CommandEntry, options: &Value, out: &mut Vec<CommandEntry>) {
         })
         .collect();
     if subs.is_empty() {
-        out.push(CommandEntry { options, ..entry });
+        out.push(CommandEntry {
+            options: options.to_vec(),
+            ..entry
+        });
         return;
     }
     for sub in subs {
@@ -253,9 +256,8 @@ fn typed_value(kind: u64, raw: &str) -> Option<Value> {
 pub fn command_interaction(
     target: InteractionTarget<'_>,
     entry: &CommandEntry,
-    options: Vec<Value>,
+    mut options: Vec<Value>,
 ) -> Value {
-    let mut options = options;
     for (name, kind) in entry.path.iter().rev() {
         options = vec![json!({ "type": kind, "name": name, "options": options })];
     }

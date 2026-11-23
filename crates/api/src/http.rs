@@ -152,8 +152,13 @@ fn order(names: &[&'static str]) -> OrigHeaderMap {
 }
 
 fn insert(headers: &mut HeaderMap, name: &'static str, value: &str) {
-    if let Ok(value) = HeaderValue::from_str(value) {
-        headers.insert(HeaderName::from_static(name), value);
+    match HeaderValue::from_str(value) {
+        Ok(value) => {
+            headers.insert(HeaderName::from_static(name), value);
+        }
+        // Only the system locale or timezone could be unsendable; the
+        // request goes without that header rather than not at all.
+        Err(_) => tracing::warn!(header = name, value, "skipping unsendable header"),
     }
 }
 

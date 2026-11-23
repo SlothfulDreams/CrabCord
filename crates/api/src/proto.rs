@@ -135,10 +135,12 @@ pub fn encode_status_update(status: &str, custom: Option<&CustomStatus>) -> Stri
 /// Encodes whether your current game shows on your profile, for
 /// `PATCH /users/@me/settings-proto/1`.
 pub fn encode_activity_update(show_current_game: bool) -> String {
-    let mut wrapper = Vec::new();
-    write_varint_field(1, u64::from(show_current_game), &mut wrapper);
     let mut status = Vec::new();
-    write_bytes(3, &wrapper, &mut status);
+    write_bytes(
+        3,
+        &varint_wrapper(u64::from(show_current_game)),
+        &mut status,
+    );
     let mut settings = Vec::new();
     write_bytes(11, &status, &mut settings);
     base64::engine::general_purpose::STANDARD.encode(settings)
@@ -157,11 +159,6 @@ pub fn encode_locale_update(locale: &str) -> String {
 /// Encodes the order of your servers and folders, every one of them, for
 /// `PATCH /users/@me/settings-proto/1`.
 pub fn encode_folders_update(folders: &[GuildFolder]) -> String {
-    let wrapped_varint = |value: u64| {
-        let mut out = Vec::new();
-        write_varint_field(1, value, &mut out);
-        out
-    };
     let mut list = Vec::new();
     for folder in folders {
         let mut message = Vec::new();
@@ -172,13 +169,13 @@ pub fn encode_folders_update(folders: &[GuildFolder]) -> String {
             .collect();
         write_bytes(1, &packed, &mut message);
         if let Some(id) = folder.id {
-            write_bytes(2, &wrapped_varint(id as u64), &mut message);
+            write_bytes(2, &varint_wrapper(id as u64), &mut message);
         }
         if let Some(name) = &folder.name {
             write_bytes(3, &string_wrapper(name), &mut message);
         }
         if let Some(color) = folder.color {
-            write_bytes(4, &wrapped_varint(u64::from(color)), &mut message);
+            write_bytes(4, &varint_wrapper(u64::from(color)), &mut message);
         }
         write_bytes(1, &message, &mut list);
     }
@@ -190,22 +187,17 @@ pub fn encode_folders_update(folders: &[GuildFolder]) -> String {
 /// Encodes a partial settings update with the Privacy & Safety choices
 /// that are set, for `PATCH /users/@me/settings-proto/1`.
 pub fn encode_privacy_update(privacy: &Privacy) -> String {
-    let wrapped = |value: u64| {
-        let mut out = Vec::new();
-        write_varint_field(1, value, &mut out);
-        out
-    };
     let mut private = Vec::new();
     if let Some(allowed) = privacy.guild_dms_allowed {
         // Discord keeps this twice; both say the same.
         write_varint_field(4, u64::from(!allowed), &mut private);
-        write_bytes(27, &wrapped(u64::from(!allowed)), &mut private);
+        write_bytes(27, &varint_wrapper(u64::from(!allowed)), &mut private);
     }
     if let Some(sources) = privacy.friend_sources {
-        write_bytes(11, &wrapped(u64::from(sources)), &mut private);
+        write_bytes(11, &varint_wrapper(u64::from(sources)), &mut private);
     }
     if let Some(requests) = privacy.message_requests {
-        write_bytes(17, &wrapped(u64::from(requests)), &mut private);
+        write_bytes(17, &varint_wrapper(u64::from(requests)), &mut private);
     }
     let mut settings = Vec::new();
     if let Some(filter) = privacy.spam_filter {
@@ -257,6 +249,12 @@ fn write_varint_field(number: u32, value: u64, out: &mut Vec<u8>) {
 fn string_wrapper(value: &str) -> Vec<u8> {
     let mut out = Vec::new();
     write_bytes(1, value.as_bytes(), &mut out);
+    out
+}
+
+fn varint_wrapper(value: u64) -> Vec<u8> {
+    let mut out = Vec::new();
+    write_varint_field(1, value, &mut out);
     out
 }
 

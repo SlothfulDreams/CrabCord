@@ -222,7 +222,7 @@ pub fn profile_effect_in(product: &serde_json::Value) -> Option<ProfileEffect> {
         .as_array()?
         .iter()
         .find(|item| item["effects"].is_array())
-        .and_then(|item| serde_json::from_value(item.clone()).ok())
+        .and_then(|item| ProfileEffect::deserialize(item).ok())
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
