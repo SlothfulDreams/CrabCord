@@ -14,7 +14,6 @@ use gpui_kit::*;
 use super::field_label;
 use crate::session::Session;
 
-/// Asks for a name, then creates a text or voice channel in `guild`.
 /// What a create dialog makes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Creating {
@@ -23,6 +22,7 @@ pub enum Creating {
     Category,
 }
 
+/// Asks for a name, then creates a channel or category in `guild`.
 pub fn open_create_channel(
     session: Entity<Session>,
     guild: Snowflake,
@@ -104,13 +104,12 @@ pub fn open_edit_channel(
     let Some(current) = session.read(cx).store.channels.get(&channel).cloned() else {
         return;
     };
-    let name = cx.new(|cx| {
-        InputState::new(window, cx).default_value(current.name.clone().unwrap_or_default())
-    });
+    let name =
+        cx.new(|cx| InputState::new(window, cx).default_value(current.name.unwrap_or_default()));
     let topic = cx.new(|cx| {
         InputState::new(window, cx)
             .placeholder("Let everyone know how to use this channel!")
-            .default_value(current.topic.clone().unwrap_or_default())
+            .default_value(current.topic.unwrap_or_default())
     });
     let slowmode = cx.new(|cx| {
         InputState::new(window, cx)

@@ -167,7 +167,6 @@ pub fn audit_log(log: &Value) -> AnyElement {
             .find(|u| u["id"] == *user)
             .and_then(|u| u["global_name"].as_str().or_else(|| u["username"].as_str()))
             .unwrap_or("Someone")
-            .to_owned()
     };
     let entries = log["audit_log_entries"]
         .as_array()
@@ -275,7 +274,7 @@ pub fn webhooks(
             let hook_id = Snowflake::from_json(&hook["id"])?;
             let channel = Snowflake::from_json(&hook["channel_id"])
                 .and_then(|c| store.channels.get(&c))
-                .and_then(|c| c.name.clone())
+                .and_then(|c| c.name.as_deref())
                 .map_or_default(|n| format!("#{n}"));
             let url = hook["token"]
                 .as_str()

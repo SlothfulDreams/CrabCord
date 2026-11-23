@@ -55,7 +55,7 @@ impl ServerSettingsView {
                 || name.to_lowercase().contains(&query)
                 || username.to_lowercase().contains(&query)
         });
-        members.sort_by_key(|(_, name, _)| name.to_lowercase());
+        members.sort_by_cached_key(|(_, name, _)| name.to_lowercase());
         let total = members.len();
         let session = self.session.clone();
         let rows = members.into_iter().take(200).map(|(id, name, username)| {
@@ -124,7 +124,7 @@ impl ServerSettingsView {
             .store
             .guilds
             .get(&guild)
-            .map_or_default(|g| g.stickers.clone());
+            .map_or(&[][..], |g| &g.stickers);
         div()
             .flex()
             .flex_col()
@@ -177,7 +177,7 @@ impl ServerSettingsView {
                             })),
                     ),
             )
-            .children(stickers.into_iter().map(|sticker| {
+            .children(stickers.iter().map(|sticker| {
                 let id = sticker.id;
                 div()
                     .py_2()
@@ -189,7 +189,7 @@ impl ServerSettingsView {
                     .child(
                         img(crabcord_api::cdn::sticker(id, sticker.format_type, 96)).size(px(48.)),
                     )
-                    .child(div().flex_1().child(sticker.name))
+                    .child(div().flex_1().child(sticker.name.clone()))
                     .child(
                         Button::new(SharedString::from(format!("delete-sticker-{id}")))
                             .ghost()
@@ -208,7 +208,7 @@ impl ServerSettingsView {
     pub(super) fn render_soundboard(&self, cx: &Context<Self>) -> AnyElement {
         let palette = palette();
         let guild = self.guild;
-        let sounds = self.session.read(cx).guild_sounds(guild).to_vec();
+        let sounds = self.session.read(cx).guild_sounds(guild);
         div()
             .flex()
             .flex_col()
@@ -258,7 +258,7 @@ impl ServerSettingsView {
                             })),
                     ),
             )
-            .children(sounds.into_iter().map(|sound| {
+            .children(sounds.iter().map(|sound| {
                 let id = sound.sound_id;
                 div()
                     .py_2()
@@ -272,7 +272,7 @@ impl ServerSettingsView {
                             .w(px(24.))
                             .child(sound.emoji_name.clone().unwrap_or_default()),
                     )
-                    .child(div().flex_1().child(sound.name))
+                    .child(div().flex_1().child(sound.name.clone()))
                     .child(
                         Button::new(SharedString::from(format!("delete-sound-{id}")))
                             .ghost()
@@ -292,7 +292,7 @@ impl ServerSettingsView {
         let palette = palette();
         let guild = self.guild;
         let enabled = page["enabled"].as_bool().unwrap_or(false);
-        let prompts = page["prompts"].as_array().cloned().unwrap_or_default();
+        let prompts = page["prompts"].as_array().map_or(&[][..], Vec::as_slice);
         div()
             .flex()
             .flex_col()
@@ -346,13 +346,18 @@ impl ServerSettingsView {
     pub(super) fn render_safety(&self, cx: &Context<Self>) -> AnyElement {
         let palette = palette();
         let guild = self.guild;
-        let properties = self
+        let (verification_level, explicit_content_filter) = self
             .session
             .read(cx)
             .store
             .guilds
             .get(&guild)
-            .map_or_default(|g| g.properties.clone());
+            .map_or_default(|g| {
+                (
+                    g.properties.verification_level,
+                    g.properties.explicit_content_filter,
+                )
+            });
         let set = |field: &'static str, value: u8| {
             cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
                 this.change(cx, move |client| async move {
@@ -375,7 +380,7 @@ impl ServerSettingsView {
                         let level = level as u8;
                         Button::new(SharedString::from(format!("verification-{level}")))
                             .map(|b| {
-                                if properties.verification_level == level {
+                                if verification_level == level {
                                     b.primary()
                                 } else {
                                     b.ghost()
@@ -391,7 +396,7 @@ impl ServerSettingsView {
                 let level = level as u8;
                 Button::new(SharedString::from(format!("content-filter-{level}")))
                     .map(|b| {
-                        if properties.explicit_content_filter == level {
+                        if explicit_content_filter == level {
                             b.primary()
                         } else {
                             b.ghost()

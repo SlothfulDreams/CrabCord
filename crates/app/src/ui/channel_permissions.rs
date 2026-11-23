@@ -155,7 +155,7 @@ pub fn open_channel_permissions(
             .into_iter()
             .flatten()
             .filter(|(id, _)| !overwrites.iter().any(|o| o.id == **id))
-            .map(|(id, role)| (*id, role.name.clone(), role.position))
+            .map(|(id, role)| (*id, role.name.as_str(), role.position))
             .collect();
         addable.sort_by_key(|(_, _, position)| std::cmp::Reverse(*position));
         let add = addable.into_iter().take(12).map(|(id, name, _)| {
@@ -219,7 +219,7 @@ pub fn open_channel_permissions(
             .w(px(640.))
             .title(format!(
                 "Permissions · #{}",
-                current.name.clone().unwrap_or_default()
+                current.name.as_deref().unwrap_or_default()
             ))
             .child(
                 div()

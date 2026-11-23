@@ -2,7 +2,7 @@
 //! permissions, emoji, invites and bans. Each page needs the permission
 //! Discord asks for it.
 
-use super::field_label;
+use super::{Loading, field_label};
 use crabcord_api::models::{GuildBan, Invite};
 use crabcord_api::{Permissions, Snowflake};
 use gpui_kit::assets::IconName;
@@ -142,7 +142,8 @@ pub struct ServerSettingsView {
     invites: Option<Loaded<Invite>>,
     bans: Option<Loaded<GuildBan>>,
     /// What the other pages fetched; absent until opened, None while loading.
-    pages: HashMap<Section, Option<Result<Value, String>>>,
+    /// Shared so rendering a page each frame doesn't copy what it fetched.
+    pages: HashMap<Section, Loading<Rc<Value>>>,
     event_draft: EventDraft,
     welcome_description: Entity<InputState>,
     /// Whether the welcome description has been filled in from Discord.
@@ -205,11 +206,10 @@ impl ServerSettingsView {
     fn sections(&self, cx: &App) -> Vec<Section> {
         let store = &self.session.read(cx).store;
         let permissions = store.guild_permissions(self.guild);
-        let features = store
-            .guilds
-            .get(&self.guild)
-            .map_or_default(|g| g.properties.features.clone());
-        let has = |feature: &str| features.iter().any(|f| f == feature);
+        let guild = store.guilds.get(&self.guild);
+        let has = |feature: &str| {
+            guild.is_some_and(|g| g.properties.features.iter().any(|f| f == feature))
+        };
         SECTIONS
             .into_iter()
             .filter(|s| permissions.contains(s.permission()))
@@ -262,8 +262,10 @@ impl ServerSettingsView {
             })
             .await;
             this.update(cx, |this, cx| {
-                this.pages
-                    .insert(section, Some(result.map_err(|e| e.to_string())));
+                this.pages.insert(
+                    section,
+                    Some(result.map(Rc::new).map_err(|e| e.to_string())),
+                );
                 cx.notify();
             })
             .ok();
@@ -414,7 +416,7 @@ impl ServerSettingsView {
         .detach();
     }
 
-    /// Runs a server change, refreshing `then` when it succeeds.
+    /// Runs a server change, refreshing the open page when it succeeds.
     fn change<Fut>(
         &mut self,
         cx: &mut Context<Self>,
@@ -459,7 +461,7 @@ impl ServerSettingsView {
         else {
             return;
         };
-        let name = cx.new(|cx| InputState::new(window, cx).default_value(found.name.clone()));
+        let name = cx.new(|cx| InputState::new(window, cx).default_value(found.name));
         let color = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("#000000")
@@ -622,7 +624,6 @@ impl ServerSettingsView {
             .into_iter()
             .flat_map(|g| g.roles.values())
             .filter(|r| r.id != guild)
-            .cloned()
             .collect();
         roles.sort_by_key(|r| std::cmp::Reverse(r.position));
         let list = div()
@@ -639,11 +640,14 @@ impl ServerSettingsView {
                         cx.spawn(async move |this, cx| {
                             let created =
                                 on_tokio(async move { client.create_role(guild).await }).await;
-                            if let Ok(role) = created {
-                                this.update_in(cx, |this, window, cx| {
-                                    this.edit_role(role.id, window, cx);
-                                })
-                                .ok();
+                            match created {
+                                Ok(role) => {
+                                    this.update_in(cx, |this, window, cx| {
+                                        this.edit_role(role.id, window, cx);
+                                    })
+                                    .ok();
+                                }
+                                Err(err) => tracing::warn!("couldn't create a role: {err}"),
                             }
                         })
                         .detach();
@@ -799,10 +803,7 @@ impl ServerSettingsView {
         let palette = palette();
         let store = &self.session.read(cx).store;
         let guild = self.guild;
-        let emojis = store
-            .guilds
-            .get(&guild)
-            .map_or_default(|g| g.emojis.clone());
+        let emojis = store.guilds.get(&guild).map_or(&[][..], |g| &g.emojis);
         div()
             .flex()
             .flex_col()
@@ -842,9 +843,9 @@ impl ServerSettingsView {
                             })),
                     ),
             )
-            .children(emojis.into_iter().filter_map(|emoji| {
+            .children(emojis.iter().filter_map(|emoji| {
                 let id = emoji.id?;
-                let name = emoji.name.clone().unwrap_or_default();
+                let name = emoji.name.as_deref().unwrap_or_default();
                 Some(
                     div()
                         .py_2()
@@ -903,7 +904,7 @@ impl ServerSettingsView {
                 let channel = invite
                     .channel
                     .as_ref()
-                    .and_then(|c| c.name.clone())
+                    .and_then(|c| c.name.as_deref())
                     .map_or_default(|n| format!("#{n}"));
                 div()
                     .py_2()
