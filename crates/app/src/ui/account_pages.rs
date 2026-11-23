@@ -14,7 +14,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde_json::Value;
 
-use super::field_label;
+use super::{Loading, field_label};
 use crate::session::{Session, on_tokio};
 use crate::settings::AppSettings;
 use crate::theme::palette;
@@ -220,7 +220,7 @@ pub fn privacy(session: &Entity<Session>, current: Privacy) -> AnyElement {
 /// Settings → Connections: the accounts you've linked to Discord.
 pub struct ConnectionsView {
     session: Entity<Session>,
-    connections: Option<Result<Vec<Value>, String>>,
+    connections: Loading<Vec<Value>>,
 }
 
 impl ConnectionsView {
@@ -281,6 +281,7 @@ impl ConnectionsView {
 impl Render for ConnectionsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = palette();
+        let hide_names = AppSettings::get(cx).hide_personal_info();
         let list: AnyElement = match &self.connections {
             None => div()
                 .text_color(palette.text_muted)
@@ -306,7 +307,7 @@ impl Render for ConnectionsView {
                         .map(|(index, connection)| {
                             let kind = connection["type"].as_str().unwrap_or_default().to_owned();
                             let id = connection["id"].as_str().unwrap_or_default().to_owned();
-                            let name = if AppSettings::get(cx).hide_personal_info() {
+                            let name = if hide_names {
                                 "Hidden by Streamer Mode".to_owned()
                             } else {
                                 connection["name"].as_str().unwrap_or_default().to_owned()

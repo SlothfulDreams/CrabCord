@@ -145,8 +145,8 @@ impl VoiceSettingsView {
         let palette = palette();
         let mut options: Vec<(String, Option<String>)> = vec![("Default".to_owned(), None)];
         options.extend(devices.iter().map(|d| (d.clone(), Some(d.clone()))));
+        let current = selected.unwrap_or("Default").to_owned();
         let selected = selected.map(str::to_owned);
-        let current = selected.clone().unwrap_or_else(|| "Default".to_owned());
         div()
             .flex_1()
             .min_w_0()
@@ -201,7 +201,7 @@ fn labelled_slider(slider: &Entity<SliderState>, label: String) -> impl IntoElem
 impl Render for VoiceSettingsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = palette();
-        let settings = AppSettings::get(cx).clone();
+        let settings = AppSettings::get(cx);
         let level = self.control.input_level_db();
         // Map -100..0 dB onto the meter's width.
         let fraction = |db: f32| ((db + 100.0) / 100.0).clamp(0.0, 1.0);

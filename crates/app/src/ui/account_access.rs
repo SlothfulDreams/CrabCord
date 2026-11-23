@@ -84,7 +84,7 @@ impl Render for DevicesView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = palette();
         let devices = match loaded(&self.devices) {
-            Ok(devices) => devices.clone(),
+            Ok(devices) => devices,
             Err(status) => return div().child(status),
         };
         let all: Vec<String> = devices
@@ -101,7 +101,7 @@ impl Render for DevicesView {
                     .pb_2()
                     .child("Everywhere you're signed in to Discord besides here."),
             )
-            .children(devices.into_iter().filter_map(|device| {
+            .children(devices.iter().filter_map(|device| {
                 let hash = device["id_hash"].as_str()?.to_owned();
                 let info = &device["client_info"];
                 let what = [info["platform"].as_str(), info["os"].as_str()]
@@ -211,7 +211,7 @@ impl Render for AuthorizedAppsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = palette();
         let apps = match loaded(&self.apps) {
-            Ok(apps) => apps.clone(),
+            Ok(apps) => apps,
             Err(status) => return div().child(status),
         };
         if apps.is_empty() {
@@ -223,7 +223,7 @@ impl Render for AuthorizedAppsView {
         div()
             .flex()
             .flex_col()
-            .children(apps.into_iter().filter_map(|app| {
+            .children(apps.iter().filter_map(|app| {
                 let token = app["id"].as_str()?.to_owned();
                 let name = app["application"]["name"]
                     .as_str()
@@ -336,8 +336,8 @@ pub fn language(session: &Entity<Session>, cx: &App) -> AnyElement {
         .store
         .settings
         .locale
-        .clone()
-        .unwrap_or_else(|| "en-US".to_owned());
+        .as_deref()
+        .unwrap_or("en-US");
     div()
         .flex()
         .flex_col()
@@ -346,14 +346,13 @@ pub fn language(session: &Entity<Session>, cx: &App) -> AnyElement {
             "The language Discord uses with you: in emails, Discovery and the names apps give their commands. CrabCord itself stays in English.",
         ))
         .child(div().flex().flex_wrap().gap_2().children(LANGUAGES.iter().map(|(code, name)| {
-            let (session, code) = (session.clone(), (*code).to_owned());
+            let (session, code) = (session.clone(), *code);
             Button::new(SharedString::from(format!("locale-{code}")))
                 .small()
                 .label(*name)
                 .map(|b| if current == code { b.primary() } else { b.secondary() })
                 .on_click(move |_, _, cx| {
-                    let code = code.clone();
-                    session.update(cx, |s, cx| s.set_locale(code, cx));
+                    session.update(cx, |s, cx| s.set_locale(code.to_owned(), cx));
                 })
         })))
         .into_any_element()

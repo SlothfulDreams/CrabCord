@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crabcord_api::Snowflake;
 use gpui_kit::{App, Global};
@@ -170,48 +171,45 @@ pub const DEFAULT_CHAT_FONT_SIZE: f32 = 16.0;
 
 /// The clock setting, where code that formats times can see it without
 /// the app at hand.
-static CLOCK_24H: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static CLOCK_24H: AtomicBool = AtomicBool::new(false);
 
 /// The role-colour setting, likewise.
-static ROLE_COLORS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+static ROLE_COLORS: AtomicBool = AtomicBool::new(true);
 
 /// Whether names show in their role's colour.
 pub fn role_colors() -> bool {
-    ROLE_COLORS.load(std::sync::atomic::Ordering::Relaxed)
+    ROLE_COLORS.load(Ordering::Relaxed)
 }
 
-static SHOW_EMBEDS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
-static INLINE_MEDIA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
-static ANIMATE_EMOJI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
-static ANIMATE_AVATARS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+static SHOW_EMBEDS: AtomicBool = AtomicBool::new(true);
+static INLINE_MEDIA: AtomicBool = AtomicBool::new(true);
+static ANIMATE_EMOJI: AtomicBool = AtomicBool::new(true);
+static ANIMATE_AVATARS: AtomicBool = AtomicBool::new(true);
 
 /// Whether embeds and link previews show under messages.
 pub fn show_embeds() -> bool {
-    SHOW_EMBEDS.load(std::sync::atomic::Ordering::Relaxed)
+    SHOW_EMBEDS.load(Ordering::Relaxed)
 }
 
 /// Whether pictures and videos show in chat rather than as files.
 pub fn inline_media() -> bool {
-    INLINE_MEDIA.load(std::sync::atomic::Ordering::Relaxed)
+    INLINE_MEDIA.load(Ordering::Relaxed)
 }
 
 /// Whether animated emoji move.
 pub fn animate_emoji() -> bool {
-    ANIMATE_EMOJI.load(std::sync::atomic::Ordering::Relaxed)
+    ANIMATE_EMOJI.load(Ordering::Relaxed)
 }
 
 /// Whether avatars play when hovered.
 pub fn animate_avatars() -> bool {
-    ANIMATE_AVATARS.load(std::sync::atomic::Ordering::Relaxed)
+    ANIMATE_AVATARS.load(Ordering::Relaxed)
 }
 
 /// How to write a time of day, as `strftime` takes it, in the clock you
 /// chose; with seconds if `seconds`.
 pub fn time_format(seconds: bool) -> &'static str {
-    match (
-        CLOCK_24H.load(std::sync::atomic::Ordering::Relaxed),
-        seconds,
-    ) {
+    match (CLOCK_24H.load(Ordering::Relaxed), seconds) {
         (true, false) => "%H:%M",
         (true, true) => "%H:%M:%S",
         (false, false) => "%-I:%M %p",
@@ -475,18 +473,29 @@ impl AppSettings {
     }
 
     pub fn load() -> Self {
-        let settings: Self = Self::path()
-            .and_then(|path| std::fs::read(path).ok())
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
-        settings
+        let Some(path) = Self::path() else {
+            return Self::default();
+        };
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            // The first run has no settings file yet.
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Self::default(),
+            Err(err) => {
+                tracing::warn!("could not read settings, using defaults: {err}");
+                return Self::default();
+            }
+        };
+        serde_json::from_slice(&bytes).unwrap_or_else(|err| {
+            tracing::warn!("could not parse settings, using defaults: {err}");
+            Self::default()
+        })
     }
 
     /// Puts the look settings in effect: theme, zoom, clock and role
     /// colours.
     pub fn apply(&self, cx: &mut App) {
-        CLOCK_24H.store(self.clock_24h, std::sync::atomic::Ordering::Relaxed);
-        ROLE_COLORS.store(self.role_colors, std::sync::atomic::Ordering::Relaxed);
+        CLOCK_24H.store(self.clock_24h, Ordering::Relaxed);
+        ROLE_COLORS.store(self.role_colors, Ordering::Relaxed);
         let display = [
             (&SHOW_EMBEDS, self.show_embeds),
             (&INLINE_MEDIA, self.inline_media),
@@ -494,7 +503,7 @@ impl AppSettings {
             (&ANIMATE_AVATARS, !self.reduced_motion),
         ];
         for (flag, on) in display {
-            flag.store(on, std::sync::atomic::Ordering::Relaxed);
+            flag.store(on, Ordering::Relaxed);
         }
         self.theme.apply(cx);
         // Everything is sized in rems, which follow the theme's font size.

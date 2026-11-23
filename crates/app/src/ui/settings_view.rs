@@ -131,8 +131,7 @@ impl SettingsView {
         let this = cx.weak_entity();
         let catcher = cx.intercept_keystrokes(move |event, _, cx| {
             cx.stop_propagation();
-            let keystroke = event.keystroke.clone();
-            this.update(cx, |this, cx| this.recorded(&keystroke, cx))
+            this.update(cx, |this, cx| this.recorded(&event.keystroke, cx))
                 .ok();
         });
         self.recording = Some((action, catcher));
@@ -388,9 +387,9 @@ impl SettingsView {
                 .child(div().child(value))
         };
         let hidden = AppSettings::get(cx).hide_personal_info();
-        let email = match &me.email {
+        let email = match me.email.as_deref() {
             _ if hidden => "Hidden by Streamer Mode".to_owned(),
-            Some(email) => redact_email(email.clone()),
+            Some(email) => redact_email(email),
             None => "Not set".to_owned(),
         };
         let phone = match me.phone.as_deref() {
@@ -945,18 +944,26 @@ impl SettingsView {
     }
 }
 
-fn redact_email(email: String) -> String {
+fn redact_email(email: &str) -> String {
     match email.split_once('@') {
         Some((_, domain)) => format!("**********@{domain}"),
-        None => email,
+        None => email.to_owned(),
     }
 }
 
 /// Keeps only the last four characters of a phone number.
 fn redact_phone(phone: &str) -> String {
-    let chars: Vec<char> = phone.chars().collect();
-    let last_four: String = chars[chars.len().saturating_sub(4)..].iter().collect();
+    let hidden = phone.chars().count().saturating_sub(4);
+    let last_four: String = phone.chars().skip(hidden).collect();
     format!("******{last_four}")
+}
+
+/// A page's view, or nothing while it hasn't been made.
+fn lazy_page<V: Render>(page: Option<&Entity<V>>) -> AnyElement {
+    page.map_or_else(
+        || div().into_any_element(),
+        |page| page.clone().into_any_element(),
+    )
 }
 
 impl Focusable for SettingsView {
@@ -1017,24 +1024,12 @@ impl Render for SettingsView {
                 &self.session,
                 self.session.read(cx).store.settings.privacy,
             ),
-            Section::Devices => match &self.devices {
-                Some(view) => view.clone().into_any_element(),
-                None => div().into_any_element(),
-            },
-            Section::AuthorizedApps => match &self.authorized_apps {
-                Some(view) => view.clone().into_any_element(),
-                None => div().into_any_element(),
-            },
+            Section::Devices => lazy_page(self.devices.as_ref()),
+            Section::AuthorizedApps => lazy_page(self.authorized_apps.as_ref()),
             Section::ActivityPrivacy => super::account_access::activity_privacy(&self.session, cx),
             Section::Language => super::account_access::language(&self.session, cx),
-            Section::Connections => match &self.connections {
-                Some(view) => view.clone().into_any_element(),
-                None => div().into_any_element(),
-            },
-            Section::Profiles => match &self.profile_editor {
-                Some(editor) => editor.clone().into_any_element(),
-                None => div().into_any_element(),
-            },
+            Section::Connections => lazy_page(self.connections.as_ref()),
+            Section::Profiles => lazy_page(self.profile_editor.as_ref()),
             Section::Appearance => self.render_appearance(cx),
             Section::Notifications => self.render_notifications(cx),
             Section::StreamerMode => self.render_streamer_mode(cx),
@@ -1159,5 +1154,30 @@ impl Render for SettingsView {
                             .child("ESC"),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{redact_email, redact_phone};
+
+    #[test]
+    fn redact_email_keeps_only_the_domain() {
+        assert_eq!(redact_email("crab@example.com"), "**********@example.com");
+    }
+
+    #[test]
+    fn redact_email_leaves_an_address_without_a_domain_alone() {
+        assert_eq!(redact_email("crab"), "crab");
+    }
+
+    #[test]
+    fn redact_phone_keeps_the_last_four_characters() {
+        assert_eq!(redact_phone("+15551234567"), "******4567");
+    }
+
+    #[test]
+    fn redact_phone_keeps_a_short_number_whole() {
+        assert_eq!(redact_phone("123"), "******123");
     }
 }
