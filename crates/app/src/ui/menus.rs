@@ -36,6 +36,53 @@ pub fn danger_menu_item(label: impl Into<SharedString>, icon: Option<IconName>) 
     menu_row(label.into(), icon, true)
 }
 
+/// A [`menu_item`] with Discord's checkbox at its right.
+pub fn checkbox_menu_item(
+    label: impl Into<SharedString>,
+    icon: IconName,
+    checked: bool,
+) -> PopupMenuItem {
+    let label: SharedString = label.into();
+    PopupMenuItem::element(move |_, _| {
+        let palette = palette();
+        div()
+            .h(px(36.))
+            .w_full()
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_sm()
+            .line_height(px(18.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(palette.strong)
+            .child(
+                Icon::new(icon)
+                    .size_5()
+                    .flex_none()
+                    .text_color(palette.text_subtle),
+            )
+            .child(div().flex_1().child(label.clone()))
+            .child(
+                div()
+                    .flex_none()
+                    .size(px(18.))
+                    .rounded(px(4.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .map(|s| {
+                        if checked {
+                            s.bg(palette.accent)
+                                .text_color(white())
+                                .child(Icon::new(IconName::Check).size_3())
+                        } else {
+                            s.border_1().border_color(palette.text_muted)
+                        }
+                    }),
+            )
+    })
+}
+
 fn menu_row(label: SharedString, icon: Option<IconName>, danger: bool) -> PopupMenuItem {
     PopupMenuItem::element(move |_, _| {
         let palette = palette();
@@ -254,6 +301,156 @@ pub fn invite_channel(store: &crabcord_store::Store, guild: Snowflake) -> Option
                 .contains(Permissions::CREATE_INSTANT_INVITE)
         })
         .map(|c| c.id)
+}
+
+/// The menu under a server's name above its channels, in Discord's order:
+/// inviting and apps, what the channel list shows, your profile there, and
+/// leaving.
+pub fn guild_header_menu(session: Entity<Session>) -> MenuFor {
+    Rc::new(move |menu, guild_id, _, cx| {
+        let menu = menu.min_w(px(220.));
+        let store = &session.read(cx).store;
+        let Some(guild) = store.guilds.get(&guild_id) else {
+            return menu;
+        };
+        let owner = guild.properties.owner_id == store.my_id();
+        let name = guild.properties.name.clone();
+        let permissions = store.guild_permissions(guild_id);
+        let settings = store.guild_settings.get(&Some(guild_id));
+        let hide_muted = settings.is_some_and(|s| s.hide_muted_channels);
+        let picked_only =
+            settings.is_some_and(|s| s.flags & crate::session::OPT_IN_CHANNELS_ON != 0);
+        let community = guild.properties.features.iter().any(|f| f == "COMMUNITY");
+        let change = |change: crate::session::NotificationChange| {
+            let session = session.clone();
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                session.update(cx, |s, cx| {
+                    s.change_notifications(Some(guild_id), change, cx);
+                });
+            }
+        };
+
+        let mut menu = menu;
+        if let Some(channel) = invite_channel(store, guild_id) {
+            let session = session.clone();
+            menu = menu.item(
+                icon_menu_item("Invite to Server", IconName::UserPlus).on_click(move |_, _, cx| {
+                    session.update(cx, |s, cx| s.invite_people(channel, cx));
+                }),
+            );
+        }
+        let apps = session.clone();
+        menu = menu
+            .item(
+                icon_menu_item("App Directory", IconName::LayoutGrid).on_click(
+                    move |_, window, cx| {
+                        super::dialogs::app_directory::open(apps.clone(), window, cx);
+                    },
+                ),
+            )
+            .separator();
+        if permissions.intersects(
+            Permissions::MANAGE_GUILD
+                | Permissions::MANAGE_ROLES
+                | Permissions::MANAGE_EXPRESSIONS
+                | Permissions::BAN_MEMBERS,
+        ) {
+            let session = session.clone();
+            menu = menu.item(
+                icon_menu_item("Server Settings", IconName::Settings).on_click(move |_, _, cx| {
+                    session.update(cx, |s, cx| s.open_server_settings(guild_id, cx));
+                }),
+            );
+        }
+        if permissions.contains(Permissions::MANAGE_CHANNELS) {
+            use super::dialogs::channel::{Creating, open_create_channel};
+            let create = |label: &'static str, icon: IconName, creating: Creating| {
+                let session = session.clone();
+                icon_menu_item(label, icon).on_click(move |_, window, cx| {
+                    open_create_channel(session.clone(), guild_id, creating, window, cx);
+                })
+            };
+            menu = menu
+                .item(create(
+                    "Create Channel",
+                    IconName::CirclePlus,
+                    Creating::Channel(None),
+                ))
+                .item(create(
+                    "Create Category",
+                    IconName::FolderPlus,
+                    Creating::Category,
+                ));
+        }
+        if community {
+            menu = menu.item(
+                checkbox_menu_item("Show All Channels", IconName::Eye, !picked_only).on_click(
+                    change(crate::session::NotificationChange::PickedChannelsOnly(
+                        !picked_only,
+                    )),
+                ),
+            );
+        }
+        let notify = session.clone();
+        menu = menu
+            .item(
+                icon_menu_item("Notification Settings", IconName::Bell).on_click(
+                    move |_, window, cx| {
+                        super::dialogs::notifications::open_notification_settings(
+                            notify.clone(),
+                            super::dialogs::notifications::Notifying::Server(guild_id),
+                            window,
+                            cx,
+                        );
+                    },
+                ),
+            )
+            .separator();
+        if permissions.contains(Permissions::CHANGE_NICKNAME) {
+            let session = session.clone();
+            let me = store.my_id();
+            menu = menu.item(
+                icon_menu_item("Edit Per-server Profile", IconName::Pencil).on_click(
+                    move |_, window, cx| {
+                        super::dialogs::moderation::open_nickname(
+                            session.clone(),
+                            guild_id,
+                            me,
+                            true,
+                            window,
+                            cx,
+                        );
+                    },
+                ),
+            );
+        }
+        menu = menu.item(
+            checkbox_menu_item("Hide Muted Channels", IconName::EyeOff, hide_muted).on_click(
+                change(crate::session::NotificationChange::HideMutedChannels(
+                    !hide_muted,
+                )),
+            ),
+        );
+        if !owner {
+            let session = session.clone();
+            menu = menu.separator().item(
+                danger_menu_item("Leave Server", Some(IconName::LogOut)).on_click(
+                    move |_, window, cx| {
+                        let session = session.clone();
+                        super::confirm_danger(
+                            format!("Leave '{name}'"),
+                            "You won't be able to rejoin this server unless you are re-invited.",
+                            "Leave Server",
+                            move |cx| session.update(cx, |s, cx| s.leave_guild(guild_id, cx)),
+                            window,
+                            cx,
+                        );
+                    },
+                ),
+            );
+        }
+        menu
+    })
 }
 
 pub fn guild_menu(session: Entity<Session>) -> MenuFor {

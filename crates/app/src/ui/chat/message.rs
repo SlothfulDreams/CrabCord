@@ -114,6 +114,11 @@ impl ChatView {
                     .interaction_metadata
                     .as_ref()
                     .is_some_and(|i| i.get("user").is_some()));
+        if !message.kind.is_regular() {
+            return decorate(self.render_system_message(store, message, guild, cx))
+                .w_full()
+                .when(!grouped, |s| s.mt(px(17.)));
+        }
         let row = div()
             .w_full()
             .pl_4()
@@ -227,6 +232,134 @@ impl ChatView {
                         .child(body),
                 ),
             )
+    }
+
+    /// A system message (a join, a pin, a boost, a thread) as Discord draws
+    /// one: an icon in the avatar's place, then a line naming who did it.
+    fn render_system_message(
+        &self,
+        store: &Store,
+        message: &Message,
+        guild: Option<Snowflake>,
+        cx: &Context<Self>,
+    ) -> Div {
+        let palette = palette();
+        let (icon, color) = match message.kind {
+            MessageType::UserJoin | MessageType::RecipientAdd => {
+                (IconName::ArrowRight, palette.online)
+            }
+            MessageType::RecipientRemove => (IconName::ArrowLeft, palette.danger),
+            MessageType::ChannelPinnedMessage => (IconName::Pin, palette.text_muted),
+            MessageType::GuildBoost
+            | MessageType::GuildBoostTier1
+            | MessageType::GuildBoostTier2
+            | MessageType::GuildBoostTier3 => (IconName::Rocket, crate::theme::hex(0xff73fa)),
+            MessageType::Call => (IconName::Phone, palette.online),
+            MessageType::ChannelNameChange | MessageType::ChannelIconChange => {
+                (IconName::Pencil, palette.text_muted)
+            }
+            MessageType::ThreadCreated => (IconName::MessageSquareText, palette.text_muted),
+            _ => (IconName::Info, palette.text_muted),
+        };
+        let author = message.author.id;
+        let name_color = guild
+            .filter(|_| crate::settings::role_colors())
+            .and_then(|g| store.member_color(g, author))
+            .map_or(palette.strong, crate::theme::hex);
+        let name = store.author_name(message);
+        let full = system_text(store, message);
+        // The action, with the name it starts with taken off to be drawn
+        // apart.
+        let action = full.strip_prefix(name.as_str()).unwrap_or(&full).to_owned();
+        let thread = message
+            .thread
+            .as_deref()
+            .filter(|_| message.kind == MessageType::ThreadCreated)
+            .map(|t| (t.id, t.name.clone().unwrap_or_default()));
+        div()
+            .relative()
+            .pl(px(72.))
+            .pr_6()
+            .py(px(2.))
+            .line_height(relative(1.375))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(28.))
+                    .top(px(5.))
+                    .child(Icon::new(icon).size_4().text_color(color)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_baseline()
+                    .text_color(palette.text_muted)
+                    .child(
+                        div()
+                            .id(ElementId::Name(
+                                format!("system-name-{}", message.id).into(),
+                            ))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(name_color)
+                            .cursor_pointer()
+                            .hover(|s| s.underline())
+                            .child(name)
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.emit(ChatEvent::OpenProfile(author));
+                            })),
+                    )
+                    .child(action)
+                    .child(
+                        div()
+                            .ml_1()
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(palette.text_faint)
+                            .child(format_timestamp(message.timestamp)),
+                    ),
+            )
+            .when_some(thread, |s, (id, name)| {
+                s.child(
+                    div()
+                        .id(ElementId::Name(format!("thread-card-{id}").into()))
+                        .mt_1()
+                        .max_w(px(480.))
+                        .px_2()
+                        .py_1p5()
+                        .rounded(px(4.))
+                        .bg(palette.input)
+                        .border_1()
+                        .border_color(palette.chip)
+                        .cursor_pointer()
+                        .text_sm()
+                        .child(
+                            div()
+                                .flex()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(palette.strong)
+                                        .child(name),
+                                )
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(palette.link)
+                                        .child("See Thread ›"),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_color(palette.text_muted)
+                                .child("There are no recent messages in this thread."),
+                        )
+                        .on_click(
+                            cx.listener(move |_, _, _, cx| cx.emit(ChatEvent::OpenChannel(id))),
+                        ),
+                )
+            })
     }
 
     /// The menu for a message's author: the same one the member list has.
@@ -1096,7 +1229,7 @@ fn system_text(store: &Store, message: &Message) -> String {
             format!("{author} changed the channel name: {}", message.content)
         }
         MessageType::ChannelIconChange => format!("{author} changed the channel icon."),
-        MessageType::ThreadCreated => format!("{author} started a thread: {}", message.content),
+        MessageType::ThreadCreated => format!("{author} started a thread: {}.", message.content),
         _ => message.content.clone(),
     }
 }

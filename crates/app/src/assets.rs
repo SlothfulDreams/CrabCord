@@ -8,6 +8,13 @@ gpui_kit::assets::icon_assets!(
     AppIcons,
     [
         Inbox,
+        ArrowLeft,
+        ArrowRight,
+        Info,
+        Eye,
+        EyeOff,
+        FolderPlus,
+        LayoutGrid,
         CircleUser,
         AtSign,
         User,

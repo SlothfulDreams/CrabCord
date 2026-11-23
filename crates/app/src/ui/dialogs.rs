@@ -1,7 +1,7 @@
 //! Dialogs opened from menus and buttons: each stands on its own.
 
 pub mod add_server;
-mod app_directory;
+pub(super) mod app_directory;
 pub mod app_modal;
 pub mod channel;
 mod channel_permissions;

@@ -150,6 +150,7 @@ pub fn render_guild_sidebar(
             .justify_start()
             .child(
                 div()
+                    .w_full()
                     .min_w_0()
                     .flex()
                     .items_center()

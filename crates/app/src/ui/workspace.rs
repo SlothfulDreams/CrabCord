@@ -18,7 +18,7 @@ use super::forum::ForumView;
 use super::friends::FriendsView;
 use super::guild_rail::{OnOpenDm, OnSelectGuild, OnToggleFolder, RailView};
 use super::members::{MemberListView, OnUser};
-use super::menus::{channel_menu, guild_menu};
+use super::menus::{channel_menu, guild_header_menu};
 use super::panel::{MessagePanel, PanelEvent, PanelKind};
 use super::profile::{POPOUT_WIDTH, ProfileCard, ProfileEvent, open_profile};
 use super::server_settings::{ServerSettingsEvent, ServerSettingsView};
@@ -233,7 +233,7 @@ impl Workspace {
                 on_toggle_category,
                 on_friends,
                 menu: channel_menu(session.clone()),
-                guild_menu: guild_menu(session.clone()),
+                guild_menu: guild_header_menu(session.clone()),
             };
             let session = session.clone();
             cx.new(|cx| SidebarView::new(session, handlers, cx))
