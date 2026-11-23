@@ -107,6 +107,38 @@ pub fn render_markdown(source: &str, cx: &MarkdownContext, app: &App) -> AnyElem
         .into_any_element()
 }
 
+/// `text` with `:shortcode:`s of unicode emoji written as the emoji, which
+/// Discord does when it draws a message.
+fn with_shortcodes(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains(':') {
+        return text.into();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find(':') {
+        let after = &rest[start + 1..];
+        let len = after
+            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+')))
+            .unwrap_or(after.len());
+        let emoji = (len > 0 && after[len..].starts_with(':'))
+            .then(|| emojis::get_by_shortcode(&after[..len]))
+            .flatten();
+        match emoji {
+            Some(emoji) => {
+                out.push_str(&rest[..start]);
+                out.push_str(emoji.as_str());
+                rest = &after[len + 1..];
+            }
+            None => {
+                out.push_str(&rest[..=start]);
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out.into()
+}
+
 fn is_jumbo(blocks: &[Block]) -> bool {
     let [Block::Paragraph(inlines)] = blocks else {
         return false;
@@ -116,7 +148,7 @@ fn is_jumbo(blocks: &[Block]) -> bool {
         match inline {
             Inline::CustomEmoji { .. } => emoji += 1,
             Inline::Text(text) => {
-                for c in text.chars() {
+                for c in with_shortcodes(text).chars() {
                     if c.is_whitespace() || is_emoji_modifier(c) {
                         continue;
                     }
@@ -441,7 +473,7 @@ fn flatten(inlines: &[Inline], style: Style, cx: &MarkdownContext, flat: &mut Fl
     let palette = palette();
     for inline in inlines {
         match inline {
-            Inline::Text(text) => push_text(flat, text, style, cx, None),
+            Inline::Text(text) => push_text(flat, &with_shortcodes(text), style, cx, None),
             Inline::LineBreak => flat.text.push('\n'),
             Inline::Bold(children) => flatten(
                 children,
@@ -742,6 +774,15 @@ fn relative(time: DateTime<Utc>, now: DateTime<Utc>) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn writes_shortcodes_as_emoji() {
+        assert_eq!(super::with_shortcodes("hi :hot_face: x"), "hi 🥵 x");
+        assert_eq!(
+            super::with_shortcodes("at 10:30: :nope:"),
+            "at 10:30: :nope:"
+        );
+    }
+
     use super::discord_link;
     use crabcord_api::Snowflake;
 

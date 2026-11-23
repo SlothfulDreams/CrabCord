@@ -21,7 +21,7 @@ pub fn render_embed(embed: &Embed, index: usize, cx: &MarkdownContext, app: &App
     }
 
     let palette = palette();
-    let accent = embed.color.map_or(palette.divider, hex);
+    let accent = embed.color.map_or(palette.chip, hex);
     // Video and article thumbnails are wide, so they go below the text
     // instead of beside it.
     let wide_thumbnail = matches!(kind, "video" | "article");
@@ -34,13 +34,14 @@ pub fn render_embed(embed: &Embed, index: usize, cx: &MarkdownContext, app: &App
     };
     let id = |part: &str| ElementId::Name(format!("{}-embed-{index}-{part}", cx.id).into());
 
-    let mut body = div().flex_1().min_w_0().flex().flex_col().gap_1();
+    let mut body = div().flex_1().min_w_0().flex().flex_col().gap_2();
 
     if let Some(provider) = embed.provider.as_ref().and_then(|p| p.name.clone()) {
         body = body.child(
             div()
                 .text_xs()
-                .text_color(palette.text_muted)
+                .line_height(px(16.))
+                .text_color(palette.text)
                 .child(provider),
         );
     }
@@ -68,7 +69,9 @@ pub fn render_embed(embed: &Embed, index: usize, cx: &MarkdownContext, app: &App
     if let Some(title) = &embed.title {
         let mut title_el = div()
             .id(id("title"))
+            .line_height(px(22.))
             .font_weight(FontWeight::SEMIBOLD)
+            .text_color(palette.strong)
             .child(render_markdown(title, cx, app));
         if let Some(url) = embed.url.clone() {
             title_el = title_el
@@ -79,7 +82,13 @@ pub fn render_embed(embed: &Embed, index: usize, cx: &MarkdownContext, app: &App
         body = body.child(title_el);
     }
     if let Some(description) = &embed.description {
-        body = body.child(div().text_sm().child(render_markdown(description, cx, app)));
+        body = body.child(
+            div()
+                .text_sm()
+                .line_height(px(18.))
+                .text_color(palette.text)
+                .child(render_markdown(description, cx, app)),
+        );
     }
     if !embed.fields.is_empty() {
         // Inline fields sit up to three to a row.
@@ -153,20 +162,30 @@ pub fn render_embed(embed: &Embed, index: usize, cx: &MarkdownContext, app: &App
         .filter(|_| embed.image.is_none() && !wide_thumbnail)
         .map(|thumbnail| render_media(thumbnail, 80, 80));
 
+    // Discord's embed: a card with a 4px bar of the embed's colour at the
+    // left, edged in its faint outline.
     div()
-        .max_w(px(520.))
+        .max_w(px(432.))
         .flex()
-        .rounded_md()
+        .rounded(px(4.))
         .overflow_hidden()
-        .bg(palette.sidebar)
+        .bg(palette.input)
         .child(div().flex_none().w(px(4.)).bg(accent))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .p_3()
+                .rounded_r(px(4.))
+                .border_t_1()
+                .border_r_1()
+                .border_b_1()
+                .border_color(palette.chip)
+                .pt(px(10.))
+                .pr_4()
+                .pb_4()
+                .pl_3()
                 .flex()
-                .gap_3()
+                .gap_4()
                 .child(body)
                 .children(side_thumbnail),
         )
