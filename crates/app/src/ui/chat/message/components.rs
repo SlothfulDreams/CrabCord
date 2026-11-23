@@ -18,9 +18,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde_json::Value;
 
-use super::markdown::{LinkTarget, MarkdownContext, render_markdown};
 use crate::session::Session;
 use crate::theme::{hex, palette};
+use crate::ui::markdown::{LinkTarget, MarkdownContext, render_markdown};
 
 /// Lets a chat's components be used. Forwarded copies and the pins and
 /// search panels draw them without it, inert.
@@ -230,7 +230,7 @@ fn spoiler_cover(
     id: &str,
     width: f32,
     height: f32,
-    on_link: super::markdown::OnLink,
+    on_link: crate::ui::markdown::OnLink,
 ) -> AnyElement {
     let palette = palette();
     div()
@@ -318,7 +318,7 @@ fn button_emoji(emoji: &Value) -> Option<AnyElement> {
     if let Some(id) = Snowflake::from_json(&emoji["id"]) {
         let animated = emoji["animated"].as_bool().unwrap_or(false);
         return Some(
-            super::media::media(cdn::emoji(id, animated, 48))
+            crate::ui::media::media(cdn::emoji(id, animated, 48))
                 .size(px(20.))
                 .into_any_element(),
         );
@@ -549,13 +549,13 @@ fn select_menu(
 fn media_image(media: &Value, max_w: u32, max_h: u32) -> Option<AnyElement> {
     let width = media["width"].as_u64().unwrap_or(u64::from(max_w)) as u32;
     let height = media["height"].as_u64().unwrap_or(u64::from(max_h)) as u32;
-    let (w, h) = super::chat::fit(width, height, max_w, max_h);
+    let (w, h) = crate::ui::chat::fit(width, height, max_w, max_h);
     let url = match media["proxy_url"].as_str() {
-        Some(proxy) => super::chat::proxied_image(proxy, (w, h), (width, height)),
+        Some(proxy) => crate::ui::chat::proxied_image(proxy, (w, h), (width, height)),
         None => media["url"].as_str()?.to_owned(),
     };
     Some(
-        super::media::media(url)
+        crate::ui::media::media(url)
             .w(px(w as f32))
             .h(px(h as f32))
             .rounded_md()

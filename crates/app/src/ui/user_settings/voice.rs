@@ -13,9 +13,9 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::field_label;
 use crate::settings::{AppSettings, InputMode};
 use crate::theme::palette;
+use crate::ui::field_label;
 
 pub struct VoiceSettingsView {
     control: Arc<AudioControl>,

@@ -390,7 +390,7 @@ impl Render for SidebarView {
                     on_events: {
                         let session = self.session.clone();
                         std::rc::Rc::new(move |window, cx| {
-                            super::events::open_events(session.clone(), guild, window, cx);
+                            super::dialogs::events::open_events(session.clone(), guild, window, cx);
                         })
                     },
                     arrange: store

@@ -15,6 +15,12 @@ use crate::session::Session;
 use crate::settings::{AppSettings, ThemeChoice, TtsNotifications};
 use crate::theme::palette;
 
+mod access;
+mod account;
+mod profile_editor;
+pub mod security;
+pub mod voice;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
     Account,
@@ -81,13 +87,13 @@ pub struct SettingsView {
     focus_handle: FocusHandle,
     voice_panel: Option<AnyView>,
     /// Made the first time the Profiles page opens.
-    profile_editor: Option<Entity<super::profile_editor::ProfileEditor>>,
+    profile_editor: Option<Entity<profile_editor::ProfileEditor>>,
     /// Made the first time the Connections page opens.
-    connections: Option<Entity<super::account_pages::ConnectionsView>>,
+    connections: Option<Entity<account::ConnectionsView>>,
     /// Made each time the Devices page opens, so the list is fresh.
-    devices: Option<Entity<super::account_access::DevicesView>>,
+    devices: Option<Entity<access::DevicesView>>,
     /// Made each time the Authorized Apps page opens.
-    authorized_apps: Option<Entity<super::account_access::AuthorizedAppsView>>,
+    authorized_apps: Option<Entity<access::AuthorizedAppsView>>,
     /// The shortcut being recorded: its action, and the key catcher that
     /// stops the keys from doing anything else meanwhile.
     recording: Option<(Box<dyn Action>, Subscription)>,
@@ -461,11 +467,7 @@ impl SettingsView {
                             .primary()
                             .label("Change Password")
                             .on_click(move |_, window, cx| {
-                                super::account_pages::open_change_password(
-                                    password.clone(),
-                                    window,
-                                    cx,
-                                );
+                                account::open_change_password(password.clone(), window, cx);
                             }),
                     )
                     .child(
@@ -473,7 +475,7 @@ impl SettingsView {
                             .secondary()
                             .label("Change Email")
                             .on_click(move |_, window, cx| {
-                                super::security::open_change_email(email.clone(), window, cx);
+                                security::open_change_email(email.clone(), window, cx);
                             }),
                     )
                     .when(mfa_on && (sms_on || has_phone), |s| {
@@ -487,12 +489,7 @@ impl SettingsView {
                                     "Add SMS Backup"
                                 })
                                 .on_click(move |_, window, cx| {
-                                    super::security::open_sms_backup(
-                                        session.clone(),
-                                        !sms_on,
-                                        window,
-                                        cx,
-                                    );
+                                    security::open_sms_backup(session.clone(), !sms_on, window, cx);
                                 }),
                         )
                     })
@@ -503,11 +500,7 @@ impl SettingsView {
                                 .secondary()
                                 .label("Security Keys")
                                 .on_click(move |_, window, cx| {
-                                    super::security::open_security_keys(
-                                        session.clone(),
-                                        window,
-                                        cx,
-                                    );
+                                    security::open_security_keys(session.clone(), window, cx);
                                 }),
                         )
                     })
@@ -521,9 +514,9 @@ impl SettingsView {
                             })
                             .on_click(move |_, window, cx| {
                                 if mfa_on {
-                                    super::security::disable_totp(totp.clone(), window, cx);
+                                    security::disable_totp(totp.clone(), window, cx);
                                 } else {
-                                    super::security::open_enable_totp(totp.clone(), window, cx);
+                                    security::open_enable_totp(totp.clone(), window, cx);
                                 }
                             }),
                     )
@@ -977,22 +970,20 @@ impl Render for SettingsView {
         let palette = palette();
         if self.section == Section::Connections && self.connections.is_none() {
             let session = self.session.clone();
-            self.connections =
-                Some(cx.new(|cx| super::account_pages::ConnectionsView::new(session, cx)));
+            self.connections = Some(cx.new(|cx| account::ConnectionsView::new(session, cx)));
         }
         if self.section == Section::Devices && self.devices.is_none() {
             let session = self.session.clone();
-            self.devices = Some(cx.new(|cx| super::account_access::DevicesView::new(session, cx)));
+            self.devices = Some(cx.new(|cx| access::DevicesView::new(session, cx)));
         }
         if self.section == Section::AuthorizedApps && self.authorized_apps.is_none() {
             let session = self.session.clone();
-            self.authorized_apps =
-                Some(cx.new(|cx| super::account_access::AuthorizedAppsView::new(session, cx)));
+            self.authorized_apps = Some(cx.new(|cx| access::AuthorizedAppsView::new(session, cx)));
         }
         if self.section == Section::Profiles && self.profile_editor.is_none() {
             let session = self.session.clone();
             self.profile_editor =
-                Some(cx.new(|cx| super::profile_editor::ProfileEditor::new(session, window, cx)));
+                Some(cx.new(|cx| profile_editor::ProfileEditor::new(session, window, cx)));
         }
         let nav = Section::ALL.iter().map(|section| {
             let section = *section;
@@ -1020,14 +1011,13 @@ impl Render for SettingsView {
         });
         let content = match self.section {
             Section::Account => self.render_account(cx),
-            Section::Privacy => super::account_pages::privacy(
-                &self.session,
-                self.session.read(cx).store.settings.privacy,
-            ),
+            Section::Privacy => {
+                account::privacy(&self.session, self.session.read(cx).store.settings.privacy)
+            }
             Section::Devices => lazy_page(self.devices.as_ref()),
             Section::AuthorizedApps => lazy_page(self.authorized_apps.as_ref()),
-            Section::ActivityPrivacy => super::account_access::activity_privacy(&self.session, cx),
-            Section::Language => super::account_access::language(&self.session, cx),
+            Section::ActivityPrivacy => access::activity_privacy(&self.session, cx),
+            Section::Language => access::language(&self.session, cx),
             Section::Connections => lazy_page(self.connections.as_ref()),
             Section::Profiles => lazy_page(self.profile_editor.as_ref()),
             Section::Appearance => self.render_appearance(cx),

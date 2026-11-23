@@ -18,11 +18,11 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::{Loading, loaded};
 use crate::session::{Session, SessionEvent, on_tokio};
 use crate::theme::palette;
+use crate::ui::{Loading, loaded};
 
-pub(super) type Request<T> = Arc<
+pub(crate) type Request<T> = Arc<
     dyn Fn(Client, Option<String>) -> Pin<Box<dyn Future<Output = crabcord_api::Result<T>> + Send>>
         + Send
         + Sync,

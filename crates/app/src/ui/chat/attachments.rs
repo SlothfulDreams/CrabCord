@@ -14,13 +14,16 @@ use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use super::composer::uploads::open_image_viewer;
 use super::{ChatEvent, ChatView};
 use crate::session::on_tokio;
 use crate::settings::AppSettings;
 use crate::theme::palette;
 use crate::ui::tip;
-use crate::ui::uploads::open_image_viewer;
-use crate::ui::voice_message::{ClipView, render_audio_file, render_voice_message};
+use voice_message::{ClipView, render_audio_file, render_voice_message};
+
+pub mod inline_video;
+mod voice_message;
 
 impl ChatView {
     /// How far a clip has played, and whether it's playing or loading.
@@ -79,17 +82,13 @@ impl ChatView {
         let poster = proxied_image(&attachment.proxy_url, size, (w, h));
         let url = attachment.url.clone();
         let length = attachment.size;
-        let video = cx.new(|cx| {
-            crate::ui::inline_video::InlineVideo::new(url, poster, size, length, window, cx)
-        });
+        let video =
+            cx.new(|cx| inline_video::InlineVideo::new(url, poster, size, length, window, cx));
         // Going full screen moves it out of its row, and back.
-        cx.subscribe(
-            &video,
-            |this, _, _: &crate::ui::inline_video::Resized, cx| {
-                this.invalidate_rows(cx);
-                cx.notify();
-            },
-        )
+        cx.subscribe(&video, |this, _, _: &inline_video::Resized, cx| {
+            this.invalidate_rows(cx);
+            cx.notify();
+        })
         .detach();
         // Videos that have played out go back to their posters, rather
         // than each keeping its whole file in memory.

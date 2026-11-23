@@ -4,9 +4,9 @@ use crabcord_api::models::{Embed, EmbedField, EmbedMedia};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::chat::{fit, proxied_image};
-use super::markdown::{LinkTarget, MarkdownContext, render_markdown};
 use crate::theme::{hex, palette};
+use crate::ui::chat::{fit, proxied_image};
+use crate::ui::markdown::{LinkTarget, MarkdownContext, render_markdown};
 
 pub fn render_embed(embed: &Embed, index: usize, cx: &MarkdownContext, app: &App) -> AnyElement {
     let kind = embed.kind.as_deref().unwrap_or("rich");
@@ -122,7 +122,7 @@ pub fn render_embed(embed: &Embed, index: usize, cx: &MarkdownContext, app: &App
         body = body.child(div().mt_2().child(render_media(thumbnail, 400, 225)));
     }
     let footer_text = embed.footer.as_ref().map(|f| f.text.clone());
-    let timestamp = embed.timestamp.map(super::chat::format_timestamp);
+    let timestamp = embed.timestamp.map(crate::ui::chat::format_timestamp);
     if footer_text.is_some() || timestamp.is_some() {
         let mut footer = div()
             .flex()
@@ -183,7 +183,7 @@ pub fn render_media(media: &EmbedMedia, max_w: u32, max_h: u32) -> impl IntoElem
     );
     // The placeholder shows while loading only: embeds often point at
     // images that are gone, which then leave no box.
-    super::media::media(url)
+    crate::ui::media::media(url)
         .w(px(w as f32))
         .h(px(h as f32))
         .rounded_md()

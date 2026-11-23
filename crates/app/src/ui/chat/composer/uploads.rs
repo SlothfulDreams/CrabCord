@@ -7,8 +7,8 @@ use gpui_kit::component::{Icon, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::image_cache::with_image_cache;
 use crate::theme::palette;
+use crate::ui::image_cache::with_image_cache;
 
 /// Discord's per-file limit without Nitro.
 pub const FREE_UPLOAD_LIMIT: u64 = 10 * 1024 * 1024;
@@ -157,7 +157,7 @@ pub fn open_image_viewer(
     let viewport = window.viewport_size();
     let max_w = (f32::from(viewport.width) * 0.8) as u32;
     let max_h = (f32::from(viewport.height) * 0.75) as u32;
-    let (w, h) = super::chat::fit(width, height, max_w, max_h);
+    let (w, h) = crate::ui::chat::fit(width, height, max_w, max_h);
     window.open_dialog(cx, move |dialog, _, cx| {
         let original = original.clone();
         // Dialogs render outside the window's image cache scope.

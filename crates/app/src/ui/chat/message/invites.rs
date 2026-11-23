@@ -8,11 +8,11 @@ use crabcord_store::Store;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::chat::{ChatEvent, ChatView};
-use super::field_label;
-use super::{format_count, tip};
 use crate::session::InvitePreview;
 use crate::theme::palette;
+use crate::ui::chat::{ChatEvent, ChatView};
+use crate::ui::field_label;
+use crate::ui::{format_count, tip};
 
 pub fn render_invite(
     store: &Store,

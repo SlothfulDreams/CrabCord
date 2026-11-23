@@ -11,18 +11,18 @@ use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::autocomplete::Completion;
-use super::emoji_picker::EmojiPicker;
-use super::media_picker::MediaPicker;
-use super::uploads::Upload;
 use crate::session::{Session, SessionEvent};
 use crate::settings::AppSettings;
 use crate::theme::palette;
+use composer::autocomplete::Completion;
+use composer::emoji_picker::EmojiPicker;
+use composer::media_picker::MediaPicker;
+use composer::uploads::Upload;
 
 mod attachments;
 mod composer;
 mod header;
-mod message;
+pub mod message;
 mod rows;
 mod typing;
 
@@ -92,7 +92,7 @@ pub struct ChatView {
     media_picker: Option<(Entity<MediaPicker>, Subscription)>,
     completion: Option<Completion>,
     /// Videos played in this channel, by attachment.
-    videos: HashMap<Snowflake, Entity<super::inline_video::InlineVideo>>,
+    videos: HashMap<Snowflake, Entity<attachments::inline_video::InlineVideo>>,
     /// Misspelled words in the composer, as byte ranges.
     misspelled: Vec<std::ops::Range<usize>>,
     /// The word a right-click menu offered corrections for, and those.

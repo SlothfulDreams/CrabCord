@@ -8,9 +8,9 @@ use crabcord_store::Store;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::avatar::avatar;
 use super::emoji_picker::search_emoji;
 use crate::theme::{EMOJI_FONT, palette};
+use crate::ui::avatar::avatar;
 
 const MAX_SUGGESTIONS: usize = 10;
 

@@ -6,10 +6,10 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::avatar::avatar;
-use super::{Loading, loaded};
 use crate::session::{Session, on_tokio};
 use crate::theme::palette;
+use crate::ui::avatar::avatar;
+use crate::ui::{Loading, loaded};
 
 pub fn open_reactors(
     session: Entity<Session>,

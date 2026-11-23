@@ -9,10 +9,10 @@ use gpui_kit::component::{Sizable as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::avatar::avatar;
-use super::{Loading, loaded};
 use crate::session::{Session, SessionEvent, on_tokio};
 use crate::theme::palette;
+use crate::ui::avatar::avatar;
+use crate::ui::{Loading, loaded};
 
 /// Servers fetched per page, as the web client does.
 const PAGE: u32 = 48;
@@ -198,8 +198,8 @@ impl Discovery {
                             .text_color(palette.text_faint)
                             .child(format!(
                                 "{} Online · {} Members",
-                                super::format_count(guild.approximate_presence_count),
-                                super::format_count(guild.approximate_member_count)
+                                crate::ui::format_count(guild.approximate_presence_count),
+                                crate::ui::format_count(guild.approximate_member_count)
                             )),
                     )
                     .child(

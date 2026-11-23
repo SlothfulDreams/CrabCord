@@ -11,8 +11,8 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::field_label;
 use crate::session::{NotificationChange, Session};
+use crate::ui::field_label;
 
 /// What the settings are for.
 #[derive(Debug, Clone, Copy)]

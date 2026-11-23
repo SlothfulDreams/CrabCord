@@ -60,9 +60,9 @@ pub fn channel_menu(session: Entity<Session>) -> MenuFor {
             let session = session.clone();
             menu = menu.item(PopupMenuItem::new("Notification Settings").on_click(
                 move |_, window, cx| {
-                    super::notifications::open_notification_settings(
+                    super::dialogs::notifications::open_notification_settings(
                         session.clone(),
-                        super::notifications::Notifying::Channel {
+                        super::dialogs::notifications::Notifying::Channel {
                             guild,
                             channel: channel_id,
                         },
@@ -89,7 +89,7 @@ pub fn channel_menu(session: Entity<Session>) -> MenuFor {
         if channel.kind == ChannelType::GuildAnnouncement {
             let session = session.clone();
             menu = menu.item(PopupMenuItem::new("Follow").on_click(move |_, window, cx| {
-                super::user_actions::open_follow(session.clone(), channel_id, window, cx);
+                super::dialogs::user_actions::open_follow(session.clone(), channel_id, window, cx);
             }));
         }
         if let Some(guild) = guild.filter(|_| {
@@ -101,10 +101,10 @@ pub fn channel_menu(session: Entity<Session>) -> MenuFor {
                 .separator()
                 .item(
                     PopupMenuItem::new("Create Channel").on_click(move |_, window, cx| {
-                        super::channel_dialogs::open_create_channel(
+                        super::dialogs::channel::open_create_channel(
                             session.clone(),
                             guild,
-                            super::channel_dialogs::Creating::Channel(Some(channel_id)),
+                            super::dialogs::channel::Creating::Channel(Some(channel_id)),
                             window,
                             cx,
                         );
@@ -118,7 +118,7 @@ pub fn channel_menu(session: Entity<Session>) -> MenuFor {
                 .separator()
                 .item(
                     PopupMenuItem::new("Edit Channel").on_click(move |_, window, cx| {
-                        super::channel_dialogs::open_edit_channel(
+                        super::dialogs::channel::open_edit_channel(
                             edit.clone(),
                             channel_id,
                             window,
@@ -229,9 +229,9 @@ pub fn guild_menu(session: Entity<Session>) -> MenuFor {
             .item({
                 let session = session.clone();
                 PopupMenuItem::new("Notification Settings").on_click(move |_, window, cx| {
-                    super::notifications::open_notification_settings(
+                    super::dialogs::notifications::open_notification_settings(
                         session.clone(),
-                        super::notifications::Notifying::Server(guild_id),
+                        super::dialogs::notifications::Notifying::Server(guild_id),
                         window,
                         cx,
                     );
@@ -240,7 +240,7 @@ pub fn guild_menu(session: Entity<Session>) -> MenuFor {
         let permissions = store.guild_permissions(guild_id);
         if permissions.contains(Permissions::CHANGE_NICKNAME) {
             let me = store.my_id();
-            menu = menu.item(super::moderation::nickname_item(
+            menu = menu.item(super::dialogs::moderation::nickname_item(
                 session.clone(),
                 guild_id,
                 me,
@@ -248,7 +248,7 @@ pub fn guild_menu(session: Entity<Session>) -> MenuFor {
             ));
         }
         if guild.properties.features.iter().any(|f| f == "COMMUNITY") {
-            use super::community::{
+            use super::dialogs::community::{
                 open_browse_channels, open_channels_and_roles, open_server_guide,
             };
             let (roles, browse, guide) = (session.clone(), session.clone(), session.clone());
@@ -311,7 +311,7 @@ pub fn guild_menu(session: Entity<Session>) -> MenuFor {
             );
         }
         if permissions.contains(Permissions::MANAGE_CHANNELS) {
-            use super::channel_dialogs::{Creating, open_create_channel};
+            use super::dialogs::channel::{Creating, open_create_channel};
             let create = |label: &'static str, creating: Creating| {
                 let session = session.clone();
                 PopupMenuItem::new(label).on_click(move |_, window, cx| {
@@ -360,7 +360,12 @@ pub fn voice_user_menu(session: Entity<Session>, guild: Snowflake) -> MenuFor {
             menu = menu
                 .item(
                     PopupMenuItem::new("User Volume").on_click(move |_, window, cx| {
-                        super::user_actions::open_user_volume(volume.clone(), user, window, cx);
+                        super::dialogs::user_actions::open_user_volume(
+                            volume.clone(),
+                            user,
+                            window,
+                            cx,
+                        );
                     }),
                 )
                 .item(
@@ -408,7 +413,13 @@ pub fn voice_user_menu(session: Entity<Session>, guild: Snowflake) -> MenuFor {
             let session = session.clone();
             moderation.push(
                 PopupMenuItem::new("Move To").on_click(move |_, window, cx| {
-                    super::user_actions::open_move(session.clone(), guild, user, window, cx);
+                    super::dialogs::user_actions::open_move(
+                        session.clone(),
+                        guild,
+                        user,
+                        window,
+                        cx,
+                    );
                 }),
             );
             moderation.push(act("Disconnect", false, VoiceModeration::Move(None)));
@@ -516,7 +527,7 @@ pub fn user_menu(
             let note = session.clone();
             menu = menu.item(
                 PopupMenuItem::new("Add Note").on_click(move |_, window, cx| {
-                    super::user_actions::open_note(note.clone(), user_id, window, cx);
+                    super::dialogs::user_actions::open_note(note.clone(), user_id, window, cx);
                 }),
             );
             let friend = store
@@ -527,7 +538,7 @@ pub fn user_menu(
                 let nickname = session.clone();
                 menu = menu.item(PopupMenuItem::new("Edit Friend Nickname").on_click(
                     move |_, window, cx| {
-                        super::user_actions::open_friend_nickname(
+                        super::dialogs::user_actions::open_friend_nickname(
                             nickname.clone(),
                             user_id,
                             window,
@@ -546,14 +557,14 @@ pub fn user_menu(
             let report = session.clone();
             menu = menu.item(
                 PopupMenuItem::new("Report User").on_click(move |_, window, cx| {
-                    let reported = super::report::Reported::User(user_id);
-                    super::report::open(report.clone(), reported, window, cx);
+                    let reported = super::dialogs::report::Reported::User(user_id);
+                    super::dialogs::report::open(report.clone(), reported, window, cx);
                 }),
             );
             let invite = session.clone();
             menu = menu.item(PopupMenuItem::new("Invite to Server").on_click(
                 move |_, window, cx| {
-                    super::user_actions::open_invite(invite.clone(), user_id, window, cx);
+                    super::dialogs::user_actions::open_invite(invite.clone(), user_id, window, cx);
                 },
             ));
         }
@@ -561,7 +572,7 @@ pub fn user_menu(
         {
             let roles = session.clone();
             menu = menu.item(PopupMenuItem::new("Roles").on_click(move |_, window, cx| {
-                super::user_actions::open_roles(roles.clone(), guild, user_id, window, cx);
+                super::dialogs::user_actions::open_roles(roles.clone(), guild, user_id, window, cx);
             }));
         }
         if let Some(guild) = guild {
@@ -572,7 +583,7 @@ pub fn user_menu(
                 Permissions::MANAGE_NICKNAMES
             };
             if guild_permissions.contains(allowed) {
-                menu = menu.item(super::moderation::nickname_item(
+                menu = menu.item(super::dialogs::moderation::nickname_item(
                     session.clone(),
                     guild,
                     user_id,
@@ -583,21 +594,25 @@ pub fn user_menu(
         if let Some(guild) = guild.filter(|_| user_id != me) {
             let mut moderation = Vec::new();
             if guild_permissions.contains(Permissions::MODERATE_MEMBERS) {
-                moderation.push(super::moderation::timeout_item(
+                moderation.push(super::dialogs::moderation::timeout_item(
                     session.clone(),
                     guild,
                     user_id,
                 ));
             }
             if guild_permissions.contains(Permissions::KICK_MEMBERS) {
-                moderation.push(super::moderation::kick_item(
+                moderation.push(super::dialogs::moderation::kick_item(
                     session.clone(),
                     guild,
                     user_id,
                 ));
             }
             if guild_permissions.contains(Permissions::BAN_MEMBERS) {
-                moderation.push(super::moderation::ban_item(session.clone(), guild, user_id));
+                moderation.push(super::dialogs::moderation::ban_item(
+                    session.clone(),
+                    guild,
+                    user_id,
+                ));
             }
             if !moderation.is_empty() {
                 menu = menu.separator();

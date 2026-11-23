@@ -12,9 +12,9 @@ use gpui_kit::component::{Disableable as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::field_label;
 use crate::session::{Session, on_tokio};
 use crate::theme::palette;
+use crate::ui::field_label;
 
 /// What the invite field has found so far.
 #[derive(Default)]

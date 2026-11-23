@@ -18,9 +18,10 @@ use std::rc::Rc;
 
 use serde_json::Value;
 
-use super::server_pages::{self, EventDraft, OnAction, PageAction};
+use pages::{EventDraft, OnAction, PageAction};
 
 mod more;
+mod pages;
 use crate::session::{Session, on_tokio};
 use crate::settings::AppSettings;
 use crate::theme::{hex, palette};
@@ -360,14 +361,14 @@ impl ServerSettingsView {
             this.update(cx, |this, cx| this.act(action, cx)).ok();
         });
         match self.section {
-            Section::AuditLog => server_pages::audit_log(&page),
-            Section::AutoMod => server_pages::automod(&page, &on_action),
+            Section::AuditLog => pages::audit_log(&page),
+            Section::AutoMod => pages::automod(&page, &on_action),
             Section::Webhooks => {
                 let store = &self.session.read(cx).store;
-                server_pages::webhooks(&page, store, self.guild, &on_action)
+                pages::webhooks(&page, store, self.guild, &on_action)
             }
-            Section::Integrations => server_pages::integrations(&page, &on_action),
-            Section::Events => server_pages::events(&page, &self.event_draft, &on_action, cx),
+            Section::Integrations => pages::integrations(&page, &on_action),
+            Section::Events => pages::events(&page, &self.event_draft, &on_action, cx),
             Section::Onboarding => self.render_onboarding(&page, cx),
             Section::Vanity => self.render_vanity(&page, window, cx),
             _ => {
@@ -377,7 +378,7 @@ impl ServerSettingsView {
                     self.welcome_description
                         .update(cx, |input, cx| input.set_value(text, window, cx));
                 }
-                server_pages::welcome_screen(&page, &self.welcome_description, &on_action)
+                pages::welcome_screen(&page, &self.welcome_description, &on_action)
             }
         }
     }

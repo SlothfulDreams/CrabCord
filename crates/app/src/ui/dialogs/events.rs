@@ -9,9 +9,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde_json::Value;
 
-use super::{Loading, loaded};
 use crate::session::{Session, on_tokio};
 use crate::theme::palette;
+use crate::ui::{Loading, loaded};
 
 pub fn open_events(session: Entity<Session>, guild: Snowflake, window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| Events::new(session, guild, cx));

@@ -26,13 +26,20 @@ use super::{ChatEvent, ChatView};
 use crate::settings::AppSettings;
 use crate::theme::{EMOJI_FONT, palette};
 use crate::ui::avatar::avatar;
-use crate::ui::components::{ComponentActions, render_components};
-use crate::ui::embeds::render_embed;
-use crate::ui::invites::render_invite;
 use crate::ui::markdown::{LinkTarget, MarkdownContext, OnLink, render_markdown};
 use crate::ui::menus::copy_item;
-use crate::ui::poll::{PollActions, render_poll};
 use crate::ui::{author_tag, tip};
+use components::{ComponentActions, render_components};
+use embeds::render_embed;
+use invites::render_invite;
+use poll::{PollActions, render_poll};
+
+mod components;
+mod embeds;
+mod forward;
+mod invites;
+pub mod poll;
+mod reactions;
 
 impl ChatView {
     /// Starts loading previews for the invites a message links to, once
@@ -334,7 +341,7 @@ impl ChatView {
                     this.invalidate_rows(cx);
                 })
                 .ok();
-            }) as crate::ui::poll::OnPick
+            }) as poll::OnPick
         };
         let on_vote = {
             let view = view.clone();
@@ -348,7 +355,7 @@ impl ChatView {
                     this.invalidate_rows(cx);
                 })
                 .ok();
-            }) as crate::ui::poll::OnVote
+            }) as poll::OnVote
         };
         let on_show_results = Rc::new(move |shown: bool, _: &mut Window, cx: &mut App| {
             view.update(cx, |this, cx| {
@@ -360,7 +367,7 @@ impl ChatView {
                 this.invalidate_rows(cx);
             })
             .ok();
-        }) as crate::ui::poll::OnShowResults;
+        }) as poll::OnShowResults;
         PollActions {
             message: id,
             picked: self.poll_picks.get(&id).cloned().unwrap_or_default(),
@@ -440,7 +447,7 @@ impl ChatView {
                         let (session, emoji) = (session.clone(), emoji.clone());
                         menu.item(PopupMenuItem::new("View Reactions").on_click(
                             move |_, window, cx| {
-                                crate::ui::reactions::open_reactors(
+                                reactions::open_reactors(
                                     session.clone(),
                                     (channel, message_id),
                                     emoji.clone(),
@@ -740,7 +747,7 @@ impl ChatView {
                 }))
                 .item(action("Forward", |view, window, cx, id| {
                     let (session, channel) = (view.session.clone(), view.channel);
-                    crate::ui::forward::open_forward(session, channel, id, window, cx);
+                    forward::open_forward(session, channel, id, window, cx);
                 }));
             let threads_allowed = permissions.contains(Permissions::CREATE_PUBLIC_THREADS)
                 && store.channels.get(&channel).is_some_and(|c| {
@@ -831,11 +838,11 @@ impl ChatView {
             }
             if !own {
                 menu = menu.item(action("Report Message", |view, window, cx, id| {
-                    let reported = crate::ui::report::Reported::Message {
+                    let reported = crate::ui::dialogs::report::Reported::Message {
                         channel: view.channel,
                         message: id,
                     };
-                    crate::ui::report::open(view.session.clone(), reported, window, cx);
+                    crate::ui::dialogs::report::open(view.session.clone(), reported, window, cx);
                 }));
             }
             if can_delete {

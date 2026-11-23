@@ -19,11 +19,16 @@ use super::{ChatEvent, ChatView};
 use crate::actions;
 use crate::settings::AppSettings;
 use crate::theme::palette;
-use crate::ui::autocomplete::{complete, complete_command, render_suggestions};
-use crate::ui::emoji_picker::{EmojiPicker, PickerEvent};
-use crate::ui::media_picker::{MediaPicker, MediaPickerEvent, Tab as MediaTab};
 use crate::ui::tip;
-use crate::ui::uploads::{FREE_UPLOAD_LIMIT, Upload, upload_chip};
+use autocomplete::{complete, complete_command, render_suggestions};
+use emoji_picker::{EmojiPicker, PickerEvent};
+use media_picker::{MediaPicker, MediaPickerEvent, Tab as MediaTab};
+use uploads::{FREE_UPLOAD_LIMIT, Upload, upload_chip};
+
+pub mod autocomplete;
+pub mod emoji_picker;
+pub mod media_picker;
+pub mod uploads;
 
 impl ChatView {
     pub(super) fn focus_composer(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -856,7 +861,7 @@ impl ChatView {
                             composer_button("create-poll", IconName::ChartBar)
                                 .tooltip(tip("Create Poll"))
                                 .on_click(cx.listener(|this, _, window, cx| {
-                                    crate::ui::poll::open_create_poll(
+                                    super::message::poll::open_create_poll(
                                         this.session.clone(),
                                         this.channel,
                                         window,

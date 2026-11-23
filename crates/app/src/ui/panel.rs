@@ -11,10 +11,10 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::avatar::avatar;
+use super::chat::message::poll::render_poll;
 use super::chat::{format_timestamp, image_tile, render_forward};
 use super::format_count;
 use super::markdown::{LinkTarget, MarkdownContext, render_markdown};
-use super::poll::render_poll;
 use crate::session::{Session, on_tokio};
 use crate::theme::{hex, palette};
 

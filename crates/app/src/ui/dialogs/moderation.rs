@@ -24,7 +24,7 @@ fn confirm(
     window: &mut Window,
     cx: &mut App,
 ) {
-    super::confirm_danger(
+    crate::ui::confirm_danger(
         title,
         description,
         ok,
@@ -180,7 +180,7 @@ pub fn open_nickname(
                         .small()
                         .label("Change Server Avatar")
                         .on_click(move |_, _, cx| {
-                            let picked = super::pick_image(cx);
+                            let picked = crate::ui::pick_image(cx);
                             let session = pick.clone();
                             cx.spawn(async move |cx| {
                                 let Some((image, _)) = picked.await else {

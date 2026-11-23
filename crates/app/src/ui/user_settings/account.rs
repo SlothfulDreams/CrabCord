@@ -14,10 +14,10 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde_json::Value;
 
-use super::{Loading, field_label};
 use crate::session::{Session, on_tokio};
 use crate::settings::AppSettings;
 use crate::theme::palette;
+use crate::ui::{Loading, field_label};
 
 /// Accounts Discord can link, as (type, name), in its Connections order.
 const LINKABLE: [(&str, &str); 8] = [
@@ -340,7 +340,7 @@ impl Render for ConnectionsView {
                                         .on_click(cx.listener(move |_, _, window, cx| {
                                             let (kind, id, this) =
                                                 (kind.clone(), id.clone(), cx.weak_entity());
-                                            super::confirm_danger(
+                                            crate::ui::confirm_danger(
                                                 "Remove this connection?",
                                                 "It will no longer show on your profile.",
                                                 "Remove",

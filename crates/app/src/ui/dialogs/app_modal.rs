@@ -15,9 +15,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde_json::Value;
 
-use super::field_label;
 use crate::session::Session;
 use crate::theme::palette;
+use crate::ui::field_label;
 
 mod kind {
     pub const ACTION_ROW: u64 = 1;

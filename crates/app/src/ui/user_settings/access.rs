@@ -12,9 +12,9 @@ use serde_json::Value;
 use std::sync::Arc;
 
 use super::security::{Request, with_mfa};
-use super::{Loading, loaded};
 use crate::session::{Session, SessionEvent, on_tokio};
 use crate::theme::palette;
+use crate::ui::{Loading, loaded};
 
 fn row() -> Div {
     let palette = palette();

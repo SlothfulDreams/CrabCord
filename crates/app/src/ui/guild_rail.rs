@@ -569,7 +569,7 @@ impl RailView {
                         .text_color(palette.online)
                         .child(Icon::new(IconName::Plus).size_6()),
                     move |window, cx| {
-                        super::add_server::open_add_server(session.clone(), window, cx);
+                        super::dialogs::add_server::open_add_server(session.clone(), window, cx);
                     },
                 )
             })
@@ -591,7 +591,9 @@ impl RailView {
                         .justify_center()
                         .text_color(palette.online)
                         .child(Icon::new(IconName::Compass).size_6()),
-                    move |window, cx| super::discovery::open_discovery(session.clone(), window, cx),
+                    move |window, cx| {
+                        super::dialogs::discovery::open_discovery(session.clone(), window, cx);
+                    },
                 )
             })
     }

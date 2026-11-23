@@ -19,6 +19,8 @@ use super::avatar::avatar;
 use crate::session::{Session, StageAction};
 use crate::theme::palette;
 
+mod popout;
+
 /// Renders the stage if `channel` is the call the user is in.
 pub fn render_call_stage(
     session: &Entity<Session>,
@@ -131,11 +133,7 @@ pub fn render_call_stage(
                         .tooltip(super::tip("Pop Out"))
                         .child(Icon::new(IconName::ExternalLink).size_4())
                         .on_click(move |_, _, cx| {
-                            super::video_popout::open(
-                                popout.clone(),
-                                super::video_popout::Shown::Camera(user),
-                                cx,
-                            );
+                            popout::open(popout.clone(), popout::Shown::Camera(user), cx);
                         }),
                 )
             })
@@ -211,11 +209,7 @@ pub fn render_call_stage(
                                 .icon(IconName::ExternalLink)
                                 .label("Pop Out")
                                 .on_click(move |_, _, cx| {
-                                    super::video_popout::open(
-                                        popout.clone(),
-                                        super::video_popout::Shown::Stream,
-                                        cx,
-                                    );
+                                    popout::open(popout.clone(), popout::Shown::Stream, cx);
                                 }),
                         )
                         .child(

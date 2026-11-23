@@ -8,10 +8,10 @@ use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::avatar::avatar;
-use super::field_label;
 use crate::session::{Session, SessionEvent, on_tokio};
 use crate::theme::palette;
+use crate::ui::avatar::avatar;
+use crate::ui::field_label;
 
 pub struct ProfileEditor {
     session: Entity<Session>,
@@ -122,7 +122,7 @@ impl ProfileEditor {
     }
 
     fn pick_avatar(&mut self, cx: &mut Context<Self>) {
-        let picked = super::pick_image(cx);
+        let picked = crate::ui::pick_image(cx);
         cx.spawn(async move |this, cx| {
             if let Some((image, _)) = picked.await {
                 this.update(cx, |this, cx| {
@@ -136,7 +136,7 @@ impl ProfileEditor {
     }
 
     fn pick_banner(&mut self, cx: &mut Context<Self>) {
-        let picked = super::pick_image(cx);
+        let picked = crate::ui::pick_image(cx);
         cx.spawn(async move |this, cx| {
             if let Some((image, _)) = picked.await {
                 this.update(cx, |this, cx| {

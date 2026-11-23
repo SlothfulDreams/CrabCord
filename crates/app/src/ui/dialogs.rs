@@ -1,0 +1,14 @@
+//! Dialogs opened from menus and buttons: each stands on its own.
+
+pub mod add_server;
+mod app_directory;
+pub mod app_modal;
+pub mod channel;
+mod channel_permissions;
+pub mod community;
+pub mod discovery;
+pub mod events;
+pub mod moderation;
+pub mod notifications;
+pub mod report;
+pub mod user_actions;

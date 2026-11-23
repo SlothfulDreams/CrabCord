@@ -11,8 +11,8 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::field_label;
 use crate::session::Session;
+use crate::ui::field_label;
 
 /// What a create dialog makes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

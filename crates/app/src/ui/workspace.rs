@@ -21,11 +21,11 @@ use super::menus::{channel_menu, guild_menu};
 use super::panel::{MessagePanel, PanelEvent, PanelKind, parse_search};
 use super::profile::open_profile;
 use super::server_settings::{ServerSettingsEvent, ServerSettingsView};
-use super::settings_view::{SettingsEvent, SettingsView};
 use super::sidebar::{OnFriends, SelectChannel, SidebarHandlers, SidebarSelection, SidebarView};
 use super::switcher::{QuickSwitcher, SwitcherEvent, Target as SwitcherTarget};
 use super::user_panel::render_user_panel;
-use super::voice_settings::VoiceSettingsView;
+use super::user_settings::voice::VoiceSettingsView;
+use super::user_settings::{SettingsEvent, SettingsView};
 use crate::actions::{
     JumpToOldestUnread, MarkServerRead, NavigateBack, NavigateForward, NextChannel,
     NextMentionChannel, NextServer, NextUnreadChannel, OpenEmojiPicker, OpenHelp, OpenSettings,
@@ -353,7 +353,12 @@ impl Workspace {
                 self.open_server_settings(*guild, window, cx);
             }
             SessionEvent::OpenModal(modal) => {
-                super::modal::open_app_modal(self.session.clone(), modal.clone(), window, cx);
+                super::dialogs::app_modal::open_app_modal(
+                    self.session.clone(),
+                    modal.clone(),
+                    window,
+                    cx,
+                );
             }
             SessionEvent::AuthorizeActivity {
                 app,

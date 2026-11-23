@@ -10,9 +10,9 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::image_cache::with_image_cache;
 use crate::session::Session;
 use crate::theme::{EMOJI_FONT, palette};
+use crate::ui::image_cache::with_image_cache;
 
 const COLUMNS: usize = 9;
 const CELL: f32 = 40.;
@@ -129,7 +129,7 @@ fn layout_rows(items: &[PickerEmoji]) -> Vec<PickerRow> {
 /// An emoji's picture (custom) or glyph (unicode) at `size`.
 fn emoji_face(item: &PickerEmoji, size: Pixels) -> AnyElement {
     match item.emoji.url(64) {
-        Some(url) => super::media::media(url).size(size).into_any_element(),
+        Some(url) => crate::ui::media::media(url).size(size).into_any_element(),
         None => div()
             .text_size(size * 0.85)
             .font_family(EMOJI_FONT)

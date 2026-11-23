@@ -9,9 +9,9 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::media::{lottie, media};
 use crate::session::{Session, on_tokio};
 use crate::theme::palette;
+use crate::ui::media::{lottie, media};
 
 /// How long typing pauses before searching.
 const SEARCH_DELAY: Duration = Duration::from_millis(350);

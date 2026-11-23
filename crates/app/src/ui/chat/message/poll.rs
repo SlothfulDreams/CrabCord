@@ -17,9 +17,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde_json::Value;
 
-use super::{field_label, format_count};
 use crate::session::Session;
 use crate::theme::palette;
+use crate::ui::{field_label, format_count};
 
 /// What a chat needs to let you vote; pins and search show polls without it.
 pub struct PollActions {

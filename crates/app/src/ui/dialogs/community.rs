@@ -11,11 +11,11 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde_json::Value;
 
-use super::field_label;
-use super::sidebar::SelectChannel;
-use super::{Loading, loaded};
 use crate::session::{NotificationChange, OPT_IN_CHANNELS_ON, OPT_IN_ENABLED, Session, on_tokio};
 use crate::theme::palette;
+use crate::ui::field_label;
+use crate::ui::sidebar::SelectChannel;
+use crate::ui::{Loading, loaded};
 
 /// The onboarding questions, answered again to change your roles and
 /// channels.

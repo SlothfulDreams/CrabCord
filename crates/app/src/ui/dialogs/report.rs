@@ -12,9 +12,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde_json::Value;
 
-use super::{Loading, loaded};
 use crate::session::{Session, SessionEvent, on_tokio};
 use crate::theme::palette;
+use crate::ui::{Loading, loaded};
 
 /// What's being reported.
 #[derive(Debug, Clone, Copy)]

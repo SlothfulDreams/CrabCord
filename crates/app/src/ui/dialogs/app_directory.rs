@@ -13,11 +13,11 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde_json::Value;
 
-use super::avatar::avatar;
-use super::security::{Request, with_mfa};
-use super::{Loading, loaded};
 use crate::session::{Session, SessionEvent, on_tokio};
 use crate::theme::palette;
+use crate::ui::avatar::avatar;
+use crate::ui::user_settings::security::{Request, with_mfa};
+use crate::ui::{Loading, loaded};
 
 pub fn open(session: Entity<Session>, window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| AppDirectory::new(session, window, cx));
@@ -160,7 +160,7 @@ impl AppDirectory {
                                     div()
                                         .text_xs()
                                         .text_color(palette.text_faint)
-                                        .child(format!("In {} servers", super::format_count(n)))
+                                        .child(format!("In {} servers", crate::ui::format_count(n)))
                                 })),
                         ),
                 )
