@@ -1,4 +1,5 @@
 use super::*;
+use crabcord_api::Permissions;
 use crabcord_gateway::Event;
 use serde_json::value::RawValue;
 
