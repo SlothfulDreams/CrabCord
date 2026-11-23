@@ -1,0 +1,155 @@
+//! Other people: profiles, notes, friends and blocks, DMs, message requests
+//! and reports.
+
+use wreq::Method;
+
+use super::{Client, encode_path};
+use crate::Snowflake;
+use crate::error::{Error, Result};
+use crate::models::*;
+
+impl Client {
+    /// How the profile effect sold as `sku` is drawn.
+    pub async fn profile_effect(&self, sku: Snowflake) -> Result<Option<ProfileEffect>> {
+        let product: serde_json::Value = self.get(&format!("/collectibles-products/{sku}")).await?;
+        Ok(profile_effect_in(&product))
+    }
+
+    pub async fn user_profile(
+        &self,
+        user: Snowflake,
+        guild: Option<Snowflake>,
+    ) -> Result<UserProfile> {
+        let mut path =
+            format!("/users/{user}/profile?with_mutual_guilds=true&with_mutual_friends=true");
+        if let Some(guild) = guild {
+            path.push_str(&format!("&guild_id={guild}"));
+        }
+        self.get(&path).await
+    }
+
+    /// The questions Discord asks to report a `kind` of thing: "message",
+    /// "user", "guild" and so on.
+    pub async fn report_menu(&self, kind: &str) -> Result<serde_json::Value> {
+        self.get(&format!("/reporting/menu/{}", encode_path(kind)))
+            .await
+    }
+
+    /// Sends a report made through [`Self::report_menu`]'s questions.
+    pub async fn submit_report(&self, kind: &str, report: serde_json::Value) -> Result<()> {
+        self.send_json_discard(
+            Method::POST,
+            &format!("/reporting/{}", encode_path(kind)),
+            report,
+        )
+        .await
+    }
+
+    /// Accepts a message request, making it an ordinary DM.
+    pub async fn accept_message_request(&self, channel: Snowflake) -> Result<()> {
+        self.send_json_discard(
+            Method::PUT,
+            &format!("/channels/{channel}/recipients/@me"),
+            serde_json::json!({ "consent_status": 2 }),
+        )
+        .await
+    }
+
+    /// Ignores a message request.
+    pub async fn ignore_message_request(&self, channel: Snowflake) -> Result<()> {
+        self.send_empty(
+            Method::DELETE,
+            &format!("/channels/{channel}/recipients/@me"),
+        )
+        .await
+    }
+
+    /// The note you've written on `user`, if any.
+    pub async fn user_note(&self, user: Snowflake) -> Result<Option<String>> {
+        match self
+            .get::<serde_json::Value>(&format!("/users/@me/notes/{user}"))
+            .await
+        {
+            Ok(body) => Ok(body["note"]
+                .as_str()
+                .filter(|note| !note.is_empty())
+                .map(str::to_owned)),
+            // No note yet.
+            Err(Error::Api { status: 404, .. }) => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Sets the note on `user`; an empty note removes it.
+    pub async fn set_user_note(&self, user: Snowflake, note: &str) -> Result<()> {
+        self.send_json_discard(
+            Method::PUT,
+            &format!("/users/@me/notes/{user}"),
+            serde_json::json!({ "note": note }),
+        )
+        .await
+    }
+
+    /// Opens (or returns the existing) DM with a user.
+    pub async fn create_dm(&self, recipient: Snowflake) -> Result<Channel> {
+        self.send_json(
+            Method::POST,
+            "/users/@me/channels",
+            serde_json::json!({ "recipients": [recipient] }),
+        )
+        .await
+    }
+
+    /// Sends a friend request by username.
+    pub async fn send_friend_request(&self, username: &str) -> Result<()> {
+        self.send_json_discard(
+            Method::POST,
+            "/users/@me/relationships",
+            serde_json::json!({ "username": username, "discriminator": null }),
+        )
+        .await
+    }
+
+    /// Accepts an incoming request (or sends one) to a user.
+    pub async fn add_friend(&self, user: Snowflake) -> Result<()> {
+        self.send_json_discard(
+            Method::PUT,
+            &format!("/users/@me/relationships/{user}"),
+            serde_json::json!({}),
+        )
+        .await
+    }
+
+    pub async fn block_user(&self, user: Snowflake) -> Result<()> {
+        self.send_json_discard(
+            Method::PUT,
+            &format!("/users/@me/relationships/{user}"),
+            serde_json::json!({ "type": 2 }),
+        )
+        .await
+    }
+
+    /// The name you know a friend by, which only you see; None clears it.
+    pub async fn set_friend_nickname(&self, user: Snowflake, nickname: Option<&str>) -> Result<()> {
+        self.send_json_discard(
+            Method::PATCH,
+            &format!("/users/@me/relationships/{user}"),
+            serde_json::json!({ "nickname": nickname }),
+        )
+        .await
+    }
+
+    /// Removes a friend, cancels or declines a request, or unblocks.
+    pub async fn remove_relationship(&self, user: Snowflake) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/users/@me/relationships/{user}"))
+            .await
+    }
+
+    /// Closes a one-to-one DM; reopening it later keeps its history. On a
+    /// server channel the same request deletes it, so callers must only
+    /// pass DMs.
+    pub async fn close_dm(&self, channel: Snowflake) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/channels/{channel}?silent=false"))
+            .await
+    }
+}
