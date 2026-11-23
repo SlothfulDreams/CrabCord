@@ -250,8 +250,6 @@ impl Client {
             .map(drop)
     }
 
-    // --- Users -------------------------------------------------------------
-
     pub async fn current_user(&self) -> Result<CurrentUser> {
         self.get("/users/@me").await
     }
@@ -1259,8 +1257,6 @@ impl Client {
         .await
     }
 
-    // --- Messages ----------------------------------------------------------
-
     pub async fn messages(&self, channel: Snowflake, query: MessagesQuery) -> Result<Vec<Message>> {
         let mut path = format!(
             "/channels/{channel}/messages?limit={}",
@@ -2007,8 +2003,6 @@ impl Client {
         )
         .await
     }
-
-    // --- Channels ----------------------------------------------------------
 
     pub async fn channel(&self, channel: Snowflake) -> Result<Channel> {
         self.get(&format!("/channels/{channel}")).await

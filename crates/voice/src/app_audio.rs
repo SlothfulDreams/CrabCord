@@ -445,7 +445,7 @@ mod other {
     use super::PlayingApp;
     use crate::VoiceError;
 
-    /// Recording an app's sound, which only Linux offers.
+    /// Recording an app's sound, which isn't done on macOS.
     pub struct Recording;
 
     pub fn playing_apps() -> Result<Vec<PlayingApp>, VoiceError> {
