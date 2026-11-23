@@ -163,9 +163,8 @@ pub enum StageAction {
     SendToAudience(Snowflake),
 }
 
-/// A component interaction sent from this session, until Discord answers.
-#[derive(Debug, Clone)]
 /// Your vote changes on a poll that Discord hasn't answered yet.
+#[derive(Debug, Clone)]
 struct PollVotes {
     /// The answers Discord last accepted, to fall back to.
     confirmed: Vec<u64>,
@@ -173,6 +172,7 @@ struct PollVotes {
     latest: u64,
 }
 
+/// A component interaction sent from this session, until Discord answers.
 struct PendingInteraction {
     channel: Snowflake,
     message: Snowflake,
@@ -643,7 +643,7 @@ impl Session {
         let title = match (channel, guild.and_then(|g| store.guilds.get(&g))) {
             (Some(channel), Some(guild)) => format!(
                 "{author} (#{}, {})",
-                channel.name.clone().unwrap_or_default(),
+                channel.name.as_deref().unwrap_or_default(),
                 guild.properties.name
             ),
             (Some(channel), None) if channel.kind == crabcord_api::models::ChannelType::GroupDm => {
@@ -1089,9 +1089,6 @@ impl Session {
         );
     }
 
-    /// Marks a channel read locally right away and tells Discord shortly
-    /// after, so a busy channel produces one ack per few seconds instead of
-    /// one per message.
     /// The slash commands usable in `channel`: the server's (or the DM's)
     /// and your own apps'. Starts fetching any index not loaded yet.
     pub fn commands(&mut self, channel: Snowflake, cx: &mut Context<Self>) -> Vec<CommandEntry> {
@@ -1208,10 +1205,7 @@ impl Session {
         used: ComponentUse,
         cx: &mut Context<Self>,
     ) {
-        let in_flight = self
-            .pending_interactions
-            .values()
-            .any(|p| p.message == message && p.custom_id == used.custom_id);
+        let in_flight = self.component_pending(message, &used.custom_id);
         let Some(session_id) = self.store.session_id.clone() else {
             return;
         };
@@ -1640,16 +1634,12 @@ impl Session {
 
     /// A stream ended: Discord's word, or its connection dropped.
     fn end_stream(&mut self, key: &str, cx: &mut Context<Self>) {
-        if self.streaming.as_ref().is_some_and(|s| s.key == key) {
-            if let Some(mut stream) = self.streaming.take() {
-                release_stream(&mut stream, cx);
-            }
+        if let Some(mut stream) = self.streaming.take_if(|s| s.key == key) {
+            release_stream(&mut stream, cx);
             self._stream_events = None;
         }
-        if self.watching.as_ref().is_some_and(|s| s.key == key) {
-            if let Some(mut stream) = self.watching.take() {
-                release_stream(&mut stream, cx);
-            }
+        if let Some(mut stream) = self.watching.take_if(|s| s.key == key) {
+            release_stream(&mut stream, cx);
             self._watch_events = None;
         }
         cx.notify();
@@ -1669,7 +1659,9 @@ impl Session {
             let client = self.client.clone();
             cx.spawn(async move |this, cx| {
                 let name = on_tokio(async move { client.application_name(app).await }).await;
-                let Ok(name) = name else {
+                let Ok(name) =
+                    name.inspect_err(|err| tracing::debug!(%app, "app name lookup failed: {err}"))
+                else {
                     return;
                 };
                 this.update(cx, |this, cx| {
@@ -1697,7 +1689,10 @@ impl Session {
                         cx.notify();
                     }
                     // Try again next time the soundboard opens.
-                    Err(_) => this.default_sounds = None,
+                    Err(err) => {
+                        tracing::debug!("default sounds failed: {err}");
+                        this.default_sounds = None;
+                    }
                 })
                 .ok();
             })
@@ -1822,7 +1817,9 @@ impl Session {
                     crabcord_voice::clip::ClipPlayer::start(samples, 0, output, volume)
                 })
                 .await;
-            let Ok(player) = player else {
+            let Ok(player) = player.inspect_err(
+                |err| tracing::debug!(%sound, "couldn't play soundboard sound: {err}"),
+            ) else {
                 return;
             };
             this.update(cx, |this, _| this.playing_sounds.push(player))
@@ -1954,6 +1951,9 @@ impl Session {
         .detach();
     }
 
+    /// Marks a channel read locally right away and tells Discord shortly
+    /// after, so a busy channel produces one ack per few seconds instead of
+    /// one per message.
     pub fn ack(&mut self, channel: Snowflake, cx: &mut Context<Self>) {
         let Some(message) = self.store.mark_read(channel) else {
             return;
@@ -2621,8 +2621,11 @@ impl Session {
                     crabcord_voice::clip::ClipPlayer::start(samples, 0, output, volume)
                 })
                 .await;
-            if let Ok(player) = player {
-                this.update(cx, |this, _| this.ui_sounds.push(player)).ok();
+            match player {
+                Ok(player) => {
+                    this.update(cx, |this, _| this.ui_sounds.push(player)).ok();
+                }
+                Err(err) => tracing::debug!(?sound, "couldn't play interface sound: {err}"),
             }
         })
         .detach();
@@ -3196,8 +3199,6 @@ impl Session {
         }
     }
 
-    /// Sends the current status, custom status and game activity to the
-    /// gateway and mirrors it locally.
     /// Shows or hides the game you're playing on your profile.
     pub fn set_show_current_game(&mut self, show: bool, cx: &mut Context<Self>) {
         self.store.settings.show_current_game = Some(show);
@@ -3219,6 +3220,8 @@ impl Session {
         });
     }
 
+    /// Sends the current status, custom status and game activity to the
+    /// gateway and mirrors it locally.
     fn push_presence(&mut self, cx: &mut Context<Self>) {
         let status = self.chosen_status();
         let mut activities: Vec<Activity> = self
@@ -3604,13 +3607,13 @@ async fn resolve_assets(
     }
 }
 
-/// Frees the textures of a call's video frames, shown and replaced.
 fn release_stream(stream: &mut GoLive, cx: &mut App) {
     if let Some(image) = stream.frame.take() {
         cx.drop_image(image, None);
     }
 }
 
+/// Frees the textures of a call's video frames, shown and replaced.
 fn release_video(call: &mut VoiceCall, cx: &mut App) {
     let retired = call.retired.drain(..);
     for image in call.videos.drain().map(|(_, image)| image).chain(retired) {

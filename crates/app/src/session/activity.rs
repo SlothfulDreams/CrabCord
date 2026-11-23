@@ -414,15 +414,13 @@ impl Session {
         }
         let application = activity.application;
         let channel = activity.channel;
+        let found = self.store.channels.get(&channel);
         let location = json!({
-            "guild_id": self
-                .store
-                .channels
-                .get(&channel)
+            "guild_id": found
                 .and_then(|c| c.guild_id)
                 .map_or_else(|| "10000".to_owned(), |g| g.to_string()),
             "channel_id": channel.to_string(),
-            "channel_type": self.store.channels.get(&channel).map_or(10000, |c| u32::from(u8::from(c.kind))),
+            "channel_type": found.map_or(10000, |c| u32::from(u8::from(c.kind))),
         });
         let client = self.client.clone();
         cx.spawn(async move |this, cx| {
@@ -435,6 +433,7 @@ impl Session {
             .await;
             this.update(cx, |this, _| {
                 let message = match authorized
+                    .inspect_err(|err| tracing::debug!("activity authorization failed: {err}"))
                     .ok()
                     .and_then(|location| embedded::code_from_location(&location))
                 {
@@ -487,12 +486,15 @@ impl Session {
                             }),
                         )
                     }
-                    Err(_) => embedded::error(
-                        "AUTHENTICATE",
-                        &nonce,
-                        embedded::INVALID_TOKEN,
-                        "Invalid access token",
-                    ),
+                    Err(err) => {
+                        tracing::debug!("activity token check failed: {err}");
+                        embedded::error(
+                            "AUTHENTICATE",
+                            &nonce,
+                            embedded::INVALID_TOKEN,
+                            "Invalid access token",
+                        )
+                    }
                 };
                 this.reply_to_activity(&message);
             })
