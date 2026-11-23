@@ -305,7 +305,8 @@ fn render_button(
                         .disabled(disabled || pending)
                         .on_click(move |_, _, cx| actions.send(used.clone(), cx))
                 }
-                // Premium-style and forwarded buttons, which can't be used.
+                // Inert copies (forwards, pins, search) and buttons without
+                // a custom ID, which can't be used.
                 _ => element.tooltip(NOT_SUPPORTED).disabled(true),
             }
         }
@@ -331,7 +332,6 @@ fn button_emoji(emoji: &Value) -> Option<AnyElement> {
     )
 }
 
-/// A select menu, shown with its placeholder but not openable.
 /// A select menu. Choosing an option sends it straight away; menus that
 /// take several options tick them first and send on Submit.
 fn render_select(
@@ -461,7 +461,7 @@ fn select_options(select: &Value, markdown: &MarkdownContext) -> Vec<SelectOptio
                 .flat_map(|group| group.channels.iter())
                 .filter(|c| types.is_empty() || types.contains(&u64::from(u8::from(c.kind))))
                 .map(|c| SelectOption {
-                    label: format!("#{}", c.name.clone().unwrap_or_default()),
+                    label: format!("#{}", c.name.as_deref().unwrap_or_default()),
                     value: c.id.to_string(),
                 })
                 .collect()
@@ -528,7 +528,7 @@ fn select_menu(
                 } else if ticked.len() < max {
                     ticked.push(value.clone());
                 }
-                on_pick(custom_id.clone(), ticked.clone(), window, cx);
+                on_pick(custom_id.clone(), ticked, window, cx);
             })
         };
         menu = menu.item(item);

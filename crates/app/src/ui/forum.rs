@@ -108,23 +108,20 @@ impl ForumView {
                         for message in page.first_messages {
                             this.first_messages.insert(message.channel_id, message);
                         }
-                        let threads: Vec<Channel> = page.threads;
-                        this.session.update(cx, |session, cx| {
-                            for thread in &threads {
-                                // Threads we haven't joined aren't in READY.
-                                if !session.store.channels.contains_key(&thread.id) {
-                                    session
-                                        .store
-                                        .apply(Event::ThreadCreate(Box::new(thread.clone())));
-                                }
-                            }
-                            cx.notify();
-                        });
-                        for thread in threads {
+                        for thread in &page.threads {
                             if !this.posts.contains(&thread.id) {
                                 this.posts.push(thread.id);
                             }
                         }
+                        this.session.update(cx, |session, cx| {
+                            for thread in page.threads {
+                                // Threads we haven't joined aren't in READY.
+                                if !session.store.channels.contains_key(&thread.id) {
+                                    session.store.apply(Event::ThreadCreate(Box::new(thread)));
+                                }
+                            }
+                            cx.notify();
+                        });
                     }
                     Err(err) => this.error = Some(err.to_string()),
                 }

@@ -60,10 +60,7 @@ pub fn open_add_server(session: Entity<Session>, window: &mut Window, cx: &mut A
             ),
             Lookup::Found(code, invite) => {
                 let link = format!("https://discord.com/invite/{code}");
-                let server = invite
-                    .guild
-                    .as_ref()
-                    .map_or_else(String::new, |g| g.name.clone());
+                let server = invite.guild.as_ref().map_or_default(|g| g.name.clone());
                 Some(
                     div()
                         .p_3()
@@ -151,18 +148,17 @@ fn look_up_invite(
                 !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
             bare.then(|| text.clone())
         });
-    let tried = match &*lookup.borrow() {
-        Lookup::Loading(code) | Lookup::Found(code, _) | Lookup::Invalid(code) => {
-            Some(code.clone())
-        }
-        Lookup::None => None,
-    };
     let Some(code) = code else {
         *lookup.borrow_mut() = Lookup::None;
         return;
     };
     // Each code is looked up once.
-    if tried.as_ref() == Some(&code) {
+    let tried = matches!(
+        &*lookup.borrow(),
+        Lookup::Loading(tried) | Lookup::Found(tried, _) | Lookup::Invalid(tried)
+            if *tried == code
+    );
+    if tried {
         return;
     }
     *lookup.borrow_mut() = Lookup::Loading(code.clone());

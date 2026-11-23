@@ -181,10 +181,10 @@ pub fn search_emoji(
     });
     let mut items: Vec<PickerEmoji> = custom
         .filter_map(|(section, emoji)| {
-            let name = emoji.name.clone()?;
-            matches(&name).then(|| PickerEmoji {
+            let name = emoji.name.as_deref()?;
+            matches(name).then(|| PickerEmoji {
                 emoji: emoji.into(),
-                name,
+                name: name.to_owned(),
                 section,
             })
         })

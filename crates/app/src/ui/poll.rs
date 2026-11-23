@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use chrono::{DateTime, Utc};
-use crabcord_api::Snowflake;
+use crabcord_api::{CreateMessage, Snowflake};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -17,11 +17,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde_json::Value;
 
-use super::field_label;
-use super::format_count;
+use super::{field_label, format_count};
 use crate::session::Session;
 use crate::theme::palette;
-use crabcord_api::CreateMessage;
 
 /// What a chat needs to let you vote; pins and search show polls without it.
 pub struct PollActions {

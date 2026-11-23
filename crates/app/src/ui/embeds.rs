@@ -1,6 +1,6 @@
 //! Rich embeds, link previews and image embeds.
 
-use crabcord_api::models::{Embed, EmbedMedia};
+use crabcord_api::models::{Embed, EmbedField, EmbedMedia};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -83,16 +83,10 @@ pub fn render_embed(embed: &Embed, index: usize, cx: &MarkdownContext, app: &App
     }
     if !embed.fields.is_empty() {
         // Inline fields sit up to three to a row.
-        let mut rows: Vec<Vec<_>> = Vec::new();
+        let mut rows: Vec<Vec<&EmbedField>> = Vec::new();
         for field in &embed.fields {
             match rows.last_mut() {
-                Some(row)
-                    if field.inline
-                        && row.len() < 3
-                        && row
-                            .iter()
-                            .all(|f: &&crabcord_api::models::EmbedField| f.inline) =>
-                {
+                Some(row) if field.inline && row.len() < 3 && row.iter().all(|f| f.inline) => {
                     row.push(field);
                 }
                 _ => rows.push(vec![field]),

@@ -40,10 +40,10 @@ pub fn complete_command(
     cursor: usize,
 ) -> Option<Completion> {
     let before = text.get(..cursor)?;
-    let suggestions: Vec<Suggestion> = match crabcord_api::commands::resolve(commands, before) {
+    let (start, suggestions) = match crabcord_api::commands::resolve(commands, before) {
         None => {
             let query = before.strip_prefix('/')?.to_lowercase();
-            commands
+            let suggestions: Vec<Suggestion> = commands
                 .iter()
                 .filter(|c| c.name.starts_with(&query))
                 .take(MAX_SUGGESTIONS)
@@ -58,7 +58,8 @@ pub fn complete_command(
                     glyph: None,
                     replacement: format!("/{} ", c.name),
                 })
-                .collect()
+                .collect();
+            (0, suggestions)
         }
         Some((entry, args)) => {
             // Not while an option's value is being typed.
@@ -66,7 +67,7 @@ pub fn complete_command(
             if word.contains(':') {
                 return None;
             }
-            entry
+            let suggestions: Vec<Suggestion> = entry
                 .options
                 .iter()
                 .filter_map(|option| {
@@ -89,16 +90,14 @@ pub fn complete_command(
                     })
                 })
                 .take(MAX_SUGGESTIONS)
-                .collect()
+                .collect();
+            let start = before.rfind(' ').map_or(before.len(), |i| i + 1);
+            (start, suggestions)
         }
     };
     if suggestions.is_empty() {
         return None;
     }
-    let start = match crabcord_api::commands::resolve(commands, before) {
-        None => 0,
-        Some(_) => before.rfind(' ').map_or(before.len(), |i| i + 1),
-    };
     Some(Completion {
         range: start..cursor,
         suggestions,
@@ -218,11 +217,7 @@ fn mention_suggestions(
             if !can_mention_everyone && (everyone || !role.mentionable) {
                 continue;
             }
-            let name = if everyone {
-                "everyone".to_owned()
-            } else {
-                role.name.clone()
-            };
+            let name = if everyone { "everyone" } else { &role.name };
             if name.to_lowercase().starts_with(query) {
                 suggestions.push(Suggestion {
                     label: format!("@{name}"),

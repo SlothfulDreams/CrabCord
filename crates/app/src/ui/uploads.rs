@@ -62,9 +62,10 @@ pub fn upload_chip(
     on_describe: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let palette = palette();
+    let lowercase_name = upload.name.to_lowercase();
     let is_image = ["png", "jpg", "jpeg", "gif", "webp"]
         .iter()
-        .any(|ext| upload.name.to_lowercase().ends_with(ext));
+        .any(|ext| lowercase_name.ends_with(ext));
     div()
         .w(px(180.))
         .p_2()

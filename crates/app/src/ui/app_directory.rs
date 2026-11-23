@@ -2,11 +2,13 @@
 //! adding one to a server or to your account. Apps with their own install
 //! page, and adds Discord wants a captcha for, go to the browser.
 
-use crabcord_api::cdn;
-use gpui_kit::component::Sizable as _;
-use gpui_kit::component::WindowExt as _;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use crabcord_api::{Permissions, Snowflake, cdn};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde_json::Value;
@@ -16,9 +18,6 @@ use super::security::{Request, with_mfa};
 use super::{Loading, loaded};
 use crate::session::{Session, SessionEvent, on_tokio};
 use crate::theme::palette;
-use crabcord_api::{Permissions, Snowflake};
-use gpui_kit::component::Disableable as _;
-use std::sync::Arc;
 
 pub fn open(session: Entity<Session>, window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| AppDirectory::new(session, window, cx));
@@ -36,8 +35,9 @@ struct AppDirectory {
     /// (id, name)
     categories: Vec<(u32, String)>,
     category: Option<u32>,
-    /// None while loading.
-    apps: Loading<Vec<Value>>,
+    /// None while loading. Shared so each card's Add button can hold its
+    /// app without copying the JSON every frame.
+    apps: Loading<Vec<Rc<Value>>>,
     _search: Subscription,
     _load: Option<Task<()>>,
 }
@@ -99,7 +99,7 @@ impl AppDirectory {
                             .into_iter()
                             .flatten()
                             .filter(|r| r["type"] == 1)
-                            .map(|r| r["data"].clone())
+                            .map(|r| Rc::new(r["data"].clone()))
                             .collect()
                     })
                     .map_err(|err| err.to_string()),
@@ -111,7 +111,7 @@ impl AppDirectory {
         cx.notify();
     }
 
-    fn render_card(&self, app: &Value, index: usize) -> Option<AnyElement> {
+    fn render_card(&self, app: &Rc<Value>, index: usize) -> Option<AnyElement> {
         let palette = palette();
         let id = Snowflake::from_json(&app["id"])?;
         let name = app["name"].as_str()?.to_owned();
@@ -129,7 +129,7 @@ impl AppDirectory {
         };
         let servers = app["directory_entry"]["guild_count"].as_u64();
         let custom = app["custom_install_url"].as_str().map(str::to_owned);
-        let (session, app) = (self.session.clone(), app.clone());
+        let (session, app) = (self.session.clone(), Rc::clone(app));
         let page = format!("https://discord.com/application-directory/{id}");
         Some(
             div()
