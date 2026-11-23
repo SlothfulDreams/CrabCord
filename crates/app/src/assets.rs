@@ -8,6 +8,12 @@ gpui_kit::assets::icon_assets!(
     AppIcons,
     [
         Inbox,
+        Apple,
+        Bike,
+        Clock,
+        Heart,
+        Leaf,
+        Lightbulb,
         Accessibility,
         Monitor,
         ExternalLink,

@@ -6,16 +6,22 @@ use std::ops::Range;
 use crabcord_api::Snowflake;
 use crabcord_api::models::PartialEmoji;
 use crabcord_store::Store;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::session::Session;
+use crate::settings::AppSettings;
 use crate::theme::{EMOJI_FONT, palette};
 use crate::ui::image_cache::with_image_cache;
 
 const COLUMNS: usize = 9;
-const CELL: f32 = 40.;
+const CELL: f32 = 48.;
+/// The picker's size, the same as the GIF and sticker picker's.
+pub const PICKER_WIDTH: f32 = 498.;
+pub const PICKER_HEIGHT: f32 = 486.;
 
 #[derive(Debug, Clone)]
 pub struct PickerEmoji {
@@ -27,11 +33,12 @@ pub struct PickerEmoji {
 }
 
 impl PickerEmoji {
-    /// What to insert into the composer.
+    /// What to insert into the composer: unicode emoji themselves, custom
+    /// ones as `:name:`, which [`expand_custom_emoji`] turns into Discord's
+    /// syntax on sending.
     pub fn as_text(&self) -> String {
         match self.emoji.id {
-            Some(id) if self.emoji.animated => format!("<a:{}:{id}>", self.name),
-            Some(id) => format!("<:{}:{id}>", self.name),
+            Some(_) => format!(":{}:", self.name),
             None => self.emoji.name.clone().unwrap_or_default(),
         }
     }
@@ -39,12 +46,14 @@ impl PickerEmoji {
 
 pub enum PickerEvent {
     Picked(PickerEmoji),
+    /// Switch to the GIF or sticker picker.
+    Media(super::media_picker::Tab),
     Dismissed,
 }
 
 /// A row of the picker grid: a section title or up to `COLUMNS` emoji.
 enum PickerRow {
-    Header(SharedString),
+    Header(SharedString, SectionMark),
     Emoji(Range<usize>),
 }
 
@@ -57,6 +66,8 @@ pub struct EmojiPicker {
     scroll: UniformListScrollHandle,
     /// The emoji under the pointer, named in the footer.
     hovered: Option<usize>,
+    /// Whether the GIF and sticker tabs show: not when picking a reaction.
+    tabs: bool,
     _subscription: Subscription,
 }
 
@@ -66,6 +77,7 @@ impl EmojiPicker {
     pub fn new(
         session: Entity<Session>,
         guild: Option<Snowflake>,
+        tabs: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -77,7 +89,7 @@ impl EmojiPicker {
                 InputEvent::Change => this.refresh(cx),
                 InputEvent::PressEnter { .. } => {
                     if let Some(first) = this.items.first().cloned() {
-                        cx.emit(PickerEvent::Picked(first));
+                        pick(first, cx);
                     }
                 }
                 _ => {}
@@ -92,6 +104,7 @@ impl EmojiPicker {
             rows: Vec::new(),
             scroll: UniformListScrollHandle::new(),
             hovered: None,
+            tabs,
             _subscription: subscription,
         };
         this.refresh(cx);
@@ -100,15 +113,44 @@ impl EmojiPicker {
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let query = self.search.read(cx).value().trim().to_lowercase();
-        self.items = search_emoji(&self.session.read(cx).store, self.guild, &query, usize::MAX);
-        self.rows = layout_rows(&self.items);
+        let store = &self.session.read(cx).store;
+        let mut items = Vec::new();
+        if query.is_empty() {
+            items.extend(
+                AppSettings::get(cx)
+                    .frequent_emoji
+                    .iter()
+                    .map(|emoji| PickerEmoji {
+                        emoji: emoji.clone(),
+                        name: emoji.name.clone().map_or_default(|name| {
+                            if emoji.id.is_some() {
+                                name
+                            } else {
+                                emojis::get(&name)
+                                    .and_then(emojis::Emoji::shortcode)
+                                    .map_or(name, str::to_owned)
+                            }
+                        }),
+                        section: FREQUENT.into(),
+                    }),
+            );
+        }
+        items.extend(search_emoji(store, self.guild, &query, usize::MAX));
+        self.items = items;
+        self.rows = layout_rows(store, &self.items);
         self.hovered = None;
         cx.notify();
     }
 }
 
+/// Remembers the emoji for Frequently Used, then hands it over.
+fn pick(item: PickerEmoji, cx: &mut Context<EmojiPicker>) {
+    AppSettings::update(cx, |s| s.note_emoji(&item.emoji));
+    cx.emit(PickerEvent::Picked(item));
+}
+
 /// Groups consecutive emoji of the same section under a header.
-fn layout_rows(items: &[PickerEmoji]) -> Vec<PickerRow> {
+fn layout_rows(store: &Store, items: &[PickerEmoji]) -> Vec<PickerRow> {
     let mut rows = Vec::new();
     let mut start = 0;
     while start < items.len() {
@@ -117,7 +159,10 @@ fn layout_rows(items: &[PickerEmoji]) -> Vec<PickerRow> {
             .iter()
             .position(|item| &item.section != section)
             .map_or(items.len(), |len| start + len);
-        rows.push(PickerRow::Header(section.clone()));
+        rows.push(PickerRow::Header(
+            section.clone(),
+            section_mark(store, section),
+        ));
         for row_start in (start..end).step_by(COLUMNS) {
             rows.push(PickerRow::Emoji(row_start..(row_start + COLUMNS).min(end)));
         }
@@ -138,18 +183,116 @@ fn emoji_face(item: &PickerEmoji, size: Pixels) -> AnyElement {
     }
 }
 
+/// Discord's names for the unicode categories, which fold smileys and
+/// people together.
 fn group_name(group: emojis::Group) -> &'static str {
     match group {
-        emojis::Group::SmileysAndEmotion => "Smileys & Emotion",
-        emojis::Group::PeopleAndBody => "People & Body",
-        emojis::Group::AnimalsAndNature => "Animals & Nature",
-        emojis::Group::FoodAndDrink => "Food & Drink",
-        emojis::Group::TravelAndPlaces => "Travel & Places",
+        emojis::Group::SmileysAndEmotion | emojis::Group::PeopleAndBody => "People",
+        emojis::Group::AnimalsAndNature => "Nature",
+        emojis::Group::FoodAndDrink => "Food",
+        emojis::Group::TravelAndPlaces => "Travel",
         emojis::Group::Activities => "Activities",
         emojis::Group::Objects => "Objects",
         emojis::Group::Symbols => "Symbols",
         emojis::Group::Flags => "Flags",
     }
+}
+
+const FREQUENT: &str = "Frequently Used";
+
+/// The mark for a section in the rail and its heading: a server's icon, or
+/// one of Discord's category icons.
+fn section_mark(store: &Store, section: &str) -> SectionMark {
+    let icon = match section {
+        FREQUENT => IconName::Clock,
+        "People" => return SectionMark::Path(crate::assets::SMILE),
+        "Nature" => IconName::Leaf,
+        "Food" => IconName::Apple,
+        "Activities" => IconName::Gamepad2,
+        "Travel" => IconName::Bike,
+        "Objects" => IconName::Lightbulb,
+        "Symbols" => IconName::Heart,
+        "Flags" => IconName::Flag,
+        guild => {
+            return store
+                .guilds
+                .values()
+                .find(|g| g.properties.name == guild)
+                .and_then(|g| g.properties.icon_url(64))
+                .map_or(SectionMark::Icon(IconName::Users), SectionMark::Image);
+        }
+    };
+    SectionMark::Icon(icon)
+}
+
+#[derive(Clone)]
+enum SectionMark {
+    Image(String),
+    Icon(IconName),
+    /// One of CrabCord's own icons, by its asset path.
+    Path(&'static str),
+}
+
+impl SectionMark {
+    fn render(&self, size: Pixels, color: Hsla) -> AnyElement {
+        match self {
+            Self::Image(url) => img(url.clone())
+                .size(size)
+                .rounded_full()
+                .flex_none()
+                .into_any_element(),
+            Self::Icon(icon) => Icon::new(*icon)
+                .size(size)
+                .flex_none()
+                .text_color(color)
+                .into_any_element(),
+            Self::Path(path) => Icon::empty()
+                .path(*path)
+                .size(size)
+                .flex_none()
+                .text_color(color)
+                .into_any_element(),
+        }
+    }
+}
+
+/// `text` with each `:name:` of a custom emoji you may use here written as
+/// Discord's `<:name:id>`, as its own client does on sending.
+pub fn expand_custom_emoji(store: &Store, guild: Option<Snowflake>, text: &str) -> String {
+    if !text.contains(':') {
+        return text.to_owned();
+    }
+    let mut usable = std::collections::HashMap::new();
+    for item in search_emoji(store, guild, "", usize::MAX) {
+        if item.emoji.id.is_some() {
+            usable.entry(item.name.clone()).or_insert(item.emoji);
+        }
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find(':') {
+        let after = &rest[start + 1..];
+        let name_len = after
+            .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-'))
+            .unwrap_or(after.len());
+        let emoji = (name_len > 0 && after[name_len..].starts_with(':'))
+            .then(|| usable.get(&after[..name_len]))
+            .flatten();
+        match emoji.and_then(|e| Some((e, e.id?))) {
+            Some((emoji, id)) => {
+                out.push_str(&rest[..start]);
+                let prefix = if emoji.animated { "a" } else { "" };
+                out.push_str(&format!("<{prefix}:{}:{id}>", &after[..name_len]));
+                rest = &after[name_len + 1..];
+            }
+            None => {
+                out.push_str(&rest[..=start]);
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Custom emoji the user may use here, then unicode emoji, matching `query`.
@@ -216,6 +359,29 @@ pub fn search_emoji(
     items
 }
 
+/// The GIFs / Stickers / Emoji tabs at the top of Discord's expression
+/// picker.
+pub fn expression_tab(id: &'static str, label: &'static str, selected: bool) -> Stateful<Div> {
+    let palette = palette();
+    div()
+        .id(id)
+        .px_3()
+        .py_2()
+        .rounded(px(8.))
+        .cursor_pointer()
+        .text_sm()
+        .line_height(px(14.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(if selected {
+            palette.strong
+        } else {
+            palette.text
+        })
+        .when(selected, |s| s.bg(palette.chip_strong))
+        .when(!selected, |s| s.hover(|s| s.bg(palette.chip)))
+        .child(label)
+}
+
 impl Render for EmojiPicker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = palette();
@@ -226,22 +392,25 @@ impl Render for EmojiPicker {
                 range
                     .map(|row| {
                         let (start, end) = match &this.rows[row] {
-                            PickerRow::Header(title) => {
+                            PickerRow::Header(title, mark) => {
                                 return div()
                                     .h(px(CELL))
-                                    .px_1()
-                                    .pb_1()
+                                    .pl_2()
+                                    .pr_1()
+                                    .pt_4()
                                     .flex()
-                                    .items_end()
+                                    .items_center()
+                                    .gap_2()
                                     .text_xs()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(palette.text_muted)
-                                    .child(title.to_uppercase())
+                                    .text_color(palette.text_subtle)
+                                    .child(mark.render(px(16.), palette.text_subtle))
+                                    .child(title.clone())
                                     .into_any_element();
                             }
                             PickerRow::Emoji(range) => (range.start, range.end),
                         };
-                        let row = div().flex().children(
+                        let row = div().pl_2().flex().children(
                             this.items[start..end].iter().cloned().enumerate().map(
                                 |(offset, item)| {
                                     let index = start + offset;
@@ -251,10 +420,10 @@ impl Render for EmojiPicker {
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .rounded_md()
+                                        .rounded(px(8.))
                                         .cursor_pointer()
-                                        .hover(|s| s.bg(palette.hover))
-                                        .child(emoji_face(&item, px(28.)))
+                                        .hover(|s| s.bg(palette.chip))
+                                        .child(emoji_face(&item, px(40.)))
                                         .on_hover(cx.listener(
                                             move |this, hovered: &bool, _, cx| {
                                                 if *hovered && this.hovered != Some(index) {
@@ -264,7 +433,7 @@ impl Render for EmojiPicker {
                                             },
                                         ))
                                         .on_click(cx.listener(move |_, _, _, cx| {
-                                            cx.emit(PickerEvent::Picked(item.clone()));
+                                            pick(item.clone(), cx);
                                         }))
                                 },
                             ),
@@ -277,66 +446,92 @@ impl Render for EmojiPicker {
         .track_scroll(&self.scroll)
         .h_full();
 
-        // One button per section, showing its first emoji, that scrolls to it.
-        let sections = self.rows.iter().enumerate().filter_map(|(row, entry)| {
-            let PickerRow::Header(title) = entry else {
-                return None;
+        // One button per section in the rail, which scrolls to it.
+        let mut first_guild = true;
+        let mut sections: Vec<AnyElement> = Vec::new();
+        for (row, entry) in self.rows.iter().enumerate() {
+            let PickerRow::Header(title, mark) = entry else {
+                continue;
             };
-            let Some(PickerRow::Emoji(first)) = self.rows.get(row + 1) else {
-                return None;
-            };
-            let item = &self.items[first.start];
+            let is_image = matches!(mark, SectionMark::Image(_));
+            // Discord puts a line between the servers and the categories.
+            if !is_image && !first_guild && title.as_ref() == "People" {
+                sections.push(
+                    div()
+                        .flex_none()
+                        .w_8()
+                        .my_2()
+                        .h(px(1.))
+                        .bg(palette.chip)
+                        .into_any_element(),
+                );
+            }
+            if is_image {
+                first_guild = false;
+            }
             let scroll = self.scroll.clone();
-            Some(
+            sections.push(
                 div()
                     .id(ElementId::Name(format!("section-{row}").into()))
-                    .size(px(32.))
+                    .size_8()
                     .flex_none()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded_md()
+                    .rounded(px(4.))
                     .cursor_pointer()
-                    .hover(|s| s.bg(palette.hover))
-                    .child(emoji_face(item, px(22.)))
+                    .hover(|s| s.bg(palette.chip))
+                    .child(mark.render(
+                        if is_image { px(32.) } else { px(24.) },
+                        palette.text_subtle,
+                    ))
                     .tooltip({
                         let title = title.clone();
                         move |window, cx| {
                             component::tooltip::Tooltip::new(title.clone()).build(window, cx)
                         }
                     })
-                    .on_click(move |_, _, _| scroll.scroll_to_item(row, ScrollStrategy::Top)),
-            )
-        });
-        let footer = self.hovered.and_then(|i| self.items.get(i)).map(|item| {
+                    .on_click(move |_, _, _| scroll.scroll_to_item(row, ScrollStrategy::Top))
+                    .into_any_element(),
+            );
+        }
+        let shown = self.hovered.or((!self.items.is_empty()).then_some(0));
+        let footer = shown.and_then(|i| self.items.get(i)).map(|item| {
             div()
                 .flex_none()
-                .h(px(36.))
+                .h_12()
+                .px_4()
+                .bg(palette.chat)
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(emoji_face(item, px(24.)))
+                .child(emoji_face(item, px(28.)))
                 .child(
                     div()
-                        .text_sm()
                         .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(palette.text)
                         .child(format!(":{}:", item.name)),
                 )
         });
 
         div()
             .id("emoji-picker")
-            .w(px(CELL * COLUMNS as f32 + 24. + 40.))
-            .h(px(420.))
-            .p_3()
-            .rounded_lg()
-            .bg(palette.sidebar)
+            .w(px(PICKER_WIDTH))
+            .h(px(if self.tabs {
+                PICKER_HEIGHT
+            } else {
+                PICKER_HEIGHT - 42.
+            }))
+            .pt_4()
+            .rounded(px(8.))
+            .bg(palette.input)
             .border_1()
-            .border_color(palette.divider)
+            .border_color(palette.chip)
             .shadow_lg()
+            .overflow_hidden()
             .flex()
             .flex_col()
-            .gap_2()
+            .gap_3()
             .occlude()
             .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(PickerEvent::Dismissed)))
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
@@ -344,26 +539,103 @@ impl Render for EmojiPicker {
                     cx.emit(PickerEvent::Dismissed);
                 }
             }))
-            .child(Input::new(&self.search))
+            .when(self.tabs, |s| {
+                s.child(
+                    div()
+                        .px_4()
+                        .flex()
+                        .gap_2()
+                        .child(
+                            expression_tab("gif-tab", "GIFs", false).on_click(cx.listener(
+                                |_, _, _, cx| {
+                                    cx.emit(PickerEvent::Media(super::media_picker::Tab::Gifs));
+                                },
+                            )),
+                        )
+                        .child(expression_tab("sticker-tab", "Stickers", false).on_click(
+                            cx.listener(|_, _, _, cx| {
+                                cx.emit(PickerEvent::Media(super::media_picker::Tab::Stickers));
+                            }),
+                        ))
+                        .child(expression_tab("emoji-tab", "Emoji", true)),
+                )
+            })
             .child(
                 div()
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .gap_2()
+                    .flex_col()
                     .child(
                         div()
-                            .id("emoji-sections")
                             .flex_none()
-                            .w(px(32.))
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .overflow_y_scroll()
-                            .children(sections),
+                            .px_4()
+                            .pb_3()
+                            .border_b_1()
+                            .border_color(palette.chip)
+                            .child(
+                                div()
+                                    .w(px(300.))
+                                    .h_10()
+                                    .px_1()
+                                    .flex()
+                                    .items_center()
+                                    .rounded(px(8.))
+                                    .bg(black().opacity(0.08))
+                                    .border_1()
+                                    .border_color(palette.accent)
+                                    .child(
+                                        Input::new(&self.search).appearance(false).prefix(
+                                            Icon::new(IconName::Search)
+                                                .size_4()
+                                                .text_color(palette.text),
+                                        ),
+                                    ),
+                            ),
                     )
-                    .child(div().flex_1().min_w_0().child(list)),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .flex()
+                            .child(
+                                div()
+                                    .id("emoji-sections")
+                                    .flex_none()
+                                    .w_12()
+                                    .h_full()
+                                    .py_2()
+                                    .bg(palette.chat)
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .gap_0p5()
+                                    .overflow_y_scroll()
+                                    .children(sections),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .child(div().flex_1().min_h_0().child(list))
+                                    .children(footer),
+                            ),
+                    ),
             )
-            .children(footer)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::expand_custom_emoji;
+
+    #[test]
+    fn leaves_text_without_known_emoji_alone() {
+        let store = crabcord_store::Store::new();
+        for text in ["hi", "at 10:30: lunch", ":nope: :", "a::b"] {
+            assert_eq!(expand_custom_emoji(&store, None, text), text);
+        }
     }
 }

@@ -231,6 +231,19 @@ impl AppSettings {
     }
 }
 
+/// How many emoji Frequently Used remembers.
+const FREQUENT_EMOJI: usize = 27;
+
+impl AppSettings {
+    /// Puts `emoji` first in Frequently Used.
+    pub fn note_emoji(&mut self, emoji: &crabcord_api::models::PartialEmoji) {
+        let key = emoji.reaction_key();
+        self.frequent_emoji.retain(|e| e.reaction_key() != key);
+        self.frequent_emoji.insert(0, emoji.clone());
+        self.frequent_emoji.truncate(FREQUENT_EMOJI);
+    }
+}
+
 impl TtsNotifications {
     /// Whether a message is read: one in the open channel if `open`, and
     /// one that would show a notification if `notifies`.
@@ -294,6 +307,9 @@ pub struct AppSettings {
     pub user_volumes: BTreeMap<String, f32>,
     /// People muted in calls for you alone.
     pub muted_users: Vec<Snowflake>,
+    /// Emoji picked lately, most recent first: the picker's Frequently
+    /// Used row and the quick reactions over a hovered message.
+    pub frequent_emoji: Vec<crabcord_api::models::PartialEmoji>,
     /// Messages without avatars, a line each.
     pub compact: bool,
     /// The size of message text, in pixels.
@@ -422,6 +438,7 @@ impl Default for AppSettings {
             dictionary: Vec::new(),
             user_volumes: BTreeMap::new(),
             muted_users: Vec::new(),
+            frequent_emoji: Vec::new(),
             compact: false,
             chat_font_size: DEFAULT_CHAT_FONT_SIZE,
             zoom: 1.0,

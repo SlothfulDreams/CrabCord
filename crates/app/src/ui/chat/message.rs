@@ -662,7 +662,47 @@ impl ChatView {
             .border_color(palette.chip)
             .shadow_md()
             .when(can_react, |s| {
-                s.child(
+                // Discord's quick reactions: the three emoji used most lately.
+                let quick: Vec<_> = AppSettings::get(cx)
+                    .frequent_emoji
+                    .iter()
+                    .take(3)
+                    .cloned()
+                    .collect();
+                let any = !quick.is_empty();
+                s.children(quick.into_iter().map(|emoji| {
+                    let face: AnyElement = match emoji.url(48) {
+                        Some(url) => crate::ui::media::media(url).size_5().into_any_element(),
+                        None => div()
+                            .font_family(EMOJI_FONT)
+                            .text_size(px(18.))
+                            .child(emoji.name.clone().unwrap_or_default())
+                            .into_any_element(),
+                    };
+                    div()
+                        .id(ElementId::Name(
+                            format!("quick-{id}-{}", emoji.reaction_key()).into(),
+                        ))
+                        .size(px(28.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(6.))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(palette.chip))
+                        .child(face)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let (channel, emoji) = (this.channel, emoji.clone());
+                            AppSettings::update(cx, |s| s.note_emoji(&emoji));
+                            this.session.update(cx, |s, cx| {
+                                s.toggle_reaction(channel, id, emoji, false, cx);
+                            });
+                        }))
+                }))
+                .when(any, |s| {
+                    s.child(div().my_0p5().mx_1().w(px(1.)).h_6().bg(palette.chip))
+                })
+                .child(
                     button("react", IconName::FaceSlightlySmilingPlus)
                         .tooltip(tip("Add Reaction"))
                         .on_click(cx.listener(move |this, _, window, cx| {

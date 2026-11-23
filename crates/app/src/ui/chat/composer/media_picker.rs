@@ -15,9 +15,8 @@ use crate::ui::media::{lottie, media};
 
 /// How long typing pauses before searching.
 const SEARCH_DELAY: Duration = Duration::from_millis(350);
-const WIDTH: f32 = 424.;
 /// Two GIF columns, with a gap between.
-const GIF_WIDTH: f32 = 196.;
+const GIF_WIDTH: f32 = 229.;
 const STICKER_SIZE: f32 = 88.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,6 +31,8 @@ pub enum MediaPickerEvent {
         url: String,
     },
     Sticker(Snowflake),
+    /// Switch to the emoji picker.
+    Emoji,
     Dismissed,
 }
 
@@ -304,21 +305,12 @@ impl Render for MediaPicker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = palette();
         let tab = |id: &'static str, label: &'static str, which: Tab, cx: &Context<Self>| {
-            let selected = self.tab == which;
-            div()
-                .id(id)
-                .px_3()
-                .py_1()
-                .rounded_md()
-                .cursor_pointer()
-                .text_sm()
-                .when(selected, |s| s.bg(palette.hover).text_color(palette.text))
-                .when(!selected, |s| s.text_color(palette.text_muted))
-                .child(label)
-                .on_click(cx.listener(move |this, _, _, cx| {
+            super::emoji_picker::expression_tab(id, label, self.tab == which).on_click(cx.listener(
+                move |this, _, _, cx| {
                     this.tab = which;
                     cx.notify();
-                }))
+                },
+            ))
         };
         let body = match self.tab {
             Tab::Gifs => self.render_gifs(cx),
@@ -326,24 +318,31 @@ impl Render for MediaPicker {
         };
         div()
             .id("media-picker")
-            .w(px(WIDTH))
-            .h(px(460.))
-            .p_2()
-            .rounded_lg()
-            .bg(palette.panel)
+            .w(px(super::emoji_picker::PICKER_WIDTH))
+            .h(px(super::emoji_picker::PICKER_HEIGHT))
+            .pt_4()
+            .px_4()
+            .pb_2()
+            .rounded(px(8.))
+            .bg(palette.input)
             .border_1()
-            .border_color(palette.divider)
+            .border_color(palette.chip)
             .shadow_lg()
             .flex()
             .flex_col()
-            .gap_2()
+            .gap_3()
             .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(MediaPickerEvent::Dismissed)))
             .child(
                 div()
                     .flex()
                     .gap_1()
+                    .gap_2()
                     .child(tab("gif-tab", "GIFs", Tab::Gifs, cx))
-                    .child(tab("sticker-tab", "Stickers", Tab::Stickers, cx)),
+                    .child(tab("sticker-tab", "Stickers", Tab::Stickers, cx))
+                    .child(
+                        super::emoji_picker::expression_tab("emoji-tab", "Emoji", false)
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(MediaPickerEvent::Emoji))),
+                    ),
             )
             .child(Input::new(&self.search))
             .child(

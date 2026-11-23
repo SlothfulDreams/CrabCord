@@ -76,7 +76,11 @@ impl ChatView {
 
     /// Sends the composer text as a new message, or applies it as an edit.
     fn submit_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let content = self.composer.read(cx).value().trim().to_owned();
+        let content = emoji_picker::expand_custom_emoji(
+            self.store(cx),
+            self.guild(cx),
+            self.composer.read(cx).value().trim(),
+        );
         if content.is_empty() && (self.uploads.is_empty() || self.editing.is_some()) {
             return;
         }
@@ -156,6 +160,11 @@ impl ChatView {
                         ..Default::default()
                     }),
                     MediaPickerEvent::Dismissed => None,
+                    MediaPickerEvent::Emoji => {
+                        this.media_picker = None;
+                        this.open_picker(PickerTarget::Composer, window, cx);
+                        return;
+                    }
                 };
                 this.media_picker = None;
                 if let Some(mut request) = request {
@@ -186,7 +195,8 @@ impl ChatView {
         self.media_picker = None;
         let guild = self.guild(cx);
         let session = self.session.clone();
-        let picker = cx.new(|cx| EmojiPicker::new(session, guild, window, cx));
+        let tabs = matches!(target, PickerTarget::Composer);
+        let picker = cx.new(|cx| EmojiPicker::new(session, guild, tabs, window, cx));
         let subscription = cx.subscribe_in(
             &picker,
             window,
@@ -194,6 +204,10 @@ impl ChatView {
                 let Some((_, target, _)) = this.picker.take() else {
                     return;
                 };
+                if let PickerEvent::Media(tab) = event {
+                    this.open_media_picker(*tab, window, cx);
+                    return;
+                }
                 if let PickerEvent::Picked(item) = event {
                     match target {
                         PickerTarget::Composer => {
