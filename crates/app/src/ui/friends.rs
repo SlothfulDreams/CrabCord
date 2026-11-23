@@ -1,6 +1,8 @@
 //! The Friends page in the DM home: online, all, pending, blocked and
 //! sending new requests.
 
+use std::rc::Rc;
+
 use crabcord_api::Snowflake;
 use crabcord_api::models::{RelationshipType, Status};
 use gpui_kit::assets::IconName;
@@ -10,7 +12,6 @@ use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::{Disableable as _, Icon};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use std::rc::Rc;
 
 use super::avatar::avatar_on;
 use super::members::activity_text;
@@ -357,16 +358,11 @@ impl FriendsView {
                     ),
             )
             .children(self.request_result.as_ref().map(|result| {
-                match result {
-                    Ok(message) => div()
-                        .text_sm()
-                        .text_color(palette.online)
-                        .child(message.clone()),
-                    Err(message) => div()
-                        .text_sm()
-                        .text_color(palette.danger)
-                        .child(message.clone()),
-                }
+                let (color, message) = match result {
+                    Ok(message) => (palette.online, message),
+                    Err(message) => (palette.danger, message),
+                };
+                div().text_sm().text_color(color).child(message.clone())
             }))
     }
 }

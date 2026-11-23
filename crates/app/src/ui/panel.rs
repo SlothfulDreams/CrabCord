@@ -291,7 +291,7 @@ impl MessagePanel {
             .filter(|_| !pinned)
             .map(|c| match c.guild_id {
                 Some(guild) => {
-                    let name = format!("#{}", c.name.clone().unwrap_or_default());
+                    let name = format!("#{}", c.name.as_deref().unwrap_or_default());
                     match store.guilds.get(&guild).filter(|_| show_guild) {
                         Some(guild) => format!("{name} • {}", guild.properties.name),
                         None => name,

@@ -6,6 +6,7 @@ use std::rc::Rc;
 use crabcord_api::Snowflake;
 use crabcord_api::models::{ActivityType, Status};
 use crabcord_store::{Change, MemberListEntry, Store};
+use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -13,7 +14,6 @@ use super::avatar::decorated_avatar;
 use super::menus::{MenuFor, user_menu};
 use crate::session::{Session, SessionEvent};
 use crate::theme::{hex, palette};
-use gpui_kit::component::menu::ContextMenuExt as _;
 
 pub type OnUser = Rc<dyn Fn(Snowflake, &mut Window, &mut App)>;
 
@@ -208,12 +208,12 @@ pub enum MemberSource {
     Group(Snowflake),
 }
 
-/// The member list as its own view, so the window can reuse the last frame's
-/// rows instead of rebuilding a long list on every unrelated update (typing,
-/// messages elsewhere). It redraws only when members or presences change.
 /// Discord's member list width.
 pub const MEMBER_LIST_WIDTH: Pixels = px(264.);
 
+/// The member list as its own view, so the window can reuse the last frame's
+/// rows instead of rebuilding a long list on every unrelated update (typing,
+/// messages elsewhere). It redraws only when members or presences change.
 pub struct MemberListView {
     session: Entity<Session>,
     source: Option<MemberSource>,

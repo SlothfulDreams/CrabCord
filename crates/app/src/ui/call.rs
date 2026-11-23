@@ -38,22 +38,13 @@ pub fn render_call_stage(
         return Some(render_stage(session, channel, cx));
     }
 
-    let mut participants: Vec<Snowflake> = store
-        .voice_members(channel)
-        .iter()
-        .map(|s| s.user_id)
-        .collect();
+    let members = store.voice_members(channel);
+    let mut participants: Vec<Snowflake> = members.iter().map(|s| s.user_id).collect();
     if !participants.contains(&me) {
         participants.insert(0, me);
     }
     // People with video first, then everyone else.
     participants.sort_by_key(|user| (!call.videos.contains_key(user), *user != me));
-    let live: Vec<Snowflake> = store
-        .voice_members(channel)
-        .iter()
-        .filter(|s| s.self_stream)
-        .map(|s| s.user_id)
-        .collect();
 
     let any_video = !call.videos.is_empty();
     let tile_width = if any_video { px(320.) } else { px(160.) };
@@ -79,7 +70,7 @@ pub fn render_call_stage(
                 ))
                 .into_any_element(),
         };
-        let is_live = live.contains(&user);
+        let is_live = members.iter().any(|s| s.user_id == user && s.self_stream);
         let watch = session.clone();
         let has_video = call.videos.contains_key(&user);
         let popout = session.clone();
@@ -495,21 +486,22 @@ fn render_stage(session: &Entity<Session>, channel: Snowflake, cx: &App) -> AnyE
     });
     let host = moderator.then(|| {
         let session = session.clone();
-        match topic.is_some() {
-            true => Button::new("stage-end")
+        if topic.is_some() {
+            Button::new("stage-end")
                 .small()
                 .danger()
                 .label("End Stage")
                 .on_click(move |_, _, cx| {
                     session.update(cx, |s, cx| s.set_stage(channel, None, cx));
-                }),
-            false => Button::new("stage-start")
+                })
+        } else {
+            Button::new("stage-start")
                 .small()
                 .primary()
                 .label("Start Stage")
                 .on_click(move |_, window, cx| {
                     open_start_stage(session.clone(), channel, window, cx);
-                }),
+                })
         }
     });
 
