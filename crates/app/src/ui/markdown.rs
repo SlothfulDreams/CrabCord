@@ -300,11 +300,12 @@ fn render_inlines(
     let size = if jumbo { px(48.) } else { px(22.) };
     let mut children: Vec<AnyElement> = Vec::new();
     let mut start = 0;
-    for (index, (offset, url, name)) in flat.emoji.iter().enumerate() {
-        if *offset > start && !flat.text[start..*offset].trim().is_empty() {
+    let emoji = std::mem::take(&mut flat.emoji);
+    for (index, (offset, url, name)) in emoji.into_iter().enumerate() {
+        if offset > start && !flat.text[start..offset].trim().is_empty() {
             children.push(text_run(styled(
                 &flat,
-                start..*offset,
+                start..offset,
                 &format!("{id}-{index}").into(),
                 cx,
                 app,
@@ -314,7 +315,7 @@ fn render_inlines(
             div()
                 .flex_none()
                 .size(size)
-                .child(super::media::media(url.clone()).size_full())
+                .child(super::media::media(url).size_full())
                 .id(ElementId::Name(format!("{id}-emoji-{index}").into()))
                 .tooltip({
                     let name = format!(":{name}:");
@@ -324,7 +325,7 @@ fn render_inlines(
                 })
                 .into_any_element(),
         );
-        start = *offset;
+        start = offset;
     }
     if start < flat.text.len() && !flat.text[start..].trim().is_empty() {
         children.push(text_run(styled(
@@ -520,7 +521,7 @@ fn flatten(inlines: &[Inline], style: Style, cx: &MarkdownContext, flat: &mut Fl
                 // Links to channels we can see read like Discord's
                 // "#channel › 💬" pills and open in place.
                 let known = discord_link(url).and_then(|(channel, message)| {
-                    let name = cx.store.channels.get(&channel)?.name.clone()?;
+                    let name = cx.store.channels.get(&channel)?.name.as_deref()?;
                     Some((channel, message, name))
                 });
                 match known {
@@ -576,7 +577,7 @@ fn flatten(inlines: &[Inline], style: Style, cx: &MarkdownContext, flat: &mut Fl
                     Some(channel) if channel.kind.is_private() => {
                         format!("@{}", cx.store.private_channel_name(channel))
                     }
-                    Some(channel) => format!("#{}", channel.name.clone().unwrap_or_default()),
+                    Some(channel) => format!("#{}", channel.name.as_deref().unwrap_or_default()),
                     None => "#unknown".to_owned(),
                 };
                 let start = flat.text.len();
@@ -645,18 +646,16 @@ fn push_text(
 ) {
     let palette = palette();
     let start = flat.text.len();
-    if style.spoiler && !cx.spoilers_revealed && !emoji_ranges(text).is_empty() {
+    if style.spoiler && !cx.spoilers_revealed {
         // Colour emoji ignore the text colour that hides the rest, so
         // unrevealed ones become blanks of about their width.
-        let mut hidden = String::with_capacity(text.len());
         let mut last = 0;
         for range in emoji_ranges(text) {
-            hidden.push_str(&text[last..range.start]);
-            hidden.push('\u{2003}');
+            flat.text.push_str(&text[last..range.start]);
+            flat.text.push('\u{2003}');
             last = range.end;
         }
-        hidden.push_str(&text[last..]);
-        flat.text.push_str(&hidden);
+        flat.text.push_str(&text[last..]);
     } else {
         flat.text.push_str(text);
     }

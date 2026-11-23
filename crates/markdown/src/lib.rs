@@ -111,6 +111,11 @@ impl Inline {
     /// Plain-text rendering, used for previews and notifications.
     pub fn plain_text(nodes: &[Self]) -> String {
         let mut out = String::new();
+        Self::push_plain_text(nodes, &mut out);
+        out
+    }
+
+    fn push_plain_text(nodes: &[Self], out: &mut String) {
         for node in nodes {
             match node {
                 Self::Text(text) | Self::Code(text) | Self::Url(text) => out.push_str(text),
@@ -121,7 +126,7 @@ impl Inline {
                 | Self::Strikethrough(children)
                 | Self::Link {
                     label: children, ..
-                } => out.push_str(&Self::plain_text(children)),
+                } => Self::push_plain_text(children, out),
                 Self::Spoiler(_) => out.push_str("▮▮▮"),
                 Self::UserMention(_) | Self::RoleMention(_) => out.push_str("@…"),
                 Self::ChannelMention(_) => out.push_str("#…"),
@@ -139,7 +144,6 @@ impl Inline {
                 }
             }
         }
-        out
     }
 }
 

@@ -53,10 +53,12 @@ fn flush(text: &mut String, out: &mut Vec<Inline>) {
         return;
     }
     match out.last_mut() {
-        Some(Inline::Text(previous)) => previous.push_str(text),
-        _ => out.push(Inline::Text(text.clone())),
+        Some(Inline::Text(previous)) => {
+            previous.push_str(text);
+            text.clear();
+        }
+        _ => out.push(Inline::Text(std::mem::take(text))),
     }
-    text.clear();
 }
 
 fn nested(content: &str, depth: usize) -> Vec<Inline> {

@@ -18,6 +18,7 @@ use crate::theme::palette;
 /// Opens a masked link once confirmed, or straight away for a trusted site.
 pub fn open_masked(url: String, window: &mut Window, cx: &mut App) {
     let Some(domain) = domain(&url) else {
+        tracing::warn!("not opening a masked link with no host: {url}");
         return;
     };
     if AppSettings::get(cx).trusted_domains.contains(&domain) {
