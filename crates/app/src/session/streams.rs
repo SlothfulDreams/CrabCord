@@ -1,6 +1,9 @@
-//! Go Live: sending your own stream and watching someone else's.
+//! Go Live: streaming your screen to the call, and watching others'
+//! streams. Each stream has its own media connection, separate from the
+//! call's, on a server the gateway assigns it.
 
-use crate::go_live::{GoLive, stream_key};
+use std::sync::Arc;
+
 use crabcord_api::Snowflake;
 use crabcord_gateway::Command;
 use crabcord_voice::audio::{AudioConfig, AudioSource};
@@ -9,6 +12,45 @@ use gpui_kit::*;
 
 use super::{Session, SessionEvent, runtime};
 use crate::settings::AppSettings;
+
+/// A stream you're sending or watching.
+pub struct GoLive {
+    /// `guild:{guild}:{channel}:{owner}` or `call:{channel}:{owner}`.
+    pub key: String,
+    pub owner: Snowflake,
+    /// The screen being sent; None when watching.
+    pub source: Option<VideoSource>,
+    /// The stream's own voice server and channel, once Discord creates it.
+    pub rtc: Option<(Snowflake, Snowflake)>,
+    /// The stream's media server and token, once assigned; None while
+    /// Discord finds a new one.
+    pub server: Option<(String, String)>,
+    pub connection: Option<VoiceConnection>,
+    /// The newest frame: the stream when watching, a preview when sending.
+    pub frame: Option<Arc<RenderImage>>,
+}
+
+impl GoLive {
+    pub fn new(key: String, owner: Snowflake, source: Option<VideoSource>) -> Self {
+        Self {
+            key,
+            owner,
+            source,
+            rtc: None,
+            server: None,
+            connection: None,
+            frame: None,
+        }
+    }
+}
+
+/// The key of `owner`'s stream in a call.
+pub fn stream_key(guild: Option<Snowflake>, channel: Snowflake, owner: Snowflake) -> String {
+    match guild {
+        Some(guild) => format!("guild:{guild}:{channel}:{owner}"),
+        None => format!("call:{channel}:{owner}"),
+    }
+}
 
 impl Session {
     /// Starts streaming `source` (a screen) to your call.
@@ -181,8 +223,8 @@ impl Session {
         match event {
             VoiceEvent::VideoFrame { user_id, frame } if user_id == stream.owner.0 => {
                 // Each frame replaces the last; free the old one.
-                if let Some(old) = crate::voice::to_render_image(frame)
-                    .and_then(|image| stream.frame.replace(image))
+                if let Some(old) =
+                    super::to_render_image(frame).and_then(|image| stream.frame.replace(image))
                 {
                     cx.drop_image(old, None);
                 }
@@ -226,5 +268,22 @@ impl Session {
 fn release_stream(stream: &mut GoLive, cx: &mut App) {
     if let Some(image) = stream.frame.take() {
         cx.drop_image(image, None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stream_key;
+    use crabcord_api::Snowflake;
+
+    #[test]
+    fn stream_keys_name_the_place_and_owner() {
+        assert_eq!(
+            (
+                stream_key(Some(Snowflake(1)), Snowflake(2), Snowflake(3)),
+                stream_key(None, Snowflake(2), Snowflake(3)),
+            ),
+            ("guild:1:2:3".to_owned(), "call:2:3".to_owned())
+        );
     }
 }

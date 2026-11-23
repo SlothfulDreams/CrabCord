@@ -33,10 +33,10 @@ use crate::actions::{
     ShowShortcuts, StartCall, ToggleDeafen, ToggleInbox, ToggleMemberList, ToggleMute, TogglePins,
     ToggleQuickSwitcher, ToggleStreamerMode, UploadFile,
 };
+use crate::session::VoiceStatus;
 use crate::session::{ConnectionState, Session, SessionEvent};
 use crate::settings::AppSettings;
 use crate::theme::palette;
-use crate::voice::VoiceStatus;
 use crabcord_api::SearchScope;
 use crabcord_api::models::{ChannelType, Status};
 

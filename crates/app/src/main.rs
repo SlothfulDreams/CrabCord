@@ -4,7 +4,6 @@ mod apng;
 mod assets;
 mod build_number;
 mod global_ptt;
-mod go_live;
 mod lottie;
 mod media_cache;
 mod media_http;
@@ -15,7 +14,6 @@ mod theme;
 mod tray;
 mod tts;
 mod ui;
-mod voice;
 
 use std::sync::Arc;
 

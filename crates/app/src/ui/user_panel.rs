@@ -19,9 +19,9 @@ use gpui_kit::*;
 use super::avatar::decorated_avatar;
 use super::tip;
 use crate::session::Session;
+use crate::session::VoiceStatus;
 use crate::settings::{AppSettings, StreamQuality};
 use crate::theme::palette;
-use crate::voice::VoiceStatus;
 
 /// A small icon-only button that tints the icon `hover_color` on hover.
 fn icon_button(id: &'static str, icon: IconName, color: Hsla, hover_color: Hsla) -> Stateful<Div> {

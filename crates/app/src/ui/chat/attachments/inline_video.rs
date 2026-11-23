@@ -290,7 +290,7 @@ impl InlineVideo {
         if let Some(old) = self.frame.take() {
             cx.drop_image(old, Some(window));
         }
-        self.frame = crate::voice::to_render_image(frame);
+        self.frame = crate::session::to_render_image(frame);
         // One last frame may still come once it's held for its sound.
         if self.held_for_sound {
             cx.notify();

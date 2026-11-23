@@ -16,9 +16,7 @@ use crabcord_store::{Change, Store};
 use crabcord_voice::sounds::Sound;
 use gpui_kit::*;
 
-use crate::go_live::GoLive;
 use crate::settings::{AppSettings, TtsNotifications};
-use crate::voice::{VoiceCall, VoiceSettings};
 
 mod activity;
 mod calls;
@@ -30,9 +28,12 @@ mod presence;
 mod sounds;
 mod streams;
 
+use calls::{VoiceCall, VoiceSettings};
+pub use calls::{VoiceStatus, to_render_image};
 use interactions::PendingInteraction;
 use messages::{Jump, PollVotes};
 use presence::AssetCache;
+use streams::GoLive;
 
 /// Messages per history request.
 pub const PAGE_SIZE: u8 = 50;
