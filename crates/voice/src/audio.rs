@@ -444,8 +444,12 @@ impl AudioEngine {
                 entry.insert(decoder)
             }
         };
-        let Ok(samples) = decoder.decode_float(frame, pcm, false) else {
-            return;
+        let samples = match decoder.decode_float(frame, pcm, false) {
+            Ok(samples) => samples,
+            Err(err) => {
+                tracing::trace!("undecodable voice frame from {ssrc}: {err}");
+                return;
+            }
         };
         let mut mixer = self.mixer.lock().unwrap_or_else(PoisonError::into_inner);
         let (speaker, buffer) = mixer.speakers.entry(ssrc).or_default();
@@ -692,7 +696,6 @@ struct Capture {
     encoder: opus::Encoder,
     resampler: Resampler,
     mono: Vec<f32>,
-    resampled: Vec<f32>,
     pending: Vec<f32>,
     frames: mpsc::UnboundedSender<Captured>,
     speaking: bool,
@@ -755,7 +758,6 @@ impl Capture {
             encoder,
             resampler: Resampler::new(input_rate, SAMPLE_RATE),
             mono: Vec::new(),
-            resampled: Vec::new(),
             pending: Vec::new(),
             frames,
             speaking: false,
@@ -773,25 +775,23 @@ impl Capture {
             data.chunks(channels.max(1))
                 .map(|frame| frame.iter().sum::<f32>() / frame.len() as f32 * gain),
         );
-        self.resampled.clear();
-        self.resampler.process(&self.mono, &mut self.resampled);
-        self.pending.extend_from_slice(&self.resampled);
+        self.resampler.process(&self.mono, &mut self.pending);
         while self.pending.len() >= FRAME_SAMPLES {
-            let frame: Vec<f32> = self.pending.drain(..FRAME_SAMPLES).collect();
-            self.process_frame(&frame);
+            let mut frame = [0.0; FRAME_SAMPLES];
+            frame.copy_from_slice(&self.pending[..FRAME_SAMPLES]);
+            self.pending.drain(..FRAME_SAMPLES);
+            self.process_frame(&mut frame);
         }
     }
 
-    fn process_frame(&mut self, frame: &[f32]) {
-        let mut cleaned = frame.to_vec();
+    fn process_frame(&mut self, frame: &mut [f32; FRAME_SAMPLES]) {
         if self.cancels_call {
             if let Some(echo) = self.control.system_echo().as_mut() {
-                echo.capture(&mut cleaned);
+                echo.capture(frame);
             }
         } else if !self.system {
-            self.control.processor().capture(&mut cleaned);
+            self.control.processor().capture(frame);
         }
-        let frame = &cleaned[..];
         let level = level_db(frame);
         let sound = if self.system {
             // Anything audible is sent, whatever the microphone is doing.
@@ -817,7 +817,10 @@ impl Capture {
             }
         }
         if active {
-            let stereo: Vec<f32> = frame.iter().flat_map(|s| [*s, *s]).collect();
+            let mut stereo = [0.0; FRAME_SAMPLES * CHANNELS];
+            for (pair, sample) in stereo.as_chunks_mut::<CHANNELS>().0.iter_mut().zip(&*frame) {
+                *pair = [*sample; CHANNELS];
+            }
             let mut out = [0u8; 1275];
             if let Ok(len) = self.encoder.encode_float(&stereo, &mut out) {
                 let _ = self.frames.send(Captured::Frame(out[..len].to_vec()));
@@ -946,9 +949,7 @@ impl Playback {
             } else {
                 frame[0] = left.clamp(-1.0, 1.0);
                 frame[1] = right.clamp(-1.0, 1.0);
-                for extra in &mut frame[2..] {
-                    *extra = 0.0;
-                }
+                frame[2..].fill(0.0);
             }
         }
     }

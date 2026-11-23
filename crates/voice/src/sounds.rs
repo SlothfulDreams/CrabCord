@@ -54,12 +54,12 @@ pub fn samples(sound: Sound) -> Vec<f32> {
     let mut out = Vec::new();
     for &(frequency, length) in notes(sound) {
         let count = (length * rate) as usize;
+        if frequency == 0.0 {
+            out.resize(out.len() + count, 0.0);
+            continue;
+        }
         for i in 0..count {
             let t = i as f32 / rate;
-            if frequency == 0.0 {
-                out.push(0.0);
-                continue;
-            }
             let envelope = (t / ATTACK).min(1.0) * ((length - t) / RELEASE).clamp(0.0, 1.0);
             let phase = std::f32::consts::TAU * frequency * t;
             // A little of the octave above softens the pure tone.

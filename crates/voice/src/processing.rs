@@ -82,12 +82,10 @@ impl Processor {
             return;
         }
         for chunk in frame.as_chunks_mut::<CHUNK>().0 {
-            if self
-                .apm
-                .process_capture_f32(&[chunk], &mut [&mut self.out])
-                .is_ok()
-            {
-                chunk.copy_from_slice(&self.out);
+            match self.apm.process_capture_f32(&[chunk], &mut [&mut self.out]) {
+                Ok(()) => chunk.copy_from_slice(&self.out),
+                // The chunk is sent as it was recorded.
+                Err(err) => tracing::trace!("microphone cleanup skipped: {err:?}"),
             }
         }
     }
