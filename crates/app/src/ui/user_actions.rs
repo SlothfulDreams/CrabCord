@@ -255,14 +255,14 @@ pub fn open_user_volume(
             .step(1.)
             .default_value(current * 100.)
     });
-    let subscription = cx.subscribe(&slider, move |_, event: &SliderEvent, cx| {
+    // Ends with the slider, when the dialog closes.
+    cx.subscribe(&slider, move |_, event: &SliderEvent, cx| {
         let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
         let volume = value.start() / 100.;
         session.update(cx, |s, cx| s.set_user_volume(user, Some(volume), None, cx));
-    });
+    })
+    .detach();
     window.open_dialog(cx, move |dialog, _, cx| {
-        // Lives as long as the dialog does.
-        let _ = &subscription;
         let percent = slider.read(cx).value().start();
         dialog.w(px(360.)).title("User Volume").child(
             div()

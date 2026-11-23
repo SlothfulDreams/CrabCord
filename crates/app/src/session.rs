@@ -3560,11 +3560,14 @@ async fn resolve_assets(
             .cloned()
             .collect()
     };
-    if !uncached_urls.is_empty() {
-        let proxied = client
+    // A failed lookup isn't cached, so the art comes back on the next update.
+    if !uncached_urls.is_empty()
+        && let Some(proxied) = client
             .external_assets(application, &uncached_urls)
             .await
-            .unwrap_or_default();
+            .inspect_err(|err| tracing::debug!("couldn't proxy Rich Presence images: {err}"))
+            .ok()
+    {
         let mut cache = cache.lock().unwrap_or_else(PoisonError::into_inner);
         let app = cache.app_mut(application);
         for url in uncached_urls {
@@ -3578,17 +3581,18 @@ async fn resolve_assets(
 
     let needs_named = values
         .iter()
-        .any(|(_, v)| !is_url(v) && !v.starts_with("mp:"));
-    if needs_named
+        .any(|(_, v)| !is_url(v) && !v.starts_with("mp:"))
         && !cache
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .has_named(application)
-    {
-        let named = client
+            .has_named(application);
+    if needs_named
+        && let Some(named) = client
             .application_assets(application)
             .await
-            .unwrap_or_default();
+            .inspect_err(|err| tracing::debug!("couldn't look up Rich Presence images: {err}"))
+            .ok()
+    {
         cache
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

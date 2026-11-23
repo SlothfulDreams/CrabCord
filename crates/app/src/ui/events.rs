@@ -36,7 +36,14 @@ impl Events {
         cx.spawn(async move |this, cx| {
             let loaded = on_tokio(async move {
                 let events = client.scheduled_events(guild).await?;
-                let interested = client.interesting_events(guild).await.unwrap_or_default();
+                // Without them the events still show, just not which you marked.
+                let interested = client
+                    .interesting_events(guild)
+                    .await
+                    .inspect_err(|err| {
+                        tracing::warn!("couldn't load your interested events: {err}");
+                    })
+                    .unwrap_or_default();
                 Ok::<_, crabcord_api::Error>((events, interested))
             })
             .await;
