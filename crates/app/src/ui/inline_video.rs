@@ -83,7 +83,8 @@ enum State {
 pub struct InlineVideo {
     url: String,
     /// Shown before the first frame, and if the video can't be played.
-    poster: String,
+    /// Converted once here rather than on every frame it's drawn.
+    poster: ImageSource,
     size: (u32, u32),
     /// The file's size in bytes.
     length: u64,
@@ -160,7 +161,7 @@ impl InlineVideo {
         ];
         let mut this = Self {
             url,
-            poster,
+            poster: poster.into(),
             size,
             length,
             state: State::Loading,
@@ -321,10 +322,7 @@ impl InlineVideo {
     /// stops with it, and both carry on with the next frame.
     fn check_buffering(&mut self, cx: &mut Context<Self>) {
         let playing = matches!(self.state, State::Playing);
-        let track = self
-            .sound
-            .as_ref()
-            .filter(|track| track.audible() == Some(true));
+        let track = self.audible_sound();
         let at = sample_at(self.position);
         if self.held_for_sound {
             // Enough of it now to play on without stopping again at once.
@@ -622,11 +620,11 @@ impl InlineVideo {
         }
     }
 
-    /// Whether the file is known to have sound.
-    fn has_sound(&self) -> bool {
+    /// The sound, if the file is known to have any.
+    fn audible_sound(&self) -> Option<&SoundTrack> {
         self.sound
             .as_ref()
-            .is_some_and(|track| track.audible() == Some(true))
+            .filter(|track| track.audible() == Some(true))
     }
 
     fn toggle_mute(&mut self, cx: &mut Context<Self>) {
@@ -765,7 +763,7 @@ impl InlineVideo {
                 clock(self.position.as_secs_f64())
             }))
             .child(div().flex_1().child(Slider::new(&self.seek_bar)))
-            .when(self.has_sound(), |s| {
+            .when(self.audible_sound().is_some(), |s| {
                 s.child(
                     button("video-mute", volume_icon)
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_mute(cx))),

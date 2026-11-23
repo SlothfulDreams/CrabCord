@@ -3,7 +3,7 @@
 //! cache would.
 
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use gpui_kit::http_client::Url;
@@ -42,7 +42,7 @@ pub fn path_for(url: &Url) -> Option<PathBuf> {
 }
 
 /// The cached body, marking it recently used.
-pub fn read(path: &PathBuf) -> Option<Vec<u8>> {
+pub fn read(path: &Path) -> Option<Vec<u8>> {
     let bytes = std::fs::read(path).ok()?;
     if let Ok(file) = std::fs::File::options().write(true).open(path) {
         file.set_modified(SystemTime::now()).ok();
@@ -52,7 +52,7 @@ pub fn read(path: &PathBuf) -> Option<Vec<u8>> {
 
 /// Stores a body, writing to a temporary file first so a crash never
 /// leaves a truncated image behind.
-pub fn write(path: &PathBuf, bytes: &[u8]) {
+pub fn write(path: &Path, bytes: &[u8]) {
     let Some(dir) = path.parent() else {
         return;
     };

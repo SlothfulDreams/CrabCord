@@ -31,7 +31,7 @@ pub fn render_voice_message(
 ) -> Stateful<Div> {
     let palette = palette();
     let bars = bars(levels);
-    let played_bars = (view.progress * bars.len() as f32).round() as usize;
+    let played_bars = (view.progress * BARS as f32).round() as usize;
     let shown = if view.playing || view.progress > 0.0 {
         duration_secs * f64::from(view.progress)
     } else {
@@ -218,21 +218,19 @@ pub fn render_audio_file(
 
 /// `levels` squeezed (or stretched) to [`BARS`] bars, each the loudest
 /// point it covers.
-fn bars(levels: &[u8]) -> Vec<u8> {
+fn bars(levels: &[u8]) -> [u8; BARS] {
     if levels.is_empty() {
-        return vec![0; BARS];
+        return [0; BARS];
     }
-    (0..BARS)
-        .map(|bar| {
-            let start = bar * levels.len() / BARS;
-            let end = ((bar + 1) * levels.len() / BARS).max(start + 1);
-            levels[start..end.min(levels.len())]
-                .iter()
-                .copied()
-                .max()
-                .unwrap_or(0)
-        })
-        .collect()
+    std::array::from_fn(|bar| {
+        let start = bar * levels.len() / BARS;
+        let end = ((bar + 1) * levels.len() / BARS).max(start + 1);
+        levels[start..end.min(levels.len())]
+            .iter()
+            .copied()
+            .max()
+            .unwrap_or(0)
+    })
 }
 
 /// `0:07` or `12:30`.

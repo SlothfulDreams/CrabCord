@@ -198,10 +198,12 @@ fn frame_at(image: &RenderImage, elapsed: Duration) -> (usize, Option<Duration>)
     if frames <= 1 {
         return (0, None);
     }
-    let lengths: Vec<Duration> = (0..frames).map(|f| frame_length(image, f)).collect();
-    let total: Duration = lengths.iter().sum();
+    // Lengths are worked out twice rather than collected, as this runs for
+    // every animated image on every redraw.
+    let total: Duration = (0..frames).map(|f| frame_length(image, f)).sum();
     let mut into = Duration::from_nanos((elapsed.as_nanos() % total.as_nanos().max(1)) as u64);
-    for (frame, length) in lengths.into_iter().enumerate() {
+    for frame in 0..frames {
+        let length = frame_length(image, frame);
         if into < length {
             return (frame, Some(length - into));
         }
@@ -331,10 +333,15 @@ fn copy_image(url: String, cx: &mut App) {
         let fetched =
             crate::session::on_tokio(async move { crabcord_api::http::fetch_media(&url).await })
                 .await;
-        let Ok(bytes) = fetched else {
-            return;
+        let bytes = match fetched {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                tracing::warn!("couldn't copy the picture: {err}");
+                return;
+            }
         };
         let Some(format) = image_format(&bytes) else {
+            tracing::warn!("couldn't copy the picture: its format isn't known");
             return;
         };
         let image = Image::from_bytes(format, bytes);

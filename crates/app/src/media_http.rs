@@ -37,13 +37,14 @@ impl HttpClient for MediaHttpClient {
         request: http::Request<AsyncBody>,
     ) -> futures::future::BoxFuture<'static, anyhow::Result<http::Response<AsyncBody>>> {
         let (parts, body) = request.into_parts();
+        let uri = parts.uri.to_string();
         let cache_path = (parts.method == http::Method::GET)
-            .then(|| Url::parse(&parts.uri.to_string()).ok())
+            .then(|| Url::parse(&uri).ok())
             .flatten()
             .and_then(|url| crate::media_cache::path_for(&url));
         let mut builder = self
             .client
-            .request(parts.method, parts.uri.to_string())
+            .request(parts.method, uri)
             .headers(parts.headers);
         if let Some(policy) = parts.extensions.get::<RedirectPolicy>() {
             builder = builder.redirect(match policy {

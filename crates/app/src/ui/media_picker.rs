@@ -86,7 +86,9 @@ impl MediaPicker {
     fn load_categories(&mut self, cx: &mut Context<Self>) {
         let client = self.session.read(cx).client.clone();
         self._search = Some(cx.spawn(async move |this, cx| {
-            let categories = on_tokio(async move { client.gif_categories().await }).await;
+            let categories = on_tokio(async move { client.gif_categories().await })
+                .await
+                .inspect_err(|err| tracing::warn!("couldn't load the GIF categories: {err}"));
             this.update(cx, |this, cx| {
                 this.categories = categories.unwrap_or_default();
                 cx.notify();
@@ -97,11 +99,11 @@ impl MediaPicker {
 
     /// Searches once typing pauses; an empty search shows the categories.
     fn schedule_search(&mut self, cx: &mut Context<Self>) {
-        let query = self.search.read(cx).value().trim().to_owned();
         if self.tab == Tab::Stickers {
             cx.notify();
             return;
         }
+        let query = self.search.read(cx).value().trim().to_owned();
         if query.is_empty() {
             self.gifs = None;
             self._search = None;
@@ -125,7 +127,8 @@ impl MediaPicker {
                     client.search_gifs(&term).await
                 }
             })
-            .await;
+            .await
+            .inspect_err(|err| tracing::warn!("couldn't search for GIFs: {err}"));
             this.update(cx, |this, cx| {
                 this.loading = false;
                 this.gifs = Some(gifs.unwrap_or_default());
