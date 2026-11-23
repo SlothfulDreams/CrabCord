@@ -1,0 +1,416 @@
+//! The rows of the message list: which there are, the dividers between
+//! messages, and jumping to one.
+
+use std::collections::HashSet;
+
+use chrono::Local;
+use crabcord_api::Snowflake;
+use crabcord_api::models::{ChannelType, Message, MessageType};
+use crabcord_store::Store;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
+use gpui_kit::component::menu::ContextMenuExt as _;
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+
+use super::ChatView;
+use crate::theme::palette;
+use crate::ui::avatar::avatar;
+use crate::ui::image_cache::with_image_cache;
+
+impl ChatView {
+    /// Recomputes the row model and updates the list with the smallest splice
+    /// so the scroll position survives history loads and new messages.
+    pub(super) fn rebuild_rows(&mut self, cx: &mut Context<Self>) {
+        let rows = build_rows(
+            self.store(cx),
+            self.channel,
+            self.unread_after,
+            &self.shown_blocked,
+        );
+        let old = &self.rows;
+        if rows == *old {
+            self.invalidate_rows(cx);
+            return;
+        }
+        let common_prefix = old.iter().zip(&rows).take_while(|(a, b)| a == b).count();
+        let common_suffix = old
+            .iter()
+            .rev()
+            .zip(rows.iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count()
+            .min(old.len() - common_prefix)
+            .min(rows.len() - common_prefix);
+        let old_range = common_prefix..old.len() - common_suffix;
+        let new_count = rows.len() - common_suffix - common_prefix;
+        self.list.splice(old_range, new_count);
+        self.rows = rows;
+        let detached = self
+            .store(cx)
+            .messages(self.channel)
+            .is_some_and(|c| c.has_more_after);
+        if self.returning_to_present && !detached {
+            self.returning_to_present = false;
+            self.list.set_follow_mode(FollowMode::Tail);
+            self.list.scroll_to_end();
+        }
+        if let Some(target) = self.pending_jump
+            && let Some(index) = self.message_row_index(target)
+        {
+            self.pending_jump = None;
+            self.reveal_row(index);
+        }
+        self.invalidate_rows(cx);
+    }
+
+    /// Scrolls a jumped-to message near the top. Unlike
+    /// `scroll_to_reveal_item`, this stops the list following its tail, which
+    /// would otherwise snap straight back to the newest message.
+    fn reveal_row(&self, index: usize) {
+        self.list.scroll_to(ListOffset {
+            item_ix: index.saturating_sub(1),
+            offset_in_item: px(0.),
+        });
+    }
+
+    fn message_row_index(&self, message: Snowflake) -> Option<usize> {
+        self.rows
+            .iter()
+            .position(|row| matches!(row, Row::Message { id, .. } if *id == message))
+    }
+
+    fn render_row(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let row = self.render_row_contents(index, window, cx);
+        with_image_cache(row, cx)
+    }
+
+    fn render_row_contents(
+        &mut self,
+        index: usize,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if let Some(&Row::Message { id, .. }) = self.rows.get(index) {
+            self.fetch_invites(id, cx);
+        }
+        let Some(row) = self.rows.get(index) else {
+            return div().into_any_element();
+        };
+        let session = self.session.read(cx);
+        let store = &session.store;
+        let channel = self.channel;
+        match *row {
+            Row::Day(date) => day_divider(date).into_any_element(),
+            Row::Blocked { first, count } => blocked_row(first, count, cx),
+            Row::NewMessages => new_messages_divider().into_any_element(),
+            Row::HistoryStart { more } => history_start(store, channel, more).into_any_element(),
+            Row::Message { id, grouped } => {
+                let Some(message) = store.messages(channel).and_then(|c| c.find(id)) else {
+                    return div().into_any_element();
+                };
+                div()
+                    .id(ElementId::Name(format!("message-{id}").into()))
+                    .child(self.render_message(store, message, grouped, false, false, cx))
+                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                        if *hovered {
+                            this.hovered = Some(id);
+                        } else if this.hovered == Some(id) {
+                            this.hovered = None;
+                        } else {
+                            return;
+                        }
+                        this.invalidate_rows(cx);
+                    }))
+                    .context_menu(self.message_menu(id, cx))
+                    .into_any_element()
+            }
+            Row::Pending { ref nonce } => {
+                let Some(pending) = store
+                    .messages(channel)
+                    .and_then(|c| c.pending.iter().find(|p| p.nonce == *nonce))
+                else {
+                    return div().into_any_element();
+                };
+                self.render_message(store, &pending.message, false, true, pending.failed, cx)
+                    .into_any_element()
+            }
+        }
+    }
+
+    /// Scrolls to the first unread message: the NEW divider when it's
+    /// loaded, otherwise history around the last message read.
+    pub fn jump_to_oldest_unread(&mut self, cx: &mut Context<Self>) {
+        if let Some(ix) = self.rows.iter().position(|r| matches!(r, Row::NewMessages)) {
+            self.list.scroll_to_reveal_item(ix);
+            cx.notify();
+        } else if let Some(last_read) = self.unread_after {
+            let channel = self.channel;
+            self.session
+                .update(cx, |s, cx| s.jump_to(channel, last_read, cx));
+        }
+    }
+
+    pub fn jump_to(&mut self, channel: Snowflake, message: Snowflake, cx: &mut Context<Self>) {
+        match self.message_row_index(message) {
+            Some(index) => self.reveal_row(index),
+            None => {
+                self.pending_jump = Some(message);
+                self.session
+                    .update(cx, |session, cx| session.jump_to(channel, message, cx));
+            }
+        }
+    }
+}
+
+/// Consecutive messages from one author within this window are grouped.
+const GROUP_WINDOW_SECS: i64 = 7 * 60;
+
+/// Load more history when this close to the top.
+pub(super) const LOAD_MORE_THRESHOLD: usize = 10;
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Row {
+    Day(chrono::NaiveDate),
+    /// The red "NEW" line above the first message that arrived unread.
+    NewMessages,
+    Message {
+        id: Snowflake,
+        grouped: bool,
+    },
+    Pending {
+        nonce: String,
+    },
+    /// Consecutive messages from blocked users, collapsed as in Discord.
+    /// `first` names the run so it can be shown.
+    Blocked {
+        first: Snowflake,
+        count: usize,
+    },
+    /// Spacer shown while older history is loading or available.
+    HistoryStart {
+        more: bool,
+    },
+}
+
+/// `unread_after` is the last message read before the channel was opened;
+/// the "NEW" line goes above the first message after it.
+fn build_rows(
+    store: &Store,
+    channel: Snowflake,
+    unread_after: Option<Snowflake>,
+    shown_blocked: &HashSet<Snowflake>,
+) -> Vec<Row> {
+    // Until the first page arrives, show that it's loading rather than an
+    // empty channel.
+    let Some(cache) = store.messages(channel).filter(|c| c.loaded) else {
+        return vec![Row::HistoryStart { more: true }];
+    };
+    let mut rows = Vec::with_capacity(cache.len() + 8);
+    rows.push(Row::HistoryStart {
+        more: cache.has_more_before,
+    });
+    let mut previous: Option<&Message> = None;
+    // The first message of the current run from blocked users.
+    let mut blocked_run: Option<Snowflake> = None;
+    for message in cache.iter() {
+        if store.is_blocked(message.author.id) {
+            let first = *blocked_run.get_or_insert(message.id);
+            if !shown_blocked.contains(&first) {
+                match rows.last_mut() {
+                    Some(Row::Blocked { first: last, count }) if *last == first => *count += 1,
+                    _ => rows.push(Row::Blocked { first, count: 1 }),
+                }
+                previous = Some(message);
+                continue;
+            }
+        } else {
+            blocked_run = None;
+        }
+        let date = message.timestamp.with_timezone(&Local).date_naive();
+        let new_day =
+            previous.is_none_or(|p| p.timestamp.with_timezone(&Local).date_naive() != date);
+        if new_day && !(previous.is_none() && cache.has_more_before) {
+            rows.push(Row::Day(date));
+        }
+        // Only mark the boundary when the read message above it is loaded.
+        let first_unread = unread_after
+            .is_some_and(|read| message.id > read && previous.is_some_and(|p| p.id <= read));
+        if first_unread {
+            rows.push(Row::NewMessages);
+        }
+        let grouped = !new_day
+            && !first_unread
+            && previous.is_some_and(|p| {
+                p.author.id == message.author.id
+                    && p.kind.is_regular()
+                    && message.kind != MessageType::Reply
+                    && message.interaction_metadata.is_none()
+                    && message.kind.is_regular()
+                    && (message.timestamp - p.timestamp).num_seconds() < GROUP_WINDOW_SECS
+            });
+        rows.push(Row::Message {
+            id: message.id,
+            grouped,
+        });
+        previous = Some(message);
+    }
+    if !cache.has_more_after {
+        rows.extend(cache.pending.iter().map(|p| Row::Pending {
+            nonce: p.nonce.clone(),
+        }));
+    }
+    rows
+}
+
+fn day_divider(date: chrono::NaiveDate) -> impl IntoElement {
+    let palette = palette();
+    // List rows shrink to their content, so the rules need a full-width row.
+    div()
+        .w_full()
+        .px_4()
+        .my_2()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(div().flex_1().h(px(1.)).bg(palette.divider))
+        .child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(palette.text_faint)
+                .child(date.format("%B %-d, %Y").to_string()),
+        )
+        .child(div().flex_1().h(px(1.)).bg(palette.divider))
+}
+
+fn blocked_row(first: Snowflake, count: usize, cx: &mut Context<ChatView>) -> AnyElement {
+    let palette = palette();
+    let (label, action) = if count == 1 {
+        ("1 blocked message".to_owned(), "Show message")
+    } else {
+        (format!("{count} blocked messages"), "Show messages")
+    };
+    div()
+        .mx_4()
+        .my_1()
+        .px_3()
+        .py_2()
+        .flex()
+        .items_center()
+        .gap_2()
+        .text_sm()
+        .text_color(palette.text_muted)
+        .child(Icon::new(IconName::CircleX).size_4())
+        .child(label)
+        .child("—")
+        .child(
+            div()
+                .id(ElementId::Name(format!("show-blocked-{first}").into()))
+                .text_color(palette.accent)
+                .cursor_pointer()
+                .hover(|s| s.underline())
+                .child(action)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.shown_blocked.insert(first);
+                    this.rebuild_rows(cx);
+                })),
+        )
+        .into_any_element()
+}
+
+fn new_messages_divider() -> impl IntoElement {
+    let palette = palette();
+    div()
+        .w_full()
+        .px_4()
+        .my_2()
+        .flex()
+        .items_center()
+        .child(div().flex_1().h(px(1.)).bg(palette.danger))
+        .child(
+            div()
+                .px_1()
+                .rounded_sm()
+                .bg(palette.danger)
+                .text_size(px(10.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(white())
+                .child("NEW"),
+        )
+}
+
+fn history_start(store: &Store, channel: Snowflake, more: bool) -> impl IntoElement {
+    let palette = palette();
+    if more {
+        return div()
+            .w_full()
+            .h(px(48.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_xs()
+            .text_color(palette.text_faint)
+            .child("Loading…");
+    }
+    let target = store.channels.get(&channel);
+    let dm_avatar = target
+        .filter(|c| c.kind.is_private())
+        .map(|c| crate::ui::sidebar::private_channel_avatar(store, c).0);
+    let (title, subtitle) = match target {
+        Some(c) if c.kind.is_private() => {
+            let name = store.private_channel_name(c);
+            let subtitle = if c.kind == ChannelType::GroupDm {
+                format!("Welcome to the beginning of the {name} group.")
+            } else {
+                format!("This is the beginning of your direct message history with {name}.")
+            };
+            (name, subtitle)
+        }
+        Some(c) => {
+            let name = c.name.as_deref().unwrap_or_default();
+            (
+                format!("Welcome to #{name}!"),
+                format!("This is the start of the #{name} channel."),
+            )
+        }
+        None => (String::new(), String::new()),
+    };
+    div()
+        .px_4()
+        .pt_16()
+        .pb_4()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .when_some(dm_avatar, |s, url| {
+            s.child(div().mb_3().child(avatar(url, px(80.), None)))
+        })
+        .child(div().text_3xl().font_weight(FontWeight::BOLD).child(title))
+        .child(div().text_color(palette.text_muted).child(subtitle))
+}
+
+/// The message rows as their own cached view, so redraws of the header,
+/// composer or typing line don't rebuild every visible message. The chat
+/// keeps the rows' state and notifies this view whenever it changes.
+pub struct MessageList {
+    pub(super) chat: WeakEntity<ChatView>,
+    pub(super) list: ListState,
+}
+
+impl Render for MessageList {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let chat = self.chat.clone();
+        list(self.list.clone(), move |index, window, cx| {
+            chat.update(cx, |chat, cx| chat.render_row(index, window, cx))
+                .unwrap_or_else(|_| div().into_any_element())
+        })
+        .size_full()
+        .pb_2()
+    }
+}
