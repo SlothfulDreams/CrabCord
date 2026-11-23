@@ -25,6 +25,7 @@ use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMen
 use gpui_kit::component::{Icon, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use serde::Deserialize as _;
 
 use super::autocomplete::{Completion, complete, complete_command, render_suggestions};
 use super::avatar::{avatar, avatar_on};
@@ -181,7 +182,7 @@ impl ChatView {
                 Some(c) if c.kind.is_private() => {
                     format!("Message @{}", store.private_channel_name(c))
                 }
-                Some(c) => format!("Message #{}", c.name.clone().unwrap_or_default()),
+                Some(c) => format!("Message #{}", c.name.as_deref().unwrap_or_default()),
                 None => "Message".to_owned(),
             }
         };
@@ -252,22 +253,21 @@ impl ChatView {
                     cx.notify();
                 }
             }),
-            cx.subscribe(&session, move |this, _, event: &SessionEvent, cx| {
-                match event {
+            cx.subscribe(
+                &session,
+                move |this, _, event: &SessionEvent, cx| match event {
                     SessionEvent::VideoFrame if this.showing_call => cx.notify(),
                     SessionEvent::RecordingTick if this.showing_recording => cx.notify(),
-                    _ => {}
-                }
-                if let SessionEvent::Changed(change) = event {
-                    match change {
+                    SessionEvent::InvitesResolved => this.invalidate_rows(cx),
+                    SessionEvent::Changed(change) => match change {
                         Change::Messages(id) if *id == this.channel => {
                             this.rebuild_rows(cx);
                             if this.list.is_following_tail() {
                                 this.mark_read(cx);
                             }
                         }
-                        // Newly loaded members change author names and colours.
-                        // Names, colours, roles, permissions and DM titles.
+                        // Members and guild updates change author names, colours,
+                        // roles, permissions and DM titles.
                         Change::Members(guild) | Change::Guild(guild)
                             if this.guild(cx) == Some(*guild) =>
                         {
@@ -289,11 +289,10 @@ impl ChatView {
                             this.rebuild_rows(cx);
                         }
                         _ => {}
-                    }
-                } else if matches!(event, SessionEvent::InvitesResolved) {
-                    this.invalidate_rows(cx);
-                }
-            }),
+                    },
+                    _ => {}
+                },
+            ),
         ];
 
         session.update(cx, |session, cx| session.ensure_messages(channel, cx));
@@ -584,12 +583,7 @@ impl ChatView {
                 .described(&upload.description);
         }
         if let Some(reply) = self.reply_to.take() {
-            request.message_reference = Some(MessageReference {
-                message_id: Some(reply),
-                channel_id: Some(channel),
-                fail_if_not_exists: Some(false),
-                ..Default::default()
-            });
+            request.message_reference = Some(reply_reference(channel, reply));
         }
         self.session
             .update(cx, |session, cx| session.send_message(channel, request, cx));
@@ -612,16 +606,16 @@ impl ChatView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Some(row) = self.rows.get(index).cloned() else {
-            return div().into_any_element();
-        };
-        if let Row::Message { id, .. } = row {
+        if let Some(&Row::Message { id, .. }) = self.rows.get(index) {
             self.fetch_invites(id, cx);
         }
+        let Some(row) = self.rows.get(index) else {
+            return div().into_any_element();
+        };
         let session = self.session.read(cx);
         let store = &session.store;
         let channel = self.channel;
-        match row {
+        match *row {
             Row::Day(date) => day_divider(date).into_any_element(),
             Row::Blocked { first, count } => blocked_row(first, count, cx),
             Row::NewMessages => new_messages_divider().into_any_element(),
@@ -646,10 +640,10 @@ impl ChatView {
                     .context_menu(self.message_menu(id, cx))
                     .into_any_element()
             }
-            Row::Pending { nonce } => {
+            Row::Pending { ref nonce } => {
                 let Some(pending) = store
                     .messages(channel)
-                    .and_then(|c| c.pending.iter().find(|p| p.nonce == nonce))
+                    .and_then(|c| c.pending.iter().find(|p| p.nonce == *nonce))
                 else {
                     return div().into_any_element();
                 };
@@ -756,6 +750,16 @@ fn build_rows(
     rows
 }
 
+/// Replies still send if the message they answer was deleted meanwhile.
+fn reply_reference(channel: Snowflake, message: Snowflake) -> MessageReference {
+    MessageReference {
+        message_id: Some(message),
+        channel_id: Some(channel),
+        fail_if_not_exists: Some(false),
+        ..Default::default()
+    }
+}
+
 /// The whole channel topic, which the header cuts to its first line.
 fn open_topic(
     session: Entity<Session>,
@@ -817,8 +821,7 @@ fn reply_line() -> Div {
 fn interaction_line(store: &Store, guild: Option<Snowflake>, message: &Message) -> Option<Div> {
     let palette = palette();
     let interaction = message.interaction_metadata.as_ref()?;
-    let user: crabcord_api::models::User =
-        serde_json::from_value(interaction.get("user")?.clone()).ok()?;
+    let user = crabcord_api::models::User::deserialize(interaction.get("user")?).ok()?;
     let name = guild
         .and_then(|g| store.member(g, user.id))
         .and_then(|m| m.nick.clone())
@@ -1011,7 +1014,7 @@ fn history_start(store: &Store, channel: Snowflake, more: bool) -> impl IntoElem
             (name, subtitle)
         }
         Some(c) => {
-            let name = c.name.clone().unwrap_or_default();
+            let name = c.name.as_deref().unwrap_or_default();
             (
                 format!("Welcome to #{name}!"),
                 format!("This is the start of the #{name} channel."),
@@ -1037,22 +1040,14 @@ pub fn format_timestamp(timestamp: DateTime<Utc>) -> String {
     let local = timestamp.with_timezone(&Local);
     let today = Local::now().date_naive();
     let date = local.date_naive();
+    let time = local.format(crate::settings::time_format(false));
     if date == today {
-        format!(
-            "Today at {}",
-            local.format(crate::settings::time_format(false))
-        )
+        format!("Today at {time}")
     } else if today.pred_opt() == Some(date) {
-        format!(
-            "Yesterday at {}",
-            local.format(crate::settings::time_format(false))
-        )
+        format!("Yesterday at {time}")
     } else {
         let date = local.format("%-m/%-d/%y");
-        format!(
-            "{date}, {}",
-            local.format(crate::settings::time_format(false))
-        )
+        format!("{date}, {time}")
     }
 }
 
@@ -1750,19 +1745,16 @@ impl ChatView {
             .map(|s| match self.voice_message(message, cx) {
                 Some(player) => s.child(player),
                 None => {
-                    let (audio, other): (Vec<Attachment>, Vec<Attachment>) = message
-                        .attachments
-                        .iter()
-                        .cloned()
-                        .partition(Attachment::is_audio);
+                    let (audio, other): (Vec<&Attachment>, Vec<&Attachment>) =
+                        message.attachments.iter().partition(|a| a.is_audio());
                     let inline = crate::settings::inline_media();
-                    let (videos, other): (Vec<Attachment>, Vec<Attachment>) =
+                    let (videos, other): (Vec<&Attachment>, Vec<&Attachment>) =
                         other.into_iter().partition(|a| {
                             inline && a.is_playable_video() && video_poster(a).is_some()
                         });
-                    s.children(render_attachments(&other))
-                        .children(videos.iter().map(|a| self.video_player(a, cx)))
-                        .children(audio.into_iter().map(|a| self.audio_player(a, cx)))
+                    s.children(render_attachments(other.iter().copied()))
+                        .children(videos.into_iter().map(|a| self.video_player(a, cx)))
+                        .children(audio.into_iter().map(|a| self.audio_player(a.clone(), cx)))
                 }
             })
             .children(message.sticker_items.iter().map(render_sticker))
@@ -1977,13 +1969,10 @@ impl ChatView {
                 this.media_picker = None;
                 if let Some(mut request) = request {
                     let channel = this.channel;
-                    request.message_reference =
-                        this.reply_to.take().map(|reply| MessageReference {
-                            message_id: Some(reply),
-                            channel_id: Some(channel),
-                            fail_if_not_exists: Some(false),
-                            ..Default::default()
-                        });
+                    request.message_reference = this
+                        .reply_to
+                        .take()
+                        .map(|reply| reply_reference(channel, reply));
                     this.session
                         .update(cx, |s, cx| s.send_message(channel, request, cx));
                     this.list.scroll_to_end();
@@ -1999,11 +1988,7 @@ impl ChatView {
 
     fn open_picker(&mut self, target: PickerTarget, window: &mut Window, cx: &mut Context<Self>) {
         self.media_picker = None;
-        let guild = self
-            .store(cx)
-            .channels
-            .get(&self.channel)
-            .and_then(|c| c.guild_id);
+        let guild = self.guild(cx);
         let session = self.session.clone();
         let picker = cx.new(|cx| EmojiPicker::new(session, guild, window, cx));
         let subscription = cx.subscribe_in(
@@ -2341,10 +2326,13 @@ impl ChatView {
             multiple: true,
             prompt: Some("Upload".into()),
         });
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = paths.await {
+        cx.spawn(async move |this, cx| match paths.await {
+            Ok(Ok(Some(paths))) => {
                 this.update(cx, |this, cx| this.add_paths(paths, cx)).ok();
             }
+            Ok(Err(err)) => tracing::warn!("could not open the file picker: {err}"),
+            // Cancelled, or the prompt was dropped.
+            Ok(Ok(None)) | Err(_) => {}
         })
         .detach();
     }
@@ -2814,8 +2802,6 @@ impl ChatView {
     }
 }
 
-/// Images show inline and open the viewer on click; everything else is a
-/// file card.
 /// A forwarded message: a copy of another message's content under a
 /// "Forwarded" label.
 pub(super) fn render_forward(
@@ -2855,7 +2841,7 @@ pub(super) fn render_forward(
                 .when(!message.content.is_empty(), |s| {
                     s.child(render_markdown(&message.content, markdown, cx))
                 })
-                .children(render_attachments(&message.attachments))
+                .children(render_attachments(message.attachments.iter()))
                 .children(message.sticker_items.iter().map(render_sticker))
                 .children(
                     message
@@ -2877,12 +2863,14 @@ pub(super) fn render_forward(
 
 /// Several pictures in one message share a grid, like Discord's mosaic;
 /// everything else is listed on its own.
-fn render_attachments(attachments: &[Attachment]) -> Vec<AnyElement> {
+fn render_attachments<'a>(
+    attachments: impl Iterator<Item = &'a Attachment> + Clone,
+) -> Vec<AnyElement> {
     let is_tile =
         |a: &&Attachment| a.is_image() && !a.is_spoiler() && crate::settings::inline_media();
-    let tiles: Vec<&Attachment> = attachments.iter().filter(is_tile).collect();
+    let tiles: Vec<&Attachment> = attachments.clone().filter(is_tile).collect();
     if tiles.len() < 2 {
-        return attachments.iter().map(render_attachment).collect();
+        return attachments.map(render_attachment).collect();
     }
     // Two pictures side by side, three or more in rows of three.
     let columns = if tiles.len() == 2 { 2 } else { 3 };
@@ -2896,12 +2884,7 @@ fn render_attachments(attachments: &[Attachment]) -> Vec<AnyElement> {
         .children(tiles.iter().map(|a| image_tile(a, (cell, cell), true)))
         .into_any_element();
     std::iter::once(grid)
-        .chain(
-            attachments
-                .iter()
-                .filter(|a| !is_tile(a))
-                .map(render_attachment),
-        )
+        .chain(attachments.filter(|a| !is_tile(a)).map(render_attachment))
         .collect()
 }
 
@@ -3009,6 +2992,8 @@ fn video_poster(attachment: &Attachment) -> Option<Div> {
     )
 }
 
+/// Images show inline and open the viewer on click; everything else is a
+/// file card.
 fn render_attachment(attachment: &Attachment) -> AnyElement {
     let palette = palette();
     let inline = crate::settings::inline_media();
@@ -3073,11 +3058,8 @@ fn render_attachment(attachment: &Attachment) -> AnyElement {
 /// drawn on the CPU at the window's scale, then played like a GIF.
 fn render_sticker(sticker: &StickerItem) -> AnyElement {
     if sticker.format_type == StickerItem::FORMAT_LOTTIE {
-        let source = (
-            sticker.url(STICKER_SIZE),
-            (STICKER_SIZE * IMAGE_SCALE.load(Ordering::Relaxed)) as u16,
-        );
-        return super::media::lottie(source.0, source.1)
+        let scaled_size = (STICKER_SIZE * IMAGE_SCALE.load(Ordering::Relaxed)) as u16;
+        return super::media::lottie(sticker.url(STICKER_SIZE), scaled_size)
             .size(px(STICKER_SIZE as f32))
             .into_any_element();
     }
@@ -3438,11 +3420,8 @@ impl ChatView {
         {
             return self.render_preview_bar(guild, cx);
         }
-        let can_send = self
-            .store(cx)
-            .permissions_in(self.channel)
-            .contains(Permissions::SEND_MESSAGES);
-        if !can_send {
+        let permissions = self.store(cx).permissions_in(self.channel);
+        if !permissions.contains(Permissions::SEND_MESSAGES) {
             return div()
                 .h(px(56.))
                 .rounded_lg()
@@ -3463,15 +3442,8 @@ impl ChatView {
         {
             return self.render_recording(recorder.seconds(), cx);
         }
-        let can_poll = self
-            .store(cx)
-            .permissions_in(self.channel)
-            .contains(Permissions::SEND_POLLS)
-            && self.editing.is_none();
-        let can_record = self
-            .store(cx)
-            .permissions_in(self.channel)
-            .contains(Permissions::SEND_VOICE_MESSAGES)
+        let can_poll = permissions.contains(Permissions::SEND_POLLS) && self.editing.is_none();
+        let can_record = permissions.contains(Permissions::SEND_VOICE_MESSAGES)
             && self.uploads.is_empty()
             && self.editing.is_none()
             && self.composer.read(cx).value().is_empty();
@@ -3724,12 +3696,10 @@ impl ChatView {
                     .label("Send")
                     .on_click(cx.listener(|this, _, _, cx| {
                         let channel = this.channel;
-                        let reply = this.reply_to.take().map(|reply| MessageReference {
-                            message_id: Some(reply),
-                            channel_id: Some(channel),
-                            fail_if_not_exists: Some(false),
-                            ..Default::default()
-                        });
+                        let reply = this
+                            .reply_to
+                            .take()
+                            .map(|reply| reply_reference(channel, reply));
                         this.session.update(cx, |s, cx| s.send_recording(reply, cx));
                         this.list.scroll_to_end();
                         cx.notify();
