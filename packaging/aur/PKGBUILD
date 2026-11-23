@@ -28,6 +28,9 @@ prepare() {
 build() {
   cd CrabCord
   export RUSTUP_TOOLCHAIN=stable
+  # The release profile's whole-program optimisation needs over 20 GB of
+  # memory to link; thin LTO builds on an ordinary machine.
+  export CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
   cargo build --frozen --release -p crabcord
 }
 
