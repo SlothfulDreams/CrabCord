@@ -238,11 +238,10 @@ impl Dave {
                 }
             }
             op::ANNOUNCE_COMMIT | op::WELCOME => {
-                if payload.len() < 2 {
+                let Some((transition_id, body)) = payload.split_first_chunk::<2>() else {
                     return Vec::new();
-                }
-                let transition_id = u16::from_be_bytes([payload[0], payload[1]]);
-                let body = &payload[2..];
+                };
+                let transition_id = u16::from_be_bytes(*transition_id);
                 let version = self.protocol_version;
                 let Some(session) = &mut self.session else {
                     return Vec::new();

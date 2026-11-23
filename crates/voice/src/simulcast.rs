@@ -166,19 +166,20 @@ pub fn receive_wants() -> Value {
 
 /// Every video SSRC a remote user's Video payload names, for active layers.
 pub fn remote_ssrcs(video: &Value) -> Vec<u32> {
-    let mut ssrcs: Vec<u32> = video["streams"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    let Some(streams) = video["streams"].as_array() else {
+        let primary = video["video_ssrc"].as_u64().unwrap_or(0) as u32;
+        return if primary == 0 {
+            Vec::new()
+        } else {
+            vec![primary]
+        };
+    };
+    streams
+        .iter()
         .filter(|s| s["active"].as_bool().unwrap_or(true))
         .filter_map(|s| s["ssrc"].as_u64())
         .map(|s| s as u32)
-        .collect();
-    let primary = video["video_ssrc"].as_u64().unwrap_or(0) as u32;
-    if ssrcs.is_empty() && primary != 0 && video["streams"].as_array().is_none() {
-        ssrcs.push(primary);
-    }
-    ssrcs
+        .collect()
 }
 
 #[cfg(test)]

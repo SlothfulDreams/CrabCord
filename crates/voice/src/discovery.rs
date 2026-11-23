@@ -42,14 +42,14 @@ pub async fn discover(
     let mut buffer = [0u8; 128];
     for _ in 0..5 {
         socket.send_to(&request(ssrc), server).await?;
-        match tokio::time::timeout(Duration::from_secs(1), socket.recv_from(&mut buffer)).await {
-            Ok(Ok((len, _))) => {
-                if let Some(result) = parse_response(&buffer[..len]) {
-                    return Ok(result);
-                }
-            }
-            Ok(Err(err)) => return Err(err),
-            Err(_) => continue,
+        let Ok(received) =
+            tokio::time::timeout(Duration::from_secs(1), socket.recv_from(&mut buffer)).await
+        else {
+            continue;
+        };
+        let (len, _) = received?;
+        if let Some(result) = parse_response(&buffer[..len]) {
+            return Ok(result);
         }
     }
     Err(std::io::Error::new(

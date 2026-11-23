@@ -39,6 +39,10 @@ mod op {
 
 const UDP_KEEPALIVE: Duration = Duration::from_secs(5);
 
+/// The DAVE opcodes that arrive as JSON rather than binary.
+const DAVE_JSON_OPS: std::ops::RangeInclusive<u8> =
+    dave::op::PREPARE_TRANSITION..=dave::op::PREPARE_EPOCH;
+
 /// What's needed to connect, from VOICE_STATE_UPDATE and VOICE_SERVER_UPDATE.
 #[derive(Debug, Clone)]
 pub struct VoiceInfo {
@@ -186,13 +190,13 @@ async fn read(socket: &mut Socket) -> Incoming {
         };
         match message {
             Ok(WsMessage::Text(text)) => {
-                let Ok(value) = serde_json::from_str::<Value>(text.as_str()) else {
+                let Ok(mut value) = serde_json::from_str::<Value>(text.as_str()) else {
                     continue;
                 };
                 return Incoming::Json {
                     op: value["op"].as_u64().unwrap_or(255) as u8,
                     seq: value["seq"].as_i64(),
-                    data: value["d"].clone(),
+                    data: value.get_mut("d").map_or_default(Value::take),
                 };
             }
             Ok(WsMessage::Binary(bytes)) if bytes.len() >= 3 => {
@@ -219,7 +223,7 @@ async fn expect(socket: &mut Socket, wanted: u8, dave: &mut Dave) -> Result<Valu
     loop {
         match read(socket).await {
             Incoming::Json { op, data, .. } if op == wanted => return Ok(data),
-            Incoming::Json { op, data, .. } if (21..=24).contains(&op) => {
+            Incoming::Json { op, data, .. } if DAVE_JSON_OPS.contains(&op) => {
                 let replies = dave.handle_json(op, &data);
                 send_outgoing(socket, replies).await?;
             }
@@ -495,17 +499,13 @@ async fn run(
                         // Two frames of slack; capture drops frames the
                         // encoder can't keep up with.
                         let (captured_tx, captured) = mpsc::channel(2);
-                        let started = match start_video(source, info.quality, control.clone(), &layers, captured_tx).await {
-                            Ok((capture, encoders)) => outgoing_video.start(capture, encoders, captured),
-                            Err(err) => Err(err),
-                        };
-                        let active = match started {
-                            Ok(()) => true,
-                            Err(err) => {
+                        let active = start_video(source, info.quality, control.clone(), &layers, captured_tx)
+                            .await
+                            .and_then(|(capture, encoders)| outgoing_video.start(capture, encoders, captured))
+                            .inspect_err(|err| {
                                 let _ = events.send(VoiceEvent::VideoError(err.to_string()));
-                                false
-                            }
-                        };
+                            })
+                            .is_ok();
                         send_json(&mut socket, op::VIDEO, simulcast::video_payload(ssrc, &layers, active, info.go_live)).await?;
                     }
                     Some(Command::SetVideo(None)) => {
@@ -631,7 +631,7 @@ async fn run(
                                     let _ = events.send(VoiceEvent::UserDisconnected(user));
                                 }
                             }
-                            21..=24 => {
+                            op if DAVE_JSON_OPS.contains(&op) => {
                                 let replies = dave.handle_json(op, &data);
                                 send_outgoing(&mut socket, replies).await?;
                             }

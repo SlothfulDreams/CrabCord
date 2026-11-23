@@ -22,6 +22,9 @@ pub enum Mode {
 }
 
 impl Mode {
+    /// Every supported mode, most preferred first.
+    const PREFERRED: [Self; 2] = [Self::Aes256Gcm, Self::XChaCha20Poly1305];
+
     pub const fn name(self) -> &'static str {
         match self {
             Self::Aes256Gcm => "aead_aes256_gcm_rtpsize",
@@ -31,15 +34,13 @@ impl Mode {
 
     /// Picks the preferred mode the server offers.
     pub fn choose(offered: &[String]) -> Option<Self> {
-        [Self::Aes256Gcm, Self::XChaCha20Poly1305]
+        Self::PREFERRED
             .into_iter()
             .find(|mode| offered.iter().any(|m| m == mode.name()))
     }
 
     pub fn from_name(name: &str) -> Option<Self> {
-        [Self::Aes256Gcm, Self::XChaCha20Poly1305]
-            .into_iter()
-            .find(|mode| mode.name() == name)
+        Self::PREFERRED.into_iter().find(|mode| mode.name() == name)
     }
 }
 
@@ -160,18 +161,13 @@ impl Transport {
             .split_last_chunk::<NONCE_SUFFIX_LEN>()
             .ok_or(TransportError::TooShort)?;
         let counter = u32::from_be_bytes(*counter);
-        let counter_start = sealed.len();
-        let tag_start = counter_start
-            .checked_sub(TAG_LEN)
+        let (sealed, tag) = sealed
+            .split_last_chunk::<TAG_LEN>()
             .ok_or(TransportError::TooShort)?;
-        if tag_start < header_len {
-            return Err(TransportError::TooShort);
-        }
-        let aad = &packet[..header_len];
-        let mut body = packet[header_len..tag_start].to_vec();
-        let tag: [u8; TAG_LEN] = packet[tag_start..counter_start]
-            .try_into()
-            .map_err(|_| TransportError::TooShort)?;
+        let (aad, body) = sealed
+            .split_at_checked(header_len)
+            .ok_or(TransportError::TooShort)?;
+        let mut body = body.to_vec();
 
         let ok = match &self.cipher {
             Cipher::Aes(cipher) => {
@@ -181,7 +177,7 @@ impl Transport {
                         (&nonce).into(),
                         aad,
                         body.as_mut_slice().into(),
-                        (&tag).into(),
+                        tag.into(),
                     )
                     .is_ok()
             }
@@ -192,7 +188,7 @@ impl Transport {
                         (&nonce).into(),
                         aad,
                         body.as_mut_slice().into(),
-                        (&tag).into(),
+                        tag.into(),
                     )
                     .is_ok()
             }
