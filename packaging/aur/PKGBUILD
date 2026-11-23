@@ -11,6 +11,9 @@ makedepends=('cargo' 'cmake' 'clang' 'git')
 optdepends=('espeak-ng: read messages aloud' 'speech-dispatcher: read messages aloud')
 provides=('crabcord')
 conflicts=('crabcord')
+# makepkg's LTO flags turn the bundled C libraries (BoringSSL, Opus) into
+# GCC bitcode the Rust linker can't read; Cargo does the LTO.
+options=('!lto')
 source=("git+${url}.git")
 sha256sums=('SKIP')
 
