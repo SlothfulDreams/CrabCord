@@ -26,6 +26,9 @@ const CARD_WIDTH: f32 = 360.;
 /// How wide the popout from a name or avatar is, as Discord draws it.
 pub const POPOUT_WIDTH: f32 = 300.;
 
+/// How wide the profile beside a DM is.
+pub const PANEL_WIDTH: f32 = 340.;
+
 /// What the profile popout asks of whoever shows it.
 pub enum ProfileEvent {
     /// Swap the popout for the full profile.
@@ -47,8 +50,10 @@ pub struct ProfileCard {
     /// Your note on the user, once it has loaded.
     note: Option<Entity<InputState>>,
     _note_events: Option<Subscription>,
-    /// The popout's small form of the card, with a box to message them.
+    /// Drawn small: popped out (with a box to message them) or as the
+    /// panel beside a DM.
     popout: bool,
+    panel: bool,
     message: Option<Entity<InputState>>,
     _message_events: Option<Subscription>,
     _session_events: Subscription,
@@ -65,6 +70,14 @@ impl ProfileCard {
     ) -> Self {
         let mut this = Self::new(session, user, guild, cx);
         this.popout = true;
+        this
+    }
+
+    /// The card beside a DM, as tall as the chat.
+    pub fn panel(session: Entity<Session>, user: Snowflake, cx: &mut Context<Self>) -> Self {
+        let mut this = Self::new(session, user, None, cx);
+        this.popout = true;
+        this.panel = true;
         this
     }
 
@@ -115,6 +128,7 @@ impl ProfileCard {
             note: None,
             _note_events: None,
             popout: false,
+            panel: false,
             message: None,
             _message_events: None,
             _session_events: session_events,

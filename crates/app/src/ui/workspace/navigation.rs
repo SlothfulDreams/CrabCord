@@ -281,7 +281,8 @@ impl Workspace {
     /// The chat on screen: none while Friends or Settings covers it.
     pub(super) fn shown_chat(&self) -> Option<&Entity<ChatView>> {
         self.chat.as_ref().filter(|_| {
-            !self.on_friends_page() && self.settings.is_none() && self.server_settings.is_none()
+            // User settings open over the chat, which stays on screen.
+            !self.on_friends_page() && self.server_settings.is_none()
         })
     }
 

@@ -78,6 +78,8 @@ pub struct Workspace {
     _panel_subscription: Option<Subscription>,
     focus_handle: FocusHandle,
     switcher: Option<(Entity<QuickSwitcher>, Subscription)>,
+    /// The profile beside a one-to-one DM: whose, and the card.
+    dm_profile: Option<(Snowflake, Entity<ProfileCard>, Subscription)>,
     /// The profile popped out beside a name or avatar, and where.
     profile_popout: Option<(Entity<ProfileCard>, Point<Pixels>, Subscription)>,
     settings: Option<(Entity<SettingsView>, Subscription)>,
@@ -262,6 +264,7 @@ impl Workspace {
             focus_handle: cx.focus_handle(),
             switcher: None,
             profile_popout: None,
+            dm_profile: None,
             settings: None,
             server_settings: None,
             chat: None,
@@ -470,6 +473,37 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The profile card beside a DM with `user`, made the first time.
+    fn dm_profile(
+        &mut self,
+        user: Snowflake,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<ProfileCard> {
+        if let Some((shown, card, _)) = &self.dm_profile
+            && *shown == user
+        {
+            return card.clone();
+        }
+        let session = self.session.clone();
+        let card = cx.new(|cx| ProfileCard::panel(session, user, cx));
+        let subscription =
+            cx.subscribe_in(
+                &card,
+                window,
+                move |this, _, event, window, cx| match event {
+                    ProfileEvent::OpenFull => {
+                        open_profile(this.session.clone(), user, None, window, cx);
+                    }
+                    ProfileEvent::Message(text) => {
+                        this.message_user(user, text.clone(), window, cx);
+                    }
+                },
+            );
+        self.dm_profile = Some((user, card.clone(), subscription));
+        card
+    }
+
     /// Opens a DM with `user`, sends `text` there, and shows it.
     fn message_user(
         &mut self,
@@ -509,7 +543,7 @@ impl Workspace {
 
     fn render_title_bar(
         &self,
-        (place, icon): (String, Option<SharedString>),
+        (place, icon): (String, TitleIcon),
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let palette = palette();
@@ -541,14 +575,28 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .when_some(icon, |s, icon| {
-                        s.child(
-                            img(icon)
+                    .map(|s| match icon {
+                        TitleIcon::Image(url) => s.child(
+                            img(url)
                                 .flex_none()
                                 .size_4()
                                 .rounded(px(4.))
                                 .object_fit(ObjectFit::Cover),
-                        )
+                        ),
+                        TitleIcon::Logo => s.child(
+                            svg()
+                                .path(crate::assets::LOGO)
+                                .flex_none()
+                                .size_4()
+                                .text_color(palette.text),
+                        ),
+                        TitleIcon::Friends => s.child(
+                            Icon::new(IconName::Users)
+                                .size_4()
+                                .flex_none()
+                                .text_color(palette.text),
+                        ),
+                        TitleIcon::None => s,
                     })
                     .child(
                         div()
@@ -607,6 +655,15 @@ impl Workspace {
 
 /// Below this window width the member list is hidden to keep the chat
 /// readable.
+/// What's drawn before the place's name in the title bar.
+enum TitleIcon {
+    Image(SharedString),
+    /// CrabCord's mark, where Discord shows its own: the DM home.
+    Logo,
+    Friends,
+    None,
+}
+
 const MEMBER_LIST_MIN_WINDOW_WIDTH: f32 = 1100.;
 
 impl Render for Workspace {
@@ -624,8 +681,23 @@ impl Render for Workspace {
             .panel
             .clone()
             .filter(|p| !p.read(cx).is_popout() && shown.is_some());
+        // A one-to-one DM shows the other person's profile beside it.
+        let dm_user = shown
+            .as_ref()
+            .filter(|_| self.show_members && search_panel.is_none())
+            .and_then(|chat| {
+                let store = &self.session.read(cx).store;
+                let channel = store.channels.get(&chat.read(cx).channel())?;
+                (channel.kind == crabcord_api::models::ChannelType::Dm)
+                    .then(|| channel.recipient_ids.first().copied())
+                    .flatten()
+            });
+        let dm_profile = dm_user.map(|user| self.dm_profile(user, window, cx));
         let chat_members = match &search_panel {
             Some(panel) => Some((AnyView::from(panel.clone()), px(super::panel::SEARCH_WIDTH))),
+            None if dm_profile.is_some() => {
+                dm_profile.map(|card| (AnyView::from(card), px(super::profile::PANEL_WIDTH)))
+            }
             None => member_source.filter(|_| shown.is_some()).map(|_| {
                 (
                     AnyView::from(self.member_list.clone()),
@@ -715,10 +787,13 @@ impl Render for Workspace {
         let place = match self.selected_guild.and_then(|g| store.guilds.get(&g)) {
             Some(guild) => (
                 guild.properties.name.clone(),
-                guild.properties.icon_url(32).map(SharedString::from),
+                guild
+                    .properties
+                    .icon_url(32)
+                    .map_or(TitleIcon::None, |url| TitleIcon::Image(url.into())),
             ),
-            None if on_friends_page => ("Friends".to_owned(), None),
-            None => ("Direct Messages".to_owned(), None),
+            None if on_friends_page => ("Friends".to_owned(), TitleIcon::Friends),
+            None => ("Direct Messages".to_owned(), TitleIcon::Logo),
         };
         let title_bar = self.render_title_bar(place, cx);
         let friends = self.friends.clone().filter(|_| on_friends_page);

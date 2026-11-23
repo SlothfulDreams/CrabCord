@@ -148,13 +148,21 @@ impl ChatView {
 
         let search_placeholder = {
             let store = &session.read(cx).store;
-            match store
-                .channels
-                .get(&channel)
-                .and_then(|c| store.guilds.get(&c.guild_id?))
-            {
+            let found = store.channels.get(&channel);
+            match found.and_then(|c| store.guilds.get(&c.guild_id?)) {
                 Some(guild) => format!("Search {}", guild.properties.name),
-                None => "Search".to_owned(),
+                // A DM is searched by the other person's username.
+                None => match found.filter(|c| c.kind == crabcord_api::models::ChannelType::Dm) {
+                    Some(dm) => dm
+                        .recipient_ids
+                        .first()
+                        .and_then(|u| store.user(*u))
+                        .map_or_else(|| "Search".to_owned(), |u| format!("Search {}", u.username)),
+                    None => found.filter(|c| c.kind.is_private()).map_or_else(
+                        || "Search".to_owned(),
+                        |c| format!("Search {}", store.private_channel_name(c)),
+                    ),
+                },
             }
         };
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(search_placeholder));

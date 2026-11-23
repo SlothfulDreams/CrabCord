@@ -122,14 +122,14 @@ fn guild_invite(
 
     let button = div()
         .id(SharedString::from(format!("invite-{}", invite.code)))
-        .flex_none()
-        .h(px(40.))
-        .px_5()
+        .h_8()
+        .w_full()
         .flex()
         .items_center()
-        .rounded_md()
+        .justify_center()
+        .rounded(px(8.))
         .cursor_pointer()
-        .bg(palette.online)
+        .bg(crate::theme::hex(0x00863a))
         .hover(|s| s.opacity(0.85))
         .text_sm()
         .font_weight(FontWeight::MEDIUM)
@@ -149,40 +149,76 @@ fn guild_invite(
             .tooltip(tip("Opens the invite in your browser"))
             .on_click(move |_, _, cx| cx.open_url(&url))
     };
+    let banner = guild.banner_url(600).or_else(|| {
+        guild
+            .splash
+            .as_deref()
+            .map(|hash| crabcord_api::cdn::guild_splash(guild.id, hash, 600))
+    });
+    let established = guild.id.created_at().format("Est. %b %Y").to_string();
 
-    card("YOU'VE BEEN INVITED TO JOIN A SERVER")
+    // Discord's invite card: the server's banner, its icon overlapping it,
+    // its name and counts, and a full-width Join.
+    div()
+        .w(px(302.))
+        .rounded(px(16.))
+        .overflow_hidden()
+        .bg(palette.input)
+        .border_1()
+        .border_color(palette.chip)
+        .flex()
+        .flex_col()
         .child(
             div()
+                .h(px(72.))
+                .overflow_hidden()
+                .bg(palette.chip)
+                .when_some(banner, |s, url| {
+                    s.child(img(url).size_full().object_fit(ObjectFit::Cover))
+                }),
+        )
+        .child(
+            div()
+                .ml_4()
+                .mt(-px(34.))
+                .size(px(70.))
+                .p(px(4.))
+                .rounded(px(20.))
+                .bg(palette.input)
+                .child(
+                    div()
+                        .size_full()
+                        .rounded(px(16.))
+                        .overflow_hidden()
+                        .child(icon),
+                ),
+        )
+        .child(
+            div()
+                .px_4()
+                .pt_2()
+                .pb_4()
                 .flex()
-                .items_center()
+                .flex_col()
                 .gap_4()
                 .child(
                     div()
-                        .flex_none()
-                        .size(px(50.))
-                        .rounded_xl()
-                        .overflow_hidden()
-                        .child(icon),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
                         .flex()
                         .flex_col()
-                        .gap_1()
                         .child(
                             div()
                                 .truncate()
+                                .line_height(px(20.))
                                 .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(palette.strong)
                                 .child(guild.name.clone()),
                         )
                         .child(
                             div()
                                 .flex()
-                                .gap_3()
+                                .gap_2()
                                 .text_sm()
-                                .text_color(palette.text_muted)
+                                .text_color(palette.text_subtle)
                                 .children(count(
                                     palette.online,
                                     invite.approximate_presence_count,
@@ -193,6 +229,12 @@ fn guild_invite(
                                     invite.approximate_member_count,
                                     "Members",
                                 )),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(palette.text_subtle)
+                                .child(established),
                         ),
                 )
                 .child(button),

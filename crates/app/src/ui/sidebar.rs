@@ -478,6 +478,12 @@ impl Render for SidebarView {
                 selection.highlighted,
                 selection.showing_friends,
                 handlers.on_select.clone(),
+                {
+                    let session = self.session.clone();
+                    std::rc::Rc::new(move |channel, _: &mut Window, cx: &mut App| {
+                        session.update(cx, |s, cx| s.close_dm(channel, cx));
+                    }) as SelectChannel
+                },
                 handlers.menu.clone(),
                 {
                     let on_friends = handlers.on_friends.clone();
@@ -711,6 +717,7 @@ pub fn render_dm_sidebar(
     selected: Option<Snowflake>,
     friends_selected: bool,
     on_select: SelectChannel,
+    on_close: SelectChannel,
     menu: MenuFor,
     on_friends: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Div {
@@ -824,8 +831,12 @@ pub fn render_dm_sidebar(
         };
         let tags = recipient.map_or_default(|u| (super::guild_tag(u), super::author_tag(u)));
         let on_select = on_select.clone();
+        let on_close = on_close.clone();
+        let group = SharedString::from(format!("dm-{id}"));
         div()
             .id(ElementId::Integer(id.0))
+            .group(group.clone())
+            .relative()
             .h(px(42.))
             .px_2()
             .my(px(1.))
@@ -878,6 +889,28 @@ pub fn render_dm_sidebar(
                     }),
             )
             .when(mentions > 0, |s| s.child(mention_badge(mentions)))
+            // Discord's close button, on the row under the pointer.
+            .child(
+                div()
+                    .id(ElementId::Name(format!("close-dm-{id}").into()))
+                    .absolute()
+                    .right_2()
+                    .top(px(11.))
+                    .size_5()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.))
+                    .invisible()
+                    .group_hover(group, |s| s.visible())
+                    .text_color(palette.text_muted)
+                    .hover(|s| s.text_color(palette.strong))
+                    .child(Icon::new(IconName::X).size_4())
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        on_close(id, window, cx);
+                    }),
+            )
             .on_click(move |_, window, cx| on_select(id, window, cx))
             .context_menu({
                 let menu = menu.clone();

@@ -148,7 +148,14 @@ impl ProfileCard {
         };
         let bio = bio.map(|bio| render_markdown(&bio, &markdown, cx));
         let username = user.tag();
-        let message = (!me).then(|| self.message_box(&display_name, window, cx));
+        let panel = self.panel;
+        let message = (!me && !panel).then(|| self.message_box(&display_name, window, cx));
+        let member_since = self
+            .user
+            .created_at()
+            .with_timezone(&chrono::Local)
+            .format("%b %-d, %Y")
+            .to_string();
 
         let round_button = |id: &'static str, icon: IconName| {
             div()
@@ -170,10 +177,16 @@ impl ProfileCard {
 
         div()
             .id("profile-popout")
-            .w(px(POPOUT_WIDTH))
-            .rounded(px(8.))
-            .bg(palette.input)
-            .shadow_lg()
+            .map(|s| {
+                if panel {
+                    s.size_full().bg(palette.chat)
+                } else {
+                    s.w(px(POPOUT_WIDTH))
+                        .rounded(px(8.))
+                        .bg(palette.input)
+                        .shadow_lg()
+                }
+            })
             .flex()
             .flex_col()
             .child(
@@ -341,8 +354,38 @@ impl ProfileCard {
                     })
                     .when_some(bio, |s, bio| {
                         s.child(div().text_sm().text_color(palette.strong).child(bio))
+                    })
+                    .when(panel, |s| {
+                        s.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(palette.strong)
+                                        .child("Member Since"),
+                                )
+                                .child(
+                                    div().text_sm().text_color(palette.text).child(member_since),
+                                ),
+                        )
                     }),
             )
+            .when(panel, |s| {
+                s.child(div().flex_1()).child(
+                    div().p_4().child(
+                        Button::new("view-full-profile")
+                            .secondary()
+                            .w_full()
+                            .h_10()
+                            .label("View Full Profile")
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(ProfileEvent::OpenFull))),
+                    ),
+                )
+            })
             .when_some(message, |s, input| {
                 s.child(
                     div().px_4().pb_3().child(

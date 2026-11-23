@@ -64,6 +64,11 @@ impl ChatView {
             .aside
             .as_ref()
             .is_some_and(|(_, width)| *width == crate::ui::members::MEMBER_LIST_WIDTH);
+        let profile_shown = self
+            .aside
+            .as_ref()
+            .is_some_and(|(_, width)| *width == px(crate::ui::profile::PANEL_WIDTH));
+        let one_to_one = channel.is_some_and(|c| c.kind == ChannelType::Dm);
         div()
             .flex_none()
             .h(px(49.))
@@ -233,12 +238,35 @@ impl ChatView {
                         .tooltip(tip("Start Voice Call"))
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::StartCall))),
                 )
+                .child(
+                    header_button("video-call", IconName::Video)
+                        .tooltip(tip("Start Video Call"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let channel = this.channel;
+                            this.session.update(cx, |s, cx| {
+                                s.start_call(channel, cx);
+                                s.set_video(Some(crabcord_voice::VideoSource::Camera(0)), cx);
+                            });
+                        })),
+                )
             })
             .child(
                 header_button("pins", IconName::Pin)
                     .tooltip(tip("Pinned Messages"))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ShowPins))),
             )
+            .when(one_to_one, |s| {
+                s.child(
+                    header_button("toggle-profile", IconName::CircleUser)
+                        .when(profile_shown, |s| s.text_color(palette.strong))
+                        .tooltip(tip(if profile_shown {
+                            "Hide User Profile"
+                        } else {
+                            "Show User Profile"
+                        }))
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ToggleMembers))),
+                )
+            })
             .when(show_members_button, |s| {
                 s.child(
                     header_button("toggle-members", IconName::Users)
