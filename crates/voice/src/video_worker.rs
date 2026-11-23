@@ -143,7 +143,13 @@ impl Decoder {
                                 Entry::Occupied(entry) => entry.into_mut(),
                                 Entry::Vacant(entry) => match VideoDecoder::new() {
                                     Ok(decoder) => entry.insert(decoder),
-                                    Err(_) => continue,
+                                    Err(err) => {
+                                        tracing::debug!(
+                                            ssrc,
+                                            "video decoder failed to open: {err}"
+                                        );
+                                        continue;
+                                    }
                                 },
                             };
                             if let Some(frame) = decoder.decode(&unit) {

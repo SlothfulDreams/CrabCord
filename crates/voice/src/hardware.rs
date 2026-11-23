@@ -62,7 +62,8 @@ unsafe impl Send for HardwareEncoder {}
 impl HardwareEncoder {
     /// Opens the first hardware encoder that works at this size, or None.
     pub fn open(width: u32, height: u32, bitrate: u32, fps: u32) -> Option<Self> {
-        if ffmpeg_next::init().is_err() {
+        if let Err(err) = ffmpeg_next::init() {
+            tracing::debug!(%err, "FFmpeg failed to initialize");
             return None;
         }
         // Probing prints each missing driver; failures are logged below.

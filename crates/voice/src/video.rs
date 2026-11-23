@@ -63,14 +63,14 @@ pub fn packetize(access_unit: &[u8]) -> Vec<Vec<u8>> {
         let header = nal[0];
         let indicator = (header & 0xE0) | NAL_FU_A;
         let kind = header & 0x1F;
-        let body = &nal[1..];
-        let chunks: Vec<&[u8]> = body.chunks(MAX_PAYLOAD - 2).collect();
-        for (index, chunk) in chunks.iter().enumerate() {
+        let chunks = nal[1..].chunks(MAX_PAYLOAD - 2);
+        let last = chunks.len() - 1;
+        for (index, chunk) in chunks.enumerate() {
             let mut fu_header = kind;
             if index == 0 {
                 fu_header |= 0x80;
             }
-            if index == chunks.len() - 1 {
+            if index == last {
                 fu_header |= 0x40;
             }
             let mut packet = Vec::with_capacity(chunk.len() + 2);

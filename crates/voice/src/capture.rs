@@ -12,8 +12,6 @@ use crate::blur::BackgroundBlur;
 use crate::simulcast::VideoQuality;
 use crate::video::VideoFrame;
 
-/// Frames wider than this are scaled down before encoding.
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VideoSource {
     Camera(u32),
@@ -121,25 +119,14 @@ fn camera_loop(
     ready: std::sync::mpsc::Sender<Result<(), VoiceError>>,
 ) {
     use nokhwa::pixel_format::RgbFormat;
-    use nokhwa::utils::{CameraIndex, RequestedFormat, RequestedFormatType};
 
-    let requested =
-        RequestedFormat::new::<RgbFormat>(RequestedFormatType::AbsoluteHighestFrameRate);
-    let mut camera = match nokhwa::Camera::new(CameraIndex::Index(index), requested) {
+    let mut camera = match open_camera(index) {
         Ok(camera) => camera,
         Err(err) => {
-            let _ = ready.send(Err(VoiceError::Capture(format!(
-                "could not open camera: {err}"
-            ))));
+            let _ = ready.send(Err(err));
             return;
         }
     };
-    if let Err(err) = camera.open_stream() {
-        let _ = ready.send(Err(VoiceError::Capture(format!(
-            "could not start camera: {err}"
-        ))));
-        return;
-    }
     let _ = ready.send(Ok(()));
     let mut next = Instant::now();
     // Made when blur is first switched on; None after it failed to load.
@@ -191,6 +178,20 @@ fn camera_loop(
     let _ = camera.stop_stream();
 }
 
+fn open_camera(index: u32) -> Result<nokhwa::Camera, VoiceError> {
+    use nokhwa::pixel_format::RgbFormat;
+    use nokhwa::utils::{CameraIndex, RequestedFormat, RequestedFormatType};
+
+    let requested =
+        RequestedFormat::new::<RgbFormat>(RequestedFormatType::AbsoluteHighestFrameRate);
+    let mut camera = nokhwa::Camera::new(CameraIndex::Index(index), requested)
+        .map_err(|err| VoiceError::Capture(format!("could not open camera: {err}")))?;
+    camera
+        .open_stream()
+        .map_err(|err| VoiceError::Capture(format!("could not start camera: {err}")))?;
+    Ok(camera)
+}
+
 fn screen_loop(
     id: u32,
     pace: Pace,
@@ -198,28 +199,13 @@ fn screen_loop(
     frames: &mpsc::Sender<VideoFrame>,
     ready: std::sync::mpsc::Sender<Result<(), VoiceError>>,
 ) {
-    let monitor = xcap::Monitor::all()
-        .ok()
-        .and_then(|monitors| monitors.into_iter().find(|m| m.id().ok() == Some(id)));
-    let Some(monitor) = monitor else {
-        let _ = ready.send(Err(VoiceError::Capture("screen not found".to_owned())));
-        return;
-    };
-    let (recorder, receiver) = match monitor.video_recorder() {
+    let (recorder, receiver) = match start_screen_recorder(id) {
         Ok(pair) => pair,
         Err(err) => {
-            let _ = ready.send(Err(VoiceError::Capture(format!(
-                "screen capture unavailable: {err}"
-            ))));
+            let _ = ready.send(Err(err));
             return;
         }
     };
-    if let Err(err) = recorder.start() {
-        let _ = ready.send(Err(VoiceError::Capture(format!(
-            "screen capture failed: {err}"
-        ))));
-        return;
-    }
     let _ = ready.send(Ok(()));
     let mut next = Instant::now();
     while !stop.load(Ordering::Relaxed) {
@@ -240,6 +226,22 @@ fn screen_loop(
         }
     }
     let _ = recorder.stop();
+}
+
+fn start_screen_recorder(
+    id: u32,
+) -> Result<(xcap::VideoRecorder, std::sync::mpsc::Receiver<xcap::Frame>), VoiceError> {
+    let monitor = xcap::Monitor::all()
+        .ok()
+        .and_then(|monitors| monitors.into_iter().find(|m| m.id().ok() == Some(id)))
+        .ok_or_else(|| VoiceError::Capture("screen not found".to_owned()))?;
+    let (recorder, receiver) = monitor
+        .video_recorder()
+        .map_err(|err| VoiceError::Capture(format!("screen capture unavailable: {err}")))?;
+    recorder
+        .start()
+        .map_err(|err| VoiceError::Capture(format!("screen capture failed: {err}")))?;
+    Ok((recorder, receiver))
 }
 
 /// Nearest-neighbour downscale to fit within `max`, keeping the shape and
