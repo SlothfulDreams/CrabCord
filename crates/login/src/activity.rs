@@ -171,9 +171,11 @@ pub fn run_activity_helper(url: &str, title: &str) -> ! {
             }
             Event::UserEvent(Relay::In(message)) => {
                 // Only well-formed JSON is passed to the page.
-                if serde_json::from_str::<serde_json::Value>(&message).is_ok() {
-                    let _ =
-                        webview.evaluate_script(&format!("window.__crabcordDeliver({message})"));
+                if serde_json::from_str::<serde_json::Value>(&message).is_ok()
+                    && let Err(err) =
+                        webview.evaluate_script(&format!("window.__crabcordDeliver({message})"))
+                {
+                    eprintln!("activity window: could not deliver a message: {err}");
                 }
             }
             Event::WindowEvent {

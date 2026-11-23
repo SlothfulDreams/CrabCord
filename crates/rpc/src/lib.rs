@@ -111,8 +111,7 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     user: Value,
 ) {
     let connection = NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed);
-    let result = serve_inner(&mut stream, connection, &events, &user).await;
-    if let Err(err) = result {
+    if let Err(err) = serve_inner(&mut stream, connection, &events, &user).await {
         tracing::debug!(connection, "rpc connection closed: {err}");
     }
     let _ = events.send(RpcEvent::Disconnected { connection });
@@ -147,16 +146,20 @@ async fn serve_inner<S: AsyncRead + AsyncWrite + Unpin>(
             op::PING => write_frame(stream, op::PONG, &payload).await?,
             op::CLOSE => return Ok(()),
             op::FRAME => {
-                let Ok(command) = serde_json::from_value::<Command>(payload) else {
-                    continue;
+                let command = match serde_json::from_value::<Command>(payload) {
+                    Ok(command) => command,
+                    Err(err) => {
+                        tracing::debug!(connection, "ignoring malformed rpc command: {err}");
+                        continue;
+                    }
                 };
                 let reply = match command.cmd.as_str() {
                     "SET_ACTIVITY" => {
                         let activity = command
                             .args
                             .get("activity")
-                            .cloned()
-                            .filter(|a| !a.is_null());
+                            .filter(|a| !a.is_null())
+                            .cloned();
                         let _ = events.send(RpcEvent::SetActivity {
                             connection,
                             application_id: application_id.clone(),

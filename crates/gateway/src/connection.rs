@@ -99,12 +99,12 @@ impl Runner {
     pub(crate) async fn run(mut self) {
         let mut failures = 0u32;
         loop {
-            let url = match &self.session {
-                Some(session) => session.resume_url.clone(),
-                None => GATEWAY_URL.to_owned(),
-            };
+            let url = self
+                .session
+                .as_ref()
+                .map_or(GATEWAY_URL, |session| session.resume_url.as_str());
             let started = Instant::now();
-            let exit = match self.connect(&url).await {
+            let exit = match connect(url).await {
                 Ok(socket) => {
                     self.emit(GatewayEvent::Connecting);
                     self.drive(socket).await
@@ -156,11 +156,6 @@ impl Runner {
         let _ = self.events.send(event);
     }
 
-    async fn connect(&self, base: &str) -> Result<Socket, crabcord_api::Error> {
-        let url = format!("{base}/?encoding=json&v=9&compress=zstd-stream");
-        Ok(crabcord_api::http::websocket(&url).await?)
-    }
-
     async fn drive(&mut self, mut socket: Socket) -> Exit {
         let mut zstd = match ZstdStream::new() {
             Ok(zstd) => zstd,
@@ -193,7 +188,7 @@ impl Runner {
                 _ = heartbeat.tick() => {
                     if !acked {
                         tracing::warn!("heartbeat not acknowledged, reconnecting");
-                        let _ = close(&mut socket, RESUMABLE_CLOSE).await;
+                        close(&mut socket, RESUMABLE_CLOSE).await;
                         return Exit::Reconnect;
                     }
                     acked = false;
@@ -210,7 +205,7 @@ impl Runner {
                 command = self.commands.recv() => {
                     let command = match command {
                         Some(Command::Shutdown) | None => {
-                            let _ = close(&mut socket, NORMAL_CLOSE).await;
+                            close(&mut socket, NORMAL_CLOSE).await;
                             return Exit::Shutdown;
                         }
                         Some(command) => command,
@@ -236,14 +231,14 @@ impl Runner {
                         }
                         op::HEARTBEAT_ACK => acked = true,
                         op::RECONNECT => {
-                            let _ = close(&mut socket, RESUMABLE_CLOSE).await;
+                            close(&mut socket, RESUMABLE_CLOSE).await;
                             return Exit::Reconnect;
                         }
                         op::INVALID_SESSION => {
                             let resumable = payload
                                 .d
                                 .is_some_and(|d| d.get() == "true");
-                            let _ = close(&mut socket, RESUMABLE_CLOSE).await;
+                            close(&mut socket, RESUMABLE_CLOSE).await;
                             tokio::time::sleep(Duration::from_millis(
                                 rand::random_range(1000..5000),
                             ))
@@ -400,20 +395,23 @@ async fn await_hello(socket: &mut Socket, zstd: &mut ZstdStream) -> Result<Durat
         heartbeat_interval: u64,
     }
     loop {
-        match read(socket, zstd).await {
-            Ok(Some(payload)) if payload.op == op::HELLO => {
+        match read(socket, zstd).await? {
+            Some(payload) if payload.op == op::HELLO => {
                 let hello: Option<Hello> =
                     payload.d.and_then(|d| serde_json::from_str(d.get()).ok());
-                return match hello {
-                    Some(hello) => Ok(heartbeat_interval(hello.heartbeat_interval)),
-                    None => Err(Exit::Reconnect),
-                };
+                return hello
+                    .map(|hello| heartbeat_interval(hello.heartbeat_interval))
+                    .ok_or(Exit::Reconnect);
             }
-            Ok(Some(_)) => continue,
-            Ok(None) => return Err(Exit::Reconnect),
-            Err(exit) => return Err(exit),
+            Some(_) => continue,
+            None => return Err(Exit::Reconnect),
         }
     }
+}
+
+async fn connect(base: &str) -> Result<Socket, crabcord_api::Error> {
+    let url = format!("{base}/?encoding=json&v=9&compress=zstd-stream");
+    Ok(crabcord_api::http::websocket(&url).await?)
 }
 
 /// Reads one payload. `Ok(None)` means a frame that carried no payload.
@@ -469,14 +467,15 @@ async fn send(socket: &mut Socket, payload: &serde_json::Value) -> Result<(), ()
         .map_err(|err| tracing::warn!("gateway send failed: {err}"))
 }
 
-async fn close(socket: &mut Socket, code: u16) -> Result<(), ()> {
-    socket
+/// Best effort: the connection is dropped right after, whether or not the
+/// close frame went out.
+async fn close(socket: &mut Socket, code: u16) {
+    let _ = socket
         .send(WsMessage::Close(Some(CloseFrame {
             code: CloseCode::from(code),
             reason: "".into(),
         })))
-        .await
-        .map_err(drop)
+        .await;
 }
 
 #[cfg(test)]
