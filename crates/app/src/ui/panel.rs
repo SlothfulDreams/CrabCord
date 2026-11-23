@@ -44,6 +44,8 @@ pub enum PanelEvent {
 pub const PINS_WIDTH: f32 = 420.;
 pub const INBOX_WIDTH: f32 = 560.;
 pub const POPOUT_HEIGHT: f32 = 640.;
+/// Search results take this much beside the chat.
+pub const SEARCH_WIDTH: f32 = 418.;
 
 enum State {
     Loading,
@@ -88,16 +90,24 @@ pub fn parse_search(store: &Store, guild: Option<Snowflake>, input: &str) -> Sea
     let mut query = SearchQuery::default();
     let mut words = Vec::new();
     for token in input.split_whitespace() {
+        let user_named = |name: &str| {
+            let name = name.trim_start_matches('@').to_lowercase();
+            store
+                .users
+                .values()
+                .find(|u| u.username.to_lowercase() == name)
+                .map(|u| u.id)
+        };
         if let Some(has) = token.strip_prefix("has:") {
             query.has.push(has.to_owned());
         } else if let Some(name) = token.strip_prefix("from:") {
-            let name = name.trim_start_matches('@').to_lowercase();
-            let found = store
-                .users
-                .values()
-                .find(|u| u.username.to_lowercase() == name);
-            match found {
-                Some(user) => query.author_ids.push(user.id),
+            match user_named(name) {
+                Some(user) => query.author_ids.push(user),
+                None => words.push(token),
+            }
+        } else if let Some(name) = token.strip_prefix("mentions:") {
+            match user_named(name) {
+                Some(user) => query.mentions.push(user),
                 None => words.push(token),
             }
         } else if let Some(name) = token.strip_prefix("in:") {
@@ -296,8 +306,9 @@ impl MessagePanel {
         // The inbox and saved list span servers, so they name the server too.
         let show_guild = matches!(self.kind, PanelKind::Mentions | PanelKind::Saved);
         let saved = self.kind == PanelKind::Saved;
-        // Pins all come from the open channel, so they don't repeat it.
-        let pinned = matches!(self.kind, PanelKind::Pins(_));
+        // Pins all come from the open channel, so they don't repeat it, and
+        // search results come under a heading for theirs.
+        let pinned = matches!(self.kind, PanelKind::Pins(_) | PanelKind::Search { .. });
         let location = store
             .channels
             .get(&channel)
@@ -333,7 +344,6 @@ impl MessagePanel {
                 _ => {}
             }),
         };
-        let popout = self.is_popout();
         div()
             .id(ElementId::Name(format!("result-{id}").into()))
             .relative()
@@ -402,12 +412,11 @@ impl MessagePanel {
                             .child(format_timestamp(message.timestamp)),
                     ),
             )
-            .child(
-                div()
-                    .line_height(px(22.))
-                    .when(!popout, |s| s.text_sm())
-                    .child(render_markdown(&message.content, &markdown, cx)),
-            )
+            .child(div().line_height(px(22.)).child(render_markdown(
+                &message.content,
+                &markdown,
+                cx,
+            )))
             .children(
                 message
                     .message_snapshots
@@ -423,17 +432,12 @@ impl MessagePanel {
             // Pictures show as thumbnails; anything else is counted.
             .when(!pictures.is_empty(), |s| {
                 s.child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_1()
-                        .children(pictures.iter().take(4).map(|a| {
-                            if popout {
-                                image_tile(a, (314, 300), false)
-                            } else {
-                                image_tile(a, (72, 72), true)
-                            }
-                        })),
+                    div().flex().flex_wrap().gap_1().children(
+                        pictures
+                            .iter()
+                            .take(4)
+                            .map(|a| image_tile(a, (314, 300), false)),
+                    ),
                 )
             })
             .when(other_files > 0, |s| {
@@ -489,7 +493,40 @@ impl Render for MessagePanel {
             } => div()
                 .flex()
                 .flex_col()
-                .children(messages.iter().map(|m| self.render_result(store, m, cx)))
+                .children({
+                    // Search results come grouped under their channel, as
+                    // in Discord.
+                    let search = matches!(self.kind, PanelKind::Search { .. });
+                    let mut last = None;
+                    let mut rows: Vec<AnyElement> = Vec::new();
+                    for message in messages {
+                        if search && last != Some(message.channel_id) {
+                            last = Some(message.channel_id);
+                            if let Some(channel) = store.channels.get(&message.channel_id) {
+                                rows.push(
+                                    div()
+                                        .pt_2()
+                                        .pb_2()
+                                        .pr_3()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(palette.strong)
+                                        .child(
+                                            Icon::new(super::sidebar::channel_icon(channel.kind))
+                                                .size_5()
+                                                .text_color(palette.text_faint),
+                                        )
+                                        .child(channel.name.clone().unwrap_or_default())
+                                        .into_any_element(),
+                                );
+                            }
+                        }
+                        rows.push(self.render_result(store, message, cx).into_any_element());
+                    }
+                    rows
+                })
                 .when(*more, |s| {
                     s.child(
                         div()
@@ -615,13 +652,11 @@ impl Render for MessagePanel {
         }
         div()
             .flex_none()
-            .w(px(PINS_WIDTH))
+            .w(px(SEARCH_WIDTH))
             .h_full()
             .flex()
             .flex_col()
             .bg(palette.chat)
-            .border_l_1()
-            .border_color(palette.divider)
             .child(
                 div()
                     .flex_none()

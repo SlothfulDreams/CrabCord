@@ -618,10 +618,21 @@ impl Render for Workspace {
         // Only the chat on screen marks messages read.
         let shown = self.shown_chat().cloned();
         let member_source = self.member_source(window, cx);
-        // The shown chat draws the member list under its own header.
-        let chat_members = member_source
-            .filter(|_| shown.is_some())
-            .map(|_| AnyView::from(self.member_list.clone()));
+        // The shown chat draws the member list, or search results in its
+        // place, under its own header.
+        let search_panel = self
+            .panel
+            .clone()
+            .filter(|p| !p.read(cx).is_popout() && shown.is_some());
+        let chat_members = match &search_panel {
+            Some(panel) => Some((AnyView::from(panel.clone()), px(super::panel::SEARCH_WIDTH))),
+            None => member_source.filter(|_| shown.is_some()).map(|_| {
+                (
+                    AnyView::from(self.member_list.clone()),
+                    super::members::MEMBER_LIST_WIDTH,
+                )
+            }),
+        };
         for chat in &self.recent_chats {
             let is_shown = shown.as_ref() == Some(chat);
             chat.update(cx, |chat, cx| {
@@ -675,6 +686,7 @@ impl Render for Workspace {
                 .with_priority(1);
                 (Some(popout), None)
             }
+            Some(_) if search_panel.is_some() => (None, None),
             Some(panel) => (None, Some(panel.clone().into_any_element())),
             None => (None, None),
         };

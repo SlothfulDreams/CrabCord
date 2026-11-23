@@ -65,8 +65,9 @@ pub struct ChatView {
     /// Whether the chat is on screen; kept-alive chats aren't, and must not
     /// mark what arrives in them as read.
     shown: bool,
-    /// Drawn beside the messages, under the header: the member list.
-    aside: Option<AnyView>,
+    /// Drawn beside the messages, under the header, this wide: the member
+    /// list or search results.
+    aside: Option<(AnyView, Pixels)>,
     reply_to: Option<Snowflake>,
     editing: Option<Snowflake>,
     revealed_spoilers: HashSet<Snowflake>,
@@ -88,6 +89,8 @@ pub struct ChatView {
     menu_picks: HashMap<Snowflake, Rc<HashMap<String, Vec<String>>>>,
     uploads: Vec<Upload>,
     picker: Option<(Entity<EmojiPicker>, PickerTarget, Subscription)>,
+    /// The search filters listed under the search box.
+    search_filters: bool,
     /// The GIF and sticker picker, when open.
     media_picker: Option<(Entity<MediaPicker>, Subscription)>,
     completion: Option<Completion>,
@@ -181,14 +184,25 @@ impl ChatView {
             // The rows are cached; display settings change how they look.
             cx.observe_global::<AppSettings>(|this, cx| this.invalidate_rows(cx)),
             cx.subscribe_in(&composer, window, Self::on_composer_event),
-            cx.subscribe(&search, |_, search, event: &InputEvent, cx| {
-                if let InputEvent::PressEnter { .. } = event {
-                    let query = search.read(cx).value().trim().to_owned();
-                    if !query.is_empty() {
-                        cx.emit(ChatEvent::Search(query));
+            cx.subscribe(
+                &search,
+                |this, search, event: &InputEvent, cx| match event {
+                    InputEvent::PressEnter { .. } => {
+                        this.search_filters = false;
+                        let query = search.read(cx).value().trim().to_owned();
+                        if !query.is_empty() {
+                            cx.emit(ChatEvent::Search(query));
+                        }
+                        cx.notify();
                     }
-                }
-            }),
+                    // Discord offers its filters while the search box has focus.
+                    InputEvent::Focus => {
+                        this.search_filters = true;
+                        cx.notify();
+                    }
+                    _ => {}
+                },
+            ),
             cx.observe_window_activation(window, |this, window, cx| {
                 this.window_active = window.is_window_active();
                 if this.window_active && this.list.is_following_tail() {
@@ -291,6 +305,7 @@ impl ChatView {
             _clip_timer: None,
             uploads: Vec::new(),
             picker: None,
+            search_filters: false,
             media_picker: None,
             completion: None,
             misspelled: Vec::new(),
@@ -352,9 +367,9 @@ impl ChatView {
         self.channel
     }
 
-    pub fn set_aside(&mut self, aside: Option<AnyView>, cx: &mut Context<Self>) {
-        let unchanged =
-            self.aside.as_ref().map(AnyView::entity_id) == aside.as_ref().map(AnyView::entity_id);
+    pub fn set_aside(&mut self, aside: Option<(AnyView, Pixels)>, cx: &mut Context<Self>) {
+        let unchanged = self.aside.as_ref().map(|(view, _)| view.entity_id())
+            == aside.as_ref().map(|(view, _)| view.entity_id());
         if !unchanged {
             self.aside = aside;
             cx.notify();
@@ -413,6 +428,9 @@ impl Render for ChatView {
                     )
                     .with_priority(1),
                 )
+            })
+            .when(self.search_filters, |s| {
+                s.child(deferred(self.render_search_filters(window, cx)).with_priority(1))
             })
             .when_some(self.picker.as_ref(), |s, (picker, _, _)| {
                 s.child(
@@ -479,11 +497,9 @@ impl Render for ChatView {
                             .border_l_1()
                             .border_color(palette.divider)
                             .child(
-                                aside.cached(
-                                    StyleRefinement::default()
-                                        .w(super::members::MEMBER_LIST_WIDTH)
-                                        .h_full(),
-                                ),
+                                aside
+                                    .0
+                                    .cached(StyleRefinement::default().w(aside.1).h_full()),
                             )
                     })),
             )

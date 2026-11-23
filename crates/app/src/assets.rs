@@ -8,6 +8,8 @@ gpui_kit::assets::icon_assets!(
     AppIcons,
     [
         Inbox,
+        AtSign,
+        User,
         Apple,
         Bike,
         Clock,

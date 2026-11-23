@@ -240,6 +240,9 @@ impl Client {
         for author in &query.author_ids {
             param("author_id", &author.to_string());
         }
+        for user in &query.mentions {
+            param("mentions", &user.to_string());
+        }
         for channel in &query.channel_ids {
             param("channel_id", &channel.to_string());
         }
@@ -305,6 +308,8 @@ pub struct SearchQuery {
     pub has: Vec<String>,
     pub author_ids: Vec<Snowflake>,
     pub channel_ids: Vec<Snowflake>,
+    /// Messages mentioning these users.
+    pub mentions: Vec<Snowflake>,
     pub offset: u32,
 }
 

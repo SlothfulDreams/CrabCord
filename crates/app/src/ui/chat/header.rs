@@ -60,7 +60,10 @@ impl ChatView {
                 .map(|t| (t.id, t.name.clone().unwrap_or_default()))
                 .collect()
         });
-        let members_shown = self.aside.is_some();
+        let members_shown = self
+            .aside
+            .as_ref()
+            .is_some_and(|(_, width)| *width == crate::ui::members::MEMBER_LIST_WIDTH);
         div()
             .flex_none()
             .h(px(49.))
@@ -274,6 +277,114 @@ impl ChatView {
                             ),
                     ),
             )
+    }
+
+    /// Discord's search filters, offered under the search box: each one
+    /// starts that filter in the box.
+    pub(super) fn render_search_filters(
+        &self,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let palette = palette();
+        let filters = [
+            (IconName::User, "From a specific user", "from:", "user"),
+            (
+                IconName::Hash,
+                "Sent in a specific channel",
+                "in:",
+                "channel",
+            ),
+            (
+                IconName::Paperclip,
+                "Includes a specific type of data",
+                "has:",
+                "link, embed or file",
+            ),
+            (
+                IconName::AtSign,
+                "Mentions a specific user",
+                "mentions:",
+                "user",
+            ),
+        ];
+        div()
+            .absolute()
+            .top(px(81.))
+            .right(px(12.))
+            .w(px(356.))
+            .py_2()
+            .rounded(px(8.))
+            .bg(palette.card)
+            .border_1()
+            .border_color(palette.chip)
+            .shadow_lg()
+            .occlude()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.search_filters = false;
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .px_4()
+                    .pb_1()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(palette.text_subtle)
+                    .child("Filters"),
+            )
+            .children(filters.into_iter().map(|(icon, title, prefix, example)| {
+                div()
+                    .id(prefix)
+                    .mx_2()
+                    .px_2()
+                    .py_1p5()
+                    .rounded(px(4.))
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(palette.chip))
+                    .child(Icon::new(icon).size_5().text_color(palette.text_subtle))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .text_sm()
+                            .line_height(px(18.))
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(palette.strong)
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_1()
+                                    .text_color(palette.text_muted)
+                                    .child(
+                                        div()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(palette.text)
+                                            .child(prefix),
+                                    )
+                                    .child(example),
+                            ),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.search.update(cx, |search, cx| {
+                            let value = search.value().to_string();
+                            let spacer = if value.is_empty() || value.ends_with(' ') {
+                                ""
+                            } else {
+                                " "
+                            };
+                            search.set_value(format!("{value}{spacer}{prefix}"), window, cx);
+                            search.focus(window, cx);
+                        });
+                    }))
+            }))
     }
 
     /// After a jump into older history: a bar leading back to the newest
