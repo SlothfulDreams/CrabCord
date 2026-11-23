@@ -8,6 +8,8 @@ gpui_kit::assets::icon_assets!(
     AppIcons,
     [
         Inbox,
+        Accessibility,
+        Monitor,
         ExternalLink,
         Bell,
         BellOff,

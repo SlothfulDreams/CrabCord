@@ -7,13 +7,14 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::SettingsView;
+use super::section_title;
 use crate::settings::{AppSettings, ThemeChoice};
 use crate::theme::palette;
-use crate::ui::field_label;
 
 impl SettingsView {
-    /// How messages are laid out and how large things are drawn.
-    fn display_rows(&self, cx: &Context<Self>) -> impl IntoElement {
+    /// How messages are laid out and how large things are drawn: what's
+    /// Appearance's (`accessibility` false) or Accessibility's.
+    fn display_rows(&self, accessibility: bool, cx: &Context<Self>) -> AnyElement {
         let palette = palette();
         let settings = AppSettings::get(cx);
         let choice_row = |title: &'static str, buttons: Vec<Button>| {
@@ -70,17 +71,38 @@ impl SettingsView {
                 )
             })
             .collect();
+        if accessibility {
+            return div()
+                .child(section_title("Text Readability"))
+                .child(choice_row("Chat font size", sizes))
+                .child(choice_row("Zoom", zooms))
+                .child(section_title("Reduced Motion"))
+                .child(self.toggle_row(
+                    "reduced-motion",
+                    "Reduce motion",
+                    "Keep emoji still and don't play avatars on hover.",
+                    settings.reduced_motion,
+                    |s, v| s.reduced_motion = v,
+                ))
+                .child(self.toggle_row(
+                    "animate-emoji",
+                    "Play animated emoji",
+                    "Otherwise animated emoji show still.",
+                    settings.animate_emoji,
+                    |s, v| s.animate_emoji = v,
+                ))
+                .child(section_title("Color & Contrast"))
+                .child(self.toggle_row(
+                    "role-colors",
+                    "Show role colours in names",
+                    "Names in chat and the member list take their highest coloured role's colour.",
+                    settings.role_colors,
+                    |s, v| s.role_colors = v,
+                ))
+                .into_any_element();
+        }
         div()
             .child(choice_row("Message display", layout))
-            .child(choice_row("Chat font size", sizes))
-            .child(choice_row("Zoom", zooms))
-            .child(self.toggle_row(
-                "clock-24h",
-                "24-hour clock",
-                "Show times as 18:30 rather than 6:30 PM.",
-                settings.clock_24h,
-                |s, v| s.clock_24h = v,
-            ))
             .child(self.toggle_row(
                 "show-embeds",
                 "Show embeds and link previews",
@@ -95,27 +117,25 @@ impl SettingsView {
                 settings.inline_media,
                 |s, v| s.inline_media = v,
             ))
+            .into_any_element()
+    }
+
+    /// Settings → Accessibility: text size, motion, colours, and speech.
+    pub(super) fn render_accessibility(&self, cx: &Context<Self>) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .child(self.display_rows(true, cx))
+            .child(section_title("Audio & Screen Reader"))
             .child(self.toggle_row(
-                "animate-emoji",
-                "Play animated emoji",
-                "Otherwise animated emoji show still.",
-                settings.animate_emoji,
-                |s, v| s.animate_emoji = v,
+                "tts",
+                "Text-to-speech",
+                "Read /tts messages aloud in the channel you have open, and let you send them.",
+                AppSettings::get(cx).tts,
+                |s, v| s.tts = v,
             ))
-            .child(self.toggle_row(
-                "reduced-motion",
-                "Reduce motion",
-                "Keep emoji still and don't play avatars on hover.",
-                settings.reduced_motion,
-                |s, v| s.reduced_motion = v,
-            ))
-            .child(self.toggle_row(
-                "role-colors",
-                "Show role colours in names",
-                "Names in chat and the member list take their highest coloured role's colour.",
-                settings.role_colors,
-                |s, v| s.role_colors = v,
-            ))
+            .child(self.tts_notifications_row(cx))
+            .into_any_element()
     }
 
     pub(super) fn render_appearance(&self, cx: &Context<Self>) -> AnyElement {
@@ -173,7 +193,7 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap_4()
-            .child(field_label("THEME"))
+            .child(section_title("Theme"))
             .child(
                 div()
                     .flex()
@@ -198,15 +218,9 @@ impl SettingsView {
                 AppSettings::get(cx).show_member_list,
                 |s, v| s.show_member_list = v,
             ))
-            .child(self.toggle_row(
-                "tts",
-                "Text-to-speech",
-                "Read /tts messages aloud in the channel you have open, and let you send them.",
-                AppSettings::get(cx).tts,
-                |s, v| s.tts = v,
-            ))
-            .child(self.display_rows(cx))
-            .child(self.tts_notifications_row(cx))
+            .child(section_title("Messages"))
+            .child(self.display_rows(false, cx))
+            .child(section_title("Chat Box"))
             .child(self.toggle_row(
                 "spellcheck",
                 "Spellcheck",

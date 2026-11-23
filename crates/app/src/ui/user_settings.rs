@@ -2,6 +2,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -26,56 +27,146 @@ pub mod voice;
 pub enum Section {
     Account,
     Profiles,
-    Privacy,
     Devices,
-    AuthorizedApps,
-    Connections,
-    ActivityPrivacy,
-    StreamerMode,
-    Appearance,
+    Privacy,
     Notifications,
     Voice,
+    Appearance,
+    StreamerMode,
+    Accessibility,
     Keybinds,
     Language,
+    ActivityPrivacy,
+    Connections,
+    AuthorizedApps,
     Advanced,
 }
 
 impl Section {
-    const ALL: [Self; 14] = [
-        Self::Account,
-        Self::Profiles,
-        Self::Privacy,
-        Self::Devices,
-        Self::AuthorizedApps,
-        Self::Connections,
-        Self::ActivityPrivacy,
-        Self::StreamerMode,
-        Self::Appearance,
-        Self::Notifications,
-        Self::Voice,
-        Self::Keybinds,
-        Self::Language,
-        Self::Advanced,
-    ];
-
+    /// What the header and the page call it.
     fn label(self) -> &'static str {
         match self {
-            Self::Account => "My Account",
+            Self::Account => "Account",
             Self::Profiles => "Profiles",
-            Self::Privacy => "Privacy & Safety",
             Self::Devices => "Devices",
-            Self::AuthorizedApps => "Authorized Apps",
-            Self::Connections => "Connections",
-            Self::ActivityPrivacy => "Activity Privacy",
-            Self::Language => "Language",
-            Self::StreamerMode => "Streamer Mode",
-            Self::Appearance => "Appearance",
+            Self::Privacy => "Messaging Permissions",
             Self::Notifications => "Notifications",
             Self::Voice => "Voice & Video",
-            Self::Keybinds => "Keybinds",
-            Self::Advanced => "Advanced",
+            Self::Appearance => "Appearance",
+            Self::StreamerMode => "Streamer Mode",
+            Self::Accessibility => "Accessibility",
+            Self::Keybinds => "System",
+            Self::Language => "Language & Time",
+            Self::ActivityPrivacy => "Activity Privacy",
+            Self::Connections => "Connections",
+            Self::AuthorizedApps => "Authorized Apps",
+            Self::Advanced => "Developer",
         }
     }
+}
+
+/// An entry in the settings sidebar: a page, and the pages listed under it
+/// while it's open.
+struct NavItem {
+    label: &'static str,
+    icon: IconName,
+    page: Section,
+    subpages: &'static [(&'static str, Section)],
+}
+
+impl NavItem {
+    const fn new(label: &'static str, icon: IconName, page: Section) -> Self {
+        Self {
+            label,
+            icon,
+            page,
+            subpages: &[],
+        }
+    }
+
+    fn holds(&self, section: Section) -> bool {
+        self.page == section || self.subpages.iter().any(|(_, s)| *s == section)
+    }
+}
+
+/// The sidebar, grouped as Discord's is. CrabCord has no billing pages.
+const NAV: &[(&str, &[NavItem])] = &[
+    (
+        "General",
+        &[
+            NavItem {
+                subpages: &[
+                    ("Account Info", Section::Account),
+                    ("Profiles", Section::Profiles),
+                    ("Logged-in Devices", Section::Devices),
+                ],
+                ..NavItem::new("Account", IconName::User, Section::Account)
+            },
+            NavItem::new(
+                "Messaging Permissions",
+                IconName::MessageCircle,
+                Section::Privacy,
+            ),
+            NavItem::new("Notifications", IconName::Bell, Section::Notifications),
+        ],
+    ),
+    (
+        "Experience",
+        &[
+            NavItem::new("Voice & Video", IconName::Mic, Section::Voice),
+            NavItem {
+                subpages: &[
+                    ("Theme & Messages", Section::Appearance),
+                    ("Streamer Mode", Section::StreamerMode),
+                ],
+                ..NavItem::new("Appearance", IconName::Palette, Section::Appearance)
+            },
+            NavItem::new(
+                "Accessibility",
+                IconName::Accessibility,
+                Section::Accessibility,
+            ),
+            NavItem::new("System", IconName::Monitor, Section::Keybinds),
+            NavItem::new("Language & Time", IconName::Globe, Section::Language),
+        ],
+    ),
+    (
+        "Games & Apps",
+        &[
+            NavItem::new(
+                "Activity Privacy",
+                IconName::Gamepad2,
+                Section::ActivityPrivacy,
+            ),
+            NavItem {
+                subpages: &[
+                    ("Connections", Section::Connections),
+                    ("Authorized Apps", Section::AuthorizedApps),
+                ],
+                ..NavItem::new("Connected Apps", IconName::Link, Section::Connections)
+            },
+        ],
+    ),
+    (
+        "Other",
+        &[NavItem::new(
+            "Developer",
+            IconName::SquareTerminal,
+            Section::Advanced,
+        )],
+    ),
+];
+
+/// A heading inside a settings page, as Discord titles its groups.
+pub(super) fn section_title(title: &'static str) -> Div {
+    div()
+        .pt_6()
+        .pb_2()
+        .text_2xl()
+        .line_height(px(30.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(palette().strong)
+        .child(title)
 }
 
 pub enum SettingsEvent {
@@ -98,6 +189,9 @@ pub struct SettingsView {
     /// The shortcut being recorded: its action, and the key catcher that
     /// stops the keys from doing anything else meanwhile.
     recording: Option<(Box<dyn Action>, Subscription)>,
+    /// Filters the sidebar.
+    search: Entity<InputState>,
+    _search: Subscription,
     _session: Subscription,
 }
 
@@ -112,7 +206,14 @@ impl SettingsView {
     ) -> Self {
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
         Self {
+            _search: cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
+            search,
             _session: cx.observe(&session, |_, _, cx| cx.notify()),
             session,
             section: Section::Account,
@@ -145,6 +246,7 @@ impl SettingsView {
             .child(
                 div()
                     .flex_1()
+                    .min_w_0()
                     .flex()
                     .flex_col()
                     .gap_1()
@@ -175,6 +277,15 @@ impl SettingsView {
                 AppSettings::get(cx).developer_mode,
                 |s, v| s.developer_mode = v,
             ))
+            .into_any_element()
+    }
+
+    /// Settings → System: shortcuts, and how CrabCord starts and closes.
+    fn render_system(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .child(section_title("Startup"))
             .child(self.toggle_row(
                 "start-minimized",
                 "Start minimized",
@@ -189,7 +300,66 @@ impl SettingsView {
                 AppSettings::get(cx).close_to_tray,
                 |s, v| s.close_to_tray = v,
             ))
+            .child(section_title("Keybinds"))
+            .child(self.render_keybinds(window, cx))
             .into_any_element()
+    }
+
+    /// Settings → Language & Time.
+    fn render_language(&self, cx: &Context<Self>) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .child(language::language(&self.session, cx))
+            .child(section_title("Time"))
+            .child(self.toggle_row(
+                "clock-24h",
+                "24-hour clock",
+                "Show times as 18:30 rather than 6:30 PM.",
+                AppSettings::get(cx).clock_24h,
+                |s, v| s.clock_24h = v,
+            ))
+            .into_any_element()
+    }
+}
+
+impl SettingsView {
+    /// The pages under the open sidebar entry, on a line like Discord's.
+    fn render_subpages(
+        &self,
+        subpages: &'static [(&'static str, Section)],
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let palette = palette();
+        div()
+            .ml(px(17.))
+            .my_2()
+            .pl_4()
+            .border_l_2()
+            .border_color(palette.chip)
+            .flex()
+            .flex_col()
+            .gap_4()
+            .children(subpages.iter().map(|(label, section)| {
+                let (label, section) = (*label, *section);
+                let active = self.section == section;
+                div()
+                    .id(label)
+                    .cursor_pointer()
+                    .text_color(if active {
+                        palette.strong
+                    } else {
+                        palette.text_muted
+                    })
+                    .hover(|s| s.text_color(palette.strong))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.section = section;
+                        this.devices = None;
+                        this.authorized_apps = None;
+                        cx.notify();
+                    }))
+            }))
     }
 }
 
@@ -227,30 +397,89 @@ impl Render for SettingsView {
             self.profile_editor =
                 Some(cx.new(|cx| profile_editor::ProfileEditor::new(session, window, cx)));
         }
-        let nav = Section::ALL.iter().map(|section| {
-            let section = *section;
-            let selected = self.section == section;
-            div()
-                .id(section.label())
-                .px_2()
-                .py_1p5()
-                .rounded_md()
-                .cursor_pointer()
-                .text_color(if selected {
-                    palette.text
-                } else {
-                    palette.text_muted
+        let me = self
+            .session
+            .read(cx)
+            .store
+            .me
+            .as_ref()
+            .map(|me| (me.user.display_name().to_owned(), me.user.avatar_url(96)));
+        let query = self.search.read(cx).value().trim().to_lowercase();
+        let open = |this: &mut Self, section: Section, cx: &mut Context<Self>| {
+            this.section = section;
+            this.devices = None;
+            this.authorized_apps = None;
+            cx.notify();
+        };
+        let mut groups: Vec<AnyElement> = Vec::new();
+        for (index, (title, items)) in NAV.iter().enumerate() {
+            let rows: Vec<AnyElement> = items
+                .iter()
+                .filter(|item| query.is_empty() || item.label.to_lowercase().contains(&query))
+                .map(|item| {
+                    let active = item.holds(self.section);
+                    let page = item.page;
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .id(item.label)
+                                .h(px(36.))
+                                .px_2()
+                                .rounded(px(8.))
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .cursor_pointer()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(if active {
+                                    palette.strong
+                                } else {
+                                    palette.text_muted
+                                })
+                                .when(active, |s| s.bg(palette.chip_strong))
+                                .when(!active, |s| {
+                                    s.hover(|s| s.bg(palette.chip).text_color(palette.text))
+                                })
+                                .child(Icon::new(item.icon).size_5().flex_none())
+                                .child(item.label)
+                                .on_click(cx.listener(move |this, _, _, cx| open(this, page, cx))),
+                        )
+                        .when(active && !item.subpages.is_empty(), |s| {
+                            s.child(self.render_subpages(item.subpages, cx))
+                        })
+                        .into_any_element()
                 })
-                .when(selected, |s| s.bg(palette.selected))
-                .hover(|s| s.bg(palette.hover).text_color(palette.text))
-                .child(section.label())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.section = section;
-                    this.devices = None;
-                    this.authorized_apps = None;
-                    cx.notify();
-                }))
-        });
+                .collect();
+            if rows.is_empty() {
+                continue;
+            }
+            groups.push(
+                div()
+                    .pb_2()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .when(index + 1 < NAV.len(), |s| {
+                        s.border_b_1().border_color(palette.chip)
+                    })
+                    // Discord leaves the first group untitled.
+                    .when(index > 0, |s| {
+                        s.child(
+                            div()
+                                .pt_1()
+                                .text_sm()
+                                .line_height(px(18.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(palette.text_faint)
+                                .child(*title),
+                        )
+                    })
+                    .children(rows)
+                    .into_any_element(),
+            );
+        }
         let content = match self.section {
             Section::Account => self.render_account(cx),
             Section::Privacy => {
@@ -259,14 +488,15 @@ impl Render for SettingsView {
             Section::Devices => lazy_page(self.devices.as_ref()),
             Section::AuthorizedApps => lazy_page(self.authorized_apps.as_ref()),
             Section::ActivityPrivacy => privacy::activity_privacy(&self.session, cx),
-            Section::Language => language::language(&self.session, cx),
+            Section::Language => self.render_language(cx),
             Section::Connections => lazy_page(self.connections.as_ref()),
             Section::Profiles => lazy_page(self.profile_editor.as_ref()),
             Section::Appearance => self.render_appearance(cx),
+            Section::Accessibility => self.render_accessibility(cx),
             Section::Notifications => self.render_notifications(cx),
             Section::StreamerMode => self.render_streamer_mode(cx),
             Section::Advanced => self.render_advanced(cx),
-            Section::Keybinds => self.render_keybinds(window, cx),
+            Section::Keybinds => self.render_system(window, cx),
             Section::Voice => match &self.voice_panel {
                 Some(panel) => panel.clone().into_any_element(),
                 None => div()
@@ -276,9 +506,17 @@ impl Render for SettingsView {
             },
         };
 
+        // Discord's settings: a large dialog over the app, the sidebar on
+        // the left and the page on a lighter panel.
         div()
             .size_full()
             .flex()
+            .rounded(px(12.))
+            .border_1()
+            .border_color(palette.chip)
+            .bg(palette.chat)
+            .shadow_lg()
+            .overflow_hidden()
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
@@ -287,39 +525,114 @@ impl Render for SettingsView {
             }))
             .child(
                 div()
-                    .flex_1()
+                    .flex_none()
+                    .w(px(253.))
                     .h_full()
-                    .bg(palette.sidebar)
+                    .pt_4()
+                    .pl_3()
+                    .border_r_1()
+                    .border_color(palette.divider)
                     .flex()
-                    .justify_end()
+                    .flex_col()
                     .child(
                         div()
-                            .w(px(220.))
-                            .pt_16()
-                            .px_2()
+                            .flex_none()
+                            .pl_1()
+                            .pr_4()
                             .flex()
                             .flex_col()
-                            .gap_0p5()
+                            .gap_2()
+                            .when_some(me, |s, (name, avatar)| {
+                                s.child(
+                                    div()
+                                        .id("settings-profile-card")
+                                        .h(px(64.))
+                                        .p_2()
+                                        .rounded(px(8.))
+                                        .flex()
+                                        .items_center()
+                                        .gap_3()
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(palette.chip))
+                                        .child(img(avatar).size_12().rounded_full().flex_none())
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .flex()
+                                                .flex_col()
+                                                .gap(px(2.))
+                                                .child(
+                                                    div()
+                                                        .truncate()
+                                                        .font_weight(FontWeight::MEDIUM)
+                                                        .text_color(palette.strong)
+                                                        .child(name),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap_1()
+                                                        .text_sm()
+                                                        .text_color(palette.text_muted)
+                                                        .child("Edit Profiles")
+                                                        .child(
+                                                            Icon::new(IconName::Pencil).size_3(),
+                                                        ),
+                                                ),
+                                        )
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            open(this, Section::Profiles, cx);
+                                        })),
+                                )
+                            })
                             .child(
                                 div()
-                                    .px_2()
-                                    .pb_1()
-                                    .text_xs()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(palette.text_faint)
-                                    .child("USER SETTINGS"),
-                            )
-                            .children(nav)
-                            .child(div().my_2().h(px(1.)).bg(palette.divider))
+                                    .h_10()
+                                    .px_1()
+                                    .flex()
+                                    .items_center()
+                                    .rounded(px(8.))
+                                    .bg(black().opacity(0.08))
+                                    .border_1()
+                                    .border_color(palette.text_faint.opacity(0.2))
+                                    .child(
+                                        Input::new(&self.search).appearance(false).prefix(
+                                            Icon::new(IconName::Search)
+                                                .size_4()
+                                                .text_color(palette.text),
+                                        ),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("settings-nav")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .pt_3()
+                            .pl_1()
+                            .pr_4()
+                            .pb_4()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .children(groups)
                             .child(
                                 div()
                                     .id("settings-logout")
+                                    .h(px(36.))
                                     .px_2()
-                                    .py_1p5()
-                                    .rounded_md()
+                                    .rounded(px(8.))
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
                                     .cursor_pointer()
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(palette.danger)
-                                    .hover(|s| s.bg(palette.hover))
+                                    .hover(|s| s.bg(palette.chip))
+                                    .child(Icon::new(IconName::LogOut).size_5())
                                     .child("Log Out")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.session.update(cx, |s, cx| s.logout(cx));
@@ -329,61 +642,68 @@ impl Render for SettingsView {
             )
             .child(
                 div()
-                    .id("settings-content")
-                    .flex_grow(2.)
-                    .flex_basis(px(0.))
+                    .flex_1()
+                    .min_w_0()
                     .h_full()
-                    .bg(palette.chat)
-                    .overflow_y_scroll()
-                    .child(
-                        div()
-                            .max_w(px(740.))
-                            .pt_16()
-                            .px_10()
-                            .pb_20()
-                            .flex()
-                            .flex_col()
-                            .gap_4()
-                            .child(
-                                div()
-                                    .text_xl()
-                                    .font_weight(FontWeight::BOLD)
-                                    .child(self.section.label()),
-                            )
-                            .child(content),
-                    ),
-            )
-            .child(
-                div()
-                    .pt_16()
-                    .pr_6()
-                    .bg(palette.chat)
+                    .bg(palette.panel)
                     .flex()
                     .flex_col()
-                    .items_center()
-                    .gap_1()
                     .child(
                         div()
-                            .id("close-settings")
-                            .size(px(36.))
-                            .rounded_full()
-                            .border_2()
-                            .border_color(palette.text_faint)
+                            .flex_none()
+                            .h(px(49.))
+                            .pl_4()
+                            .pr_2()
                             .flex()
                             .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .text_color(palette.text_muted)
-                            .hover(|s| s.text_color(palette.text).border_color(palette.text))
-                            .child(Icon::new(IconName::Close).size_4())
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Close))),
+                            .border_b_1()
+                            .border_color(palette.chip.opacity(0.33))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(palette.strong)
+                                    .child(self.section.label()),
+                            )
+                            .child(
+                                div()
+                                    .id("close-settings")
+                                    .size_8()
+                                    .rounded(px(8.))
+                                    .border_1()
+                                    .border_color(palette.chip)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .text_color(palette.text_muted)
+                                    .hover(|s| s.bg(palette.chip).text_color(palette.strong))
+                                    .child(Icon::new(IconName::Close).size_4())
+                                    .on_click(
+                                        cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Close)),
+                                    ),
+                            ),
                     )
                     .child(
                         div()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(palette.text_faint)
-                            .child("ESC"),
+                            .id("settings-content")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .flex()
+                            .justify_center()
+                            .child(
+                                div()
+                                    .w_full()
+                                    .max_w(px(728.))
+                                    .px_4()
+                                    .pt_12()
+                                    .pb_20()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_4()
+                                    .child(content),
+                            ),
                     ),
             )
     }

@@ -8,8 +8,6 @@ use gpui_kit::*;
 use super::SettingsView;
 use crate::settings::AppSettings;
 use crate::theme::palette;
-use crate::ui::avatar::avatar;
-use crate::ui::field_label;
 
 impl SettingsView {
     pub(super) fn render_account(&self, cx: &Context<Self>) -> AnyElement {
@@ -17,14 +15,6 @@ impl SettingsView {
         let store = &self.session.read(cx).store;
         let Some(me) = store.me.as_ref() else {
             return div().into_any_element();
-        };
-        let field = |label: &'static str, value: String| {
-            div()
-                .flex()
-                .flex_col()
-                .gap_0p5()
-                .child(field_label(label))
-                .child(div().child(value))
         };
         let hidden = AppSettings::get(cx).hide_personal_info();
         let email = match me.email.as_deref() {
@@ -37,149 +27,129 @@ impl SettingsView {
             Some(phone) => redact_phone(phone),
             None => "Not set".to_owned(),
         };
+        let mfa_on = me.mfa_enabled;
+        let (sms_on, has_phone) = (me.sms_mfa(), me.phone.is_some());
+        let session = self.session.clone();
+        let edit = |id: &'static str| Button::new(id).secondary().h_10().w(px(100.)).label("Edit");
         div()
             .flex()
             .flex_col()
-            .gap_4()
-            .child(
-                div()
-                    .p_4()
-                    .rounded_lg()
-                    .bg(palette.rail)
-                    .flex()
-                    .items_center()
-                    .gap_4()
-                    .child(avatar(me.user.avatar_url(160), px(80.), None))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .text_xl()
-                                    .font_weight(FontWeight::BOLD)
-                                    .child(me.user.display_name().to_owned()),
-                            )
-                            .child(div().text_color(palette.text_muted).child(me.user.tag())),
-                    ),
-            )
-            .child(
-                div()
-                    .p_4()
-                    .rounded_lg()
-                    .bg(palette.rail)
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .child(field("DISPLAY NAME", me.user.display_name().to_owned()))
-                    .child(field("USERNAME", me.user.username.clone()))
-                    .child(field("EMAIL", email))
-                    .child(field("PHONE NUMBER", phone))
-                    .child(field(
-                        "TWO-FACTOR AUTHENTICATION",
-                        if me.mfa_enabled {
-                            "Enabled".into()
-                        } else {
-                            "Disabled".into()
-                        },
-                    )),
-            )
-            .child({
-                let (password, email, totp) = (
-                    self.session.clone(),
-                    self.session.clone(),
-                    self.session.clone(),
-                );
-                let mfa_on = me.mfa_enabled;
-                let (sms_on, has_phone) = (me.sms_mfa(), me.phone.is_some());
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(
-                        Button::new("change-password")
-                            .primary()
-                            .label("Change Password")
-                            .on_click(move |_, window, cx| {
-                                super::security::open_change_password(password.clone(), window, cx);
-                            }),
-                    )
-                    .child(
-                        Button::new("change-email")
-                            .secondary()
-                            .label("Change Email")
-                            .on_click(move |_, window, cx| {
-                                super::security::open_change_email(email.clone(), window, cx);
-                            }),
-                    )
-                    .when(mfa_on && (sms_on || has_phone), |s| {
-                        let session = self.session.clone();
-                        s.child(
-                            Button::new("toggle-sms")
-                                .secondary()
-                                .label(if sms_on {
-                                    "Remove SMS Backup"
-                                } else {
-                                    "Add SMS Backup"
-                                })
-                                .on_click(move |_, window, cx| {
-                                    super::security::open_sms_backup(
-                                        session.clone(),
-                                        !sms_on,
-                                        window,
-                                        cx,
-                                    );
-                                }),
-                        )
+            .child(super::section_title("Account Info"))
+            .child(row(
+                "Username",
+                me.user.tag(),
+                edit("edit-username")
+                    .on_click(|_, _, cx| cx.open_url("https://discord.com/settings/account")),
+            ))
+            .child(row("Email", email, {
+                let session = session.clone();
+                edit("edit-email").on_click(move |_, window, cx| {
+                    super::security::open_change_email(session.clone(), window, cx);
+                })
+            }))
+            .child(row(
+                "Phone Number",
+                phone,
+                edit("edit-phone")
+                    .on_click(|_, _, cx| cx.open_url("https://discord.com/settings/account")),
+            ))
+            .child(div().my_6().h(px(1.)).bg(palette.chip))
+            .child(super::section_title("Password & Security"))
+            .child(row("Password", String::new(), {
+                let session = session.clone();
+                edit("edit-password").on_click(move |_, window, cx| {
+                    super::security::open_change_password(session.clone(), window, cx);
+                })
+            }))
+            .child(row(
+                "Multi-Factor Authentication",
+                if mfa_on { "On" } else { "Off" }.to_owned(),
+                Button::new("toggle-totp")
+                    .map(|b| if mfa_on { b.danger() } else { b.secondary() })
+                    .h_10()
+                    .px_4()
+                    .label(if mfa_on {
+                        "Remove Authenticator App"
+                    } else {
+                        "Set up"
                     })
-                    .when(mfa_on, |s| {
-                        let session = self.session.clone();
-                        s.child(
-                            Button::new("security-keys")
-                                .secondary()
-                                .label("Security Keys")
-                                .on_click(move |_, window, cx| {
-                                    super::security::open_security_keys(
-                                        session.clone(),
-                                        window,
-                                        cx,
-                                    );
-                                }),
-                        )
-                    })
-                    .child(
-                        Button::new("toggle-totp")
-                            .map(|b| if mfa_on { b.danger() } else { b.secondary() })
-                            .label(if mfa_on {
-                                "Remove Authenticator App"
+                    .on_click({
+                        let session = session.clone();
+                        move |_, window, cx| {
+                            if mfa_on {
+                                super::security::disable_totp(session.clone(), window, cx);
                             } else {
-                                "Enable Authenticator App"
-                            })
-                            .on_click(move |_, window, cx| {
-                                if mfa_on {
-                                    super::security::disable_totp(totp.clone(), window, cx);
-                                } else {
-                                    super::security::open_enable_totp(totp.clone(), window, cx);
-                                }
-                            }),
-                    )
-            })
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(palette.text_faint)
-                    .child("Changing your username opens Discord in your browser."),
-            )
-            .child(
-                div().flex().gap_2().child(
-                    Button::new("open-account-web")
+                                super::security::open_enable_totp(session.clone(), window, cx);
+                            }
+                        }
+                    }),
+            ))
+            .when(mfa_on && (sms_on || has_phone), |s| {
+                let session = session.clone();
+                s.child(row(
+                    "SMS Backup",
+                    if sms_on { "On" } else { "Off" }.to_owned(),
+                    Button::new("toggle-sms")
                         .secondary()
-                        .label("Manage account on discord.com")
-                        .on_click(|_, _, cx| cx.open_url("https://discord.com/settings/account")),
-                ),
-            )
+                        .h_10()
+                        .px_4()
+                        .label(if sms_on { "Remove" } else { "Add" })
+                        .on_click(move |_, window, cx| {
+                            super::security::open_sms_backup(session.clone(), !sms_on, window, cx);
+                        }),
+                ))
+            })
+            .when(mfa_on, |s| {
+                let session = session.clone();
+                s.child(row(
+                    "Security Keys",
+                    String::new(),
+                    Button::new("security-keys")
+                        .secondary()
+                        .h_10()
+                        .px_4()
+                        .label("View")
+                        .on_click(move |_, window, cx| {
+                            super::security::open_security_keys(session.clone(), window, cx);
+                        }),
+                ))
+            })
+            .child(row(
+                "Logged-in Devices",
+                String::new(),
+                Button::new("open-devices")
+                    .secondary()
+                    .h_10()
+                    .px_4()
+                    .label("View")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.section = super::Section::Devices;
+                        cx.notify();
+                    })),
+            ))
             .into_any_element()
     }
+}
+
+/// One of Discord's settings rows: a label, its value at the right, and a
+/// button.
+fn row(label: &'static str, value: String, button: Button) -> Div {
+    let palette = palette();
+    div()
+        .min_h(px(56.))
+        .py_2()
+        .flex()
+        .items_center()
+        .gap_4()
+        .child(
+            div()
+                .flex_1()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(palette.strong)
+                .child(label),
+        )
+        .child(div().text_color(palette.strong).child(value))
+        .child(button)
 }
 
 fn redact_email(email: &str) -> String {

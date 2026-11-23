@@ -889,63 +889,68 @@ impl Render for Workspace {
                         .child("Connection lost. Reconnecting…"),
                 )
             })
-            .when_some(self.settings.as_ref(), |s, (settings, _)| {
+            .when_some(self.server_settings.as_ref(), |s, (settings, _)| {
                 s.child(div().flex_1().min_h_0().child(settings.clone()))
             })
-            .when_some(
-                self.server_settings
-                    .as_ref()
-                    .filter(|_| self.settings.is_none()),
-                |s, (settings, _)| s.child(div().flex_1().min_h_0().child(settings.clone())),
-            )
-            .when(
-                self.settings.is_none() && self.server_settings.is_none(),
-                |s| {
-                    s.child(
-                        // Discord's frame: the page right of the server rail has
-                        // a rounded top-left edge, and the user panel floats
-                        // under both the rail and the channel list.
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .flex()
-                            .bg(palette.rail)
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .h_full()
-                                    .flex()
-                                    .flex_col()
-                                    .child(
-                                        div().flex_1().min_h_0().flex().child(rail).child(
-                                            div()
-                                                .flex_none()
-                                                .w(super::sidebar::SIDEBAR_WIDTH)
-                                                .h_full()
-                                                .bg(palette.sidebar)
-                                                .border_t_1()
-                                                .border_l_1()
-                                                .border_color(palette.divider)
-                                                .rounded_tl(px(12.))
-                                                .overflow_hidden()
-                                                .child(sidebar),
-                                        ),
-                                    )
-                                    .child(user_panel),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .h_full()
-                                    .border_t_1()
-                                    .border_color(palette.divider)
-                                    .child(main),
-                            )
-                            .children(side_panel)
-                            .children(members),
-                    )
-                },
-            )
+            .when(self.server_settings.is_none(), |s| {
+                s.child(
+                    // Discord's frame: the page right of the server rail has
+                    // a rounded top-left edge, and the user panel floats
+                    // under both the rail and the channel list.
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .bg(palette.rail)
+                        .child(
+                            div()
+                                .flex_none()
+                                .h_full()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div().flex_1().min_h_0().flex().child(rail).child(
+                                        div()
+                                            .flex_none()
+                                            .w(super::sidebar::SIDEBAR_WIDTH)
+                                            .h_full()
+                                            .bg(palette.sidebar)
+                                            .border_t_1()
+                                            .border_l_1()
+                                            .border_color(palette.divider)
+                                            .rounded_tl(px(12.))
+                                            .overflow_hidden()
+                                            .child(sidebar),
+                                    ),
+                                )
+                                .child(user_panel),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .h_full()
+                                .border_t_1()
+                                .border_color(palette.divider)
+                                .child(main),
+                        )
+                        .children(side_panel)
+                        .children(members),
+                )
+            })
+            // User settings open as Discord's do: a large dialog over the
+            // app, which dims behind it.
+            .when_some(self.settings.as_ref(), |s, (settings, _)| {
+                s.child(
+                    div()
+                        .id("settings-backdrop")
+                        .absolute()
+                        .inset_0()
+                        .p(px(40.))
+                        .bg(black().opacity(0.7))
+                        .occlude()
+                        .child(settings.clone()),
+                )
+            })
     }
 }
