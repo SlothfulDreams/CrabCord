@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use crabcord_api::Snowflake;
+use crabcord_api::models::Status;
 use crabcord_store::Store;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -37,7 +38,6 @@ use crate::session::VoiceStatus;
 use crate::session::{ConnectionState, Session};
 use crate::settings::AppSettings;
 use crate::theme::palette;
-use crabcord_api::models::Status;
 
 mod events;
 mod navigation;

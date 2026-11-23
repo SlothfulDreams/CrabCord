@@ -7,11 +7,10 @@ use crabcord_api::models::MessageReference;
 use crabcord_api::{CreateMessage, Permissions, Snowflake};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::input::{self, Position};
+use gpui_kit::component::Icon;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::dialog::DialogFooter;
-use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
-use gpui_kit::component::{Icon, WindowExt as _};
+use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -20,15 +19,18 @@ use crate::actions;
 use crate::settings::AppSettings;
 use crate::theme::palette;
 use crate::ui::tip;
-use autocomplete::{complete, complete_command, render_suggestions};
-use emoji_picker::{EmojiPicker, PickerEvent};
-use media_picker::{MediaPicker, MediaPickerEvent, Tab as MediaTab};
-use uploads::{FREE_UPLOAD_LIMIT, Upload, upload_chip};
 
+mod attaching;
 pub mod autocomplete;
 pub mod emoji_picker;
 pub mod media_picker;
+mod spelling;
 pub mod uploads;
+
+use autocomplete::{complete, complete_command, render_suggestions};
+use emoji_picker::{EmojiPicker, PickerEvent};
+use media_picker::{MediaPicker, MediaPickerEvent, Tab as MediaTab};
+use uploads::upload_chip;
 
 impl ChatView {
     pub(super) fn focus_composer(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -243,157 +245,12 @@ impl ChatView {
         }
     }
 
-    fn check_spelling(&mut self, cx: &mut Context<Self>) {
-        let settings = AppSettings::get(cx);
-        let misspelled = if settings.spellcheck {
-            let text = self.composer.read(cx).value();
-            crate::spell::misspellings(&text, &settings.dictionary)
-        } else {
-            Vec::new()
-        };
-        // The underlines are drawn by this view, so it redraws when they move.
-        if misspelled != self.misspelled {
-            self.misspelled = misspelled;
-            cx.notify();
-        }
-    }
-
-    /// The corrections to offer for a right-click in the composer, if the
-    /// click (which moved the cursor) landed on a misspelled word.
-    fn spelling_menu(&mut self, cx: &mut Context<Self>) -> Option<Vec<String>> {
-        let cursor = self.composer.read(cx).cursor();
-        let range = self
-            .misspelled
-            .iter()
-            .find(|r| r.start <= cursor && cursor <= r.end)?
-            .clone();
-        let word = self
-            .composer
-            .read(cx)
-            .value()
-            .get(range.clone())?
-            .to_owned();
-        let suggestions = crate::spell::suggestions(&word);
-        self.spelling = Some((range, suggestions.clone()));
-        Some(suggestions)
-    }
-
-    /// Asks for an upload's alt text.
-    fn describe_upload(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(upload) = self.uploads.get(index) else {
-            return;
-        };
-        let current = upload.description.clone();
-        let input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Describe the picture for people who can't see it")
-                .default_value(current)
-        });
-        input.read(cx).focus_handle(cx).focus(window, cx);
-        let this = cx.weak_entity();
-        window.open_dialog(cx, move |dialog, _, _| {
-            let (input, this) = (input.clone(), this.clone());
-            dialog
-                .w(px(420.))
-                .title("Alt Text")
-                .child(Input::new(&input))
-                .footer(DialogFooter::new().child(
-                    Button::new("alt-save").primary().label("Save").on_click(
-                        move |_, window, cx| {
-                            let text = input.read(cx).value().trim().to_owned();
-                            this.update(cx, |this, cx| {
-                                if let Some(upload) = this.uploads.get_mut(index) {
-                                    upload.description = text;
-                                }
-                                cx.notify();
-                            })
-                            .ok();
-                            window.close_dialog(cx);
-                        },
-                    ),
-                ))
-        });
-    }
-
     /// Types `text` into the composer where the cursor is.
     pub fn insert_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let text = text.to_owned();
         self.composer
             .update(cx, |state, cx| state.replace(text, window, cx));
         self.focus_composer(window, cx);
-    }
-
-    fn use_suggestion(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((range, suggestions)) = self.spelling.take() else {
-            return;
-        };
-        let Some(word) = suggestions.into_iter().nth(index) else {
-            return;
-        };
-        self.composer.update(cx, |state, cx| {
-            state.set_selected_range(range, cx);
-            state.replace(word, window, cx);
-        });
-        self.check_spelling(cx);
-        cx.notify();
-    }
-
-    fn add_to_dictionary(&mut self, cx: &mut Context<Self>) {
-        let Some((range, _)) = self.spelling.take() else {
-            return;
-        };
-        let Some(word) = self
-            .composer
-            .read(cx)
-            .value()
-            .get(range)
-            .map(str::to_lowercase)
-        else {
-            return;
-        };
-        AppSettings::update(cx, |s| {
-            if !s.dictionary.contains(&word) {
-                s.dictionary.push(word);
-            }
-        });
-        self.check_spelling(cx);
-        cx.notify();
-    }
-
-    /// Red wavy lines under the misspelled words, drawn over the composer
-    /// where the textarea last laid them out.
-    fn spelling_underlines(&self) -> impl IntoElement + use<> {
-        let composer = self.composer.clone();
-        let words = self.misspelled.clone();
-        canvas(
-            |_, _, _| {},
-            move |bounds, (), window, cx| {
-                let state = composer.read(cx);
-                let style = UnderlineStyle {
-                    color: Some(palette().danger),
-                    thickness: px(1.),
-                    wavy: true,
-                };
-                window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                    for range in &words {
-                        let Some(word) = state.range_to_bounds(range) else {
-                            continue;
-                        };
-                        // A word wrapped onto two lines comes back as one
-                        // odd box; leave it unmarked.
-                        if word.size.width <= px(0.) || word.size.height > px(30.) {
-                            continue;
-                        }
-                        let baseline = point(word.origin.x, word.bottom() - px(3.));
-                        window.paint_underline(baseline, word.size.width, &style);
-                    }
-                });
-            },
-        )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
     }
 
     fn accept_completion(
@@ -509,88 +366,6 @@ impl ChatView {
                 cx.stop_propagation();
             }
         })
-    }
-
-    pub fn pick_files(&mut self, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: Some("Upload".into()),
-        });
-        cx.spawn(async move |this, cx| match paths.await {
-            Ok(Ok(Some(paths))) => {
-                this.update(cx, |this, cx| this.add_paths(paths, cx)).ok();
-            }
-            Ok(Err(err)) => tracing::warn!("could not open the file picker: {err}"),
-            // Cancelled, or the prompt was dropped.
-            Ok(Ok(None)) | Err(_) => {}
-        })
-        .detach();
-    }
-
-    pub(super) fn add_paths(&mut self, paths: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
-        let read = cx.background_executor().spawn(async move {
-            paths
-                .iter()
-                .filter(|path| path.is_file())
-                .map(|path| {
-                    Upload::from_path(path).map_err(|err| format!("{}: {err}", path.display()))
-                })
-                .collect::<Vec<_>>()
-        });
-        cx.spawn(async move |this, cx| {
-            let results = read.await;
-            this.update(cx, |this, cx| {
-                for result in results {
-                    match result {
-                        Ok(upload) => this.queue_upload(upload, cx),
-                        Err(err) => tracing::warn!("could not read file {err}"),
-                    }
-                }
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    fn queue_upload(&mut self, upload: Upload, cx: &mut Context<Self>) {
-        let premium = self
-            .store(cx)
-            .me
-            .as_ref()
-            .is_some_and(|me| me.premium_type.unwrap_or(0) > 0);
-        if !premium && upload.data.len() as u64 > FREE_UPLOAD_LIMIT {
-            cx.emit(ChatEvent::Notify(
-                format!("{} is larger than 10 MB.", upload.name).into(),
-            ));
-            return;
-        }
-        if self.uploads.len() >= 10 {
-            cx.emit(ChatEvent::Notify("You can attach up to 10 files.".into()));
-            return;
-        }
-        self.uploads.push(upload);
-        cx.notify();
-    }
-
-    /// Images and files on the clipboard become uploads instead of text.
-    fn paste(&mut self, item: &ClipboardItem, cx: &mut Context<Self>) -> bool {
-        let mut handled = false;
-        for entry in item.entries() {
-            match entry {
-                ClipboardEntry::Image(image) => {
-                    self.queue_upload(Upload::from_clipboard_image(image), cx);
-                    handled = true;
-                }
-                ClipboardEntry::ExternalPaths(paths) => {
-                    self.add_paths(paths.paths().to_vec(), cx);
-                    handled = true;
-                }
-                _ => {}
-            }
-        }
-        handled
     }
 
     pub(super) fn start_reply(

@@ -20,10 +20,11 @@ use crate::session::on_tokio;
 use crate::settings::AppSettings;
 use crate::theme::palette;
 use crate::ui::tip;
-use voice_message::{ClipView, render_audio_file, render_voice_message};
 
 pub mod inline_video;
 mod voice_message;
+
+use voice_message::{ClipView, render_audio_file, render_voice_message};
 
 impl ChatView {
     /// How far a clip has played, and whether it's playing or loading.
