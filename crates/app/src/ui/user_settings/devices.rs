@@ -1,22 +1,21 @@
-//! Settings pages about who and what can get into your account: devices
-//! signed in, apps you've authorized, whether your activity shows, and
-//! the language Discord uses with you.
+//! Settings → Devices and Authorized Apps: where you're signed in, and the
+//! apps you've let into your account.
+
+use std::sync::Arc;
 
 use chrono::{DateTime, Local};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde_json::Value;
-use std::sync::Arc;
 
 use super::security::{Request, with_mfa};
 use crate::session::{Session, SessionEvent, on_tokio};
 use crate::theme::palette;
 use crate::ui::{Loading, loaded};
 
-fn row() -> Div {
+pub(super) fn row() -> Div {
     let palette = palette();
     div()
         .py_3()
@@ -270,90 +269,4 @@ impl Render for AuthorizedAppsView {
                 )
             }))
     }
-}
-
-/// Whether the game you're playing shows on your profile.
-pub fn activity_privacy(session: &Entity<Session>, cx: &App) -> AnyElement {
-    let palette = palette();
-    let showing = session.read(cx).store.settings.show_current_game != Some(false);
-    let session = session.clone();
-    row()
-        .child(
-            div()
-                .flex_1()
-                .child(
-                    div()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child("Share your activity status"),
-                )
-                .child(
-                    div().text_sm().text_color(palette.text_muted).child(
-                        "Show the game you're playing, from Rich Presence, on your profile.",
-                    ),
-                ),
-        )
-        .child(
-            Switch::new("share-activity")
-                .checked(showing)
-                .on_click(move |value, _, cx| {
-                    let show = *value;
-                    session.update(cx, |s, cx| s.set_show_current_game(show, cx));
-                }),
-        )
-        .into_any_element()
-}
-
-/// The languages Discord offers, by locale code.
-const LANGUAGES: [(&str, &str); 20] = [
-    ("en-US", "English (US)"),
-    ("en-GB", "English (UK)"),
-    ("de", "Deutsch"),
-    ("es-ES", "Español"),
-    ("es-419", "Español (Latinoamérica)"),
-    ("fr", "Français"),
-    ("it", "Italiano"),
-    ("nl", "Nederlands"),
-    ("pl", "Polski"),
-    ("pt-BR", "Português (Brasil)"),
-    ("ru", "Русский"),
-    ("uk", "Українська"),
-    ("sv-SE", "Svenska"),
-    ("tr", "Türkçe"),
-    ("cs", "Čeština"),
-    ("ro", "Română"),
-    ("ja", "日本語"),
-    ("ko", "한국어"),
-    ("zh-CN", "中文"),
-    ("zh-TW", "繁體中文"),
-];
-
-/// The language Discord uses with you: in emails, Discovery and the
-/// names apps give their commands. CrabCord itself is in English.
-pub fn language(session: &Entity<Session>, cx: &App) -> AnyElement {
-    let palette = palette();
-    let current = session
-        .read(cx)
-        .store
-        .settings
-        .locale
-        .as_deref()
-        .unwrap_or("en-US");
-    div()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .child(div().text_sm().text_color(palette.text_muted).child(
-            "The language Discord uses with you: in emails, Discovery and the names apps give their commands. CrabCord itself stays in English.",
-        ))
-        .child(div().flex().flex_wrap().gap_2().children(LANGUAGES.iter().map(|(code, name)| {
-            let (session, code) = (session.clone(), *code);
-            Button::new(SharedString::from(format!("locale-{code}")))
-                .small()
-                .label(*name)
-                .map(|b| if current == code { b.primary() } else { b.secondary() })
-                .on_click(move |_, _, cx| {
-                    session.update(cx, |s, cx| s.set_locale(code.to_owned(), cx));
-                })
-        })))
-        .into_any_element()
 }

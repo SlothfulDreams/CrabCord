@@ -1,5 +1,5 @@
-//! Changing your email and turning two-factor authentication on or off,
-//! with Discord's "confirm it's you" step when it asks for one.
+//! Changing your password and email, and turning two-factor authentication
+//! on or off, with Discord's "confirm it's you" step when it asks for one.
 
 use std::cell::{Cell, RefCell};
 use std::future::Future;
@@ -850,6 +850,74 @@ impl Render for SecurityKeys {
                     .on_click(|_, _, cx| cx.open_url("https://discord.com/settings/account")),
             )
     }
+}
+
+/// Asks for the current password and a new one twice, then changes it.
+pub fn open_change_password(session: Entity<Session>, window: &mut Window, cx: &mut App) {
+    let field = |placeholder: &'static str, window: &mut Window, cx: &mut App| {
+        cx.new(|cx| {
+            InputState::new(window, cx)
+                .masked(true)
+                .placeholder(placeholder)
+        })
+    };
+    let current = field("Current password", window, cx);
+    let new = field("New password", window, cx);
+    let again = field("Confirm new password", window, cx);
+    current.read(cx).focus_handle(cx).focus(window, cx);
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let palette = palette();
+        let (now, wanted, repeated) = (
+            current.read(cx).value().to_string(),
+            new.read(cx).value().to_string(),
+            again.read(cx).value().to_string(),
+        );
+        let mismatch = !repeated.is_empty() && wanted != repeated;
+        let ready = !now.is_empty() && !wanted.is_empty() && wanted == repeated;
+        let session = session.clone();
+        dialog
+            .w(px(400.))
+            .title("Change Your Password")
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(Input::new(&current))
+                    .child(Input::new(&new))
+                    .child(Input::new(&again))
+                    .when(mismatch, |s| {
+                        s.child(
+                            div()
+                                .text_sm()
+                                .text_color(palette.danger)
+                                .child("The new passwords don't match."),
+                        )
+                    }),
+            )
+            .footer(
+                DialogFooter::new()
+                    .child(
+                        Button::new("password-cancel")
+                            .ghost()
+                            .label("Cancel")
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        Button::new("password-save")
+                            .primary()
+                            .label("Done")
+                            .on_click(move |_, window, cx| {
+                                if !ready {
+                                    return;
+                                }
+                                let (now, wanted) = (now.clone(), wanted.clone());
+                                window.close_dialog(cx);
+                                super::security::change_password(&session, now, wanted, window, cx);
+                            }),
+                    ),
+            )
+    });
 }
 
 #[cfg(test)]
