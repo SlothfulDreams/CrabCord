@@ -737,8 +737,8 @@ impl InlineVideo {
             .flex()
             .items_center()
             .gap_2()
-            .bg(gpui_kit::black().opacity(0.6))
-            .text_color(gpui_kit::white())
+            .bg(black().opacity(0.6))
+            .text_color(white())
             .text_xs()
             // While playing, the bar only shows with the pointer over the
             // video; full screen it always is, so there it shows for a
@@ -931,7 +931,7 @@ impl Render for InlineVideo {
         }
         .w(px(shown.0))
         .h(px(shown.1));
-        let spinner = || Spinner::new().color(gpui_kit::white()).into_any_element();
+        let spinner = || Spinner::new().color(white()).into_any_element();
         let overlay = match &self.state {
             State::Playing if self.buffering => Some(spinner()),
             State::Playing => None,
@@ -967,7 +967,7 @@ impl Render for InlineVideo {
                 }
             })
             .overflow_hidden()
-            .bg(gpui_kit::black())
+            .bg(black())
             .cursor_pointer()
             .flex()
             .items_center()
@@ -987,11 +987,11 @@ impl Render for InlineVideo {
                                 .h(px(48.))
                                 .px_3()
                                 .rounded_full()
-                                .bg(gpui_kit::black().opacity(0.6))
+                                .bg(black().opacity(0.6))
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_color(gpui_kit::white())
+                                .text_color(white())
                                 .child(overlay),
                         ),
                 )

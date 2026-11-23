@@ -139,7 +139,7 @@ impl Runner {
                 (500 * 2u64.pow(failures.min(6))) + rand::random_range(0..1000),
             );
             // Commands sent meanwhile wait for the next connection.
-            let reconnect_at = tokio::time::Instant::now() + delay;
+            let reconnect_at = Instant::now() + delay;
             loop {
                 tokio::select! {
                     () = tokio::time::sleep_until(reconnect_at) => break,

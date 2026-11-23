@@ -191,9 +191,9 @@ impl MediaPicker {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .bg(gpui_kit::black().opacity(0.45))
+                                .bg(black().opacity(0.45))
                                 .font_weight(FontWeight::BOLD)
-                                .text_color(gpui_kit::white())
+                                .text_color(white())
                                 .child(name),
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -261,8 +261,7 @@ impl MediaPicker {
                     .tooltip({
                         let name = sticker.name.clone();
                         move |window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new(name.clone())
-                                .build(window, cx)
+                            component::tooltip::Tooltip::new(name.clone()).build(window, cx)
                         }
                     })
                     .on_click(

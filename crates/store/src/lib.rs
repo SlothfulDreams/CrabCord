@@ -693,7 +693,7 @@ impl Store {
     /// loose guilds, in display order.
     pub fn rail_entries(&self) -> Vec<RailEntry> {
         let mut entries = Vec::new();
-        let mut placed = std::collections::HashSet::new();
+        let mut placed = HashSet::new();
         let folders = &self.settings.guild_folders;
         for id in &self.guild_order {
             if placed.contains(id) {

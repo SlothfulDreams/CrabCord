@@ -420,7 +420,7 @@ impl ServerSettingsView {
         cx: &mut Context<Self>,
         request: impl FnOnce(crabcord_api::Client) -> Fut + Send + 'static,
     ) where
-        Fut: std::future::Future<Output = crabcord_api::Result<()>> + Send + 'static,
+        Fut: Future<Output = crabcord_api::Result<()>> + Send + 'static,
     {
         let client = self.session.read(cx).client.clone();
         let session = self.session.clone();

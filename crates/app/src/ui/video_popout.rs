@@ -36,7 +36,7 @@ pub fn open(session: Entity<Session>, shown: Shown, cx: &mut App) {
         window_decorations: Some(WindowDecorations::Client),
         ..TitleBar::window_options()
     };
-    let opened = gpui_kit::open_window(options, cx, |_, cx| {
+    let opened = open_window(options, cx, |_, cx| {
         cx.new(|cx| VideoPopout {
             _session: cx.observe(&session, |_, _, cx| cx.notify()),
             session,
@@ -90,7 +90,7 @@ impl Render for VideoPopout {
             .size_full()
             .flex()
             .flex_col()
-            .bg(gpui_kit::black())
+            .bg(black())
             .text_color(palette.text)
             .child(
                 TitleBar::new().h(px(32.)).child(
@@ -116,7 +116,7 @@ impl Render for VideoPopout {
                             .into_any_element(),
                         None => div()
                             .text_sm()
-                            .text_color(gpui_kit::white().opacity(0.6))
+                            .text_color(white().opacity(0.6))
                             .child(ended)
                             .into_any_element(),
                     }),

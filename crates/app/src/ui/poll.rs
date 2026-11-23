@@ -217,11 +217,7 @@ fn pick_mark(picked: bool, multiselect: bool) -> Div {
         .items_center()
         .justify_center()
         .when(picked, |s| {
-            s.child(
-                Icon::new(IconName::Check)
-                    .size_3()
-                    .text_color(gpui_kit::white()),
-            )
+            s.child(Icon::new(IconName::Check).size_3().text_color(white()))
         })
 }
 

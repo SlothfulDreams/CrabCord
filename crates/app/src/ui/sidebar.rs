@@ -577,7 +577,7 @@ fn voice_member_row(
                 .border_color(if speaking {
                     palette.online
                 } else {
-                    gpui_kit::transparent_black()
+                    transparent_black()
                 })
                 .child(avatar(url, px(20.), None)),
         )
@@ -610,7 +610,7 @@ fn voice_member_row(
                     .bg(palette.danger)
                     .text_xs()
                     .font_weight(FontWeight::BOLD)
-                    .text_color(gpui_kit::white())
+                    .text_color(white())
                     .child("LIVE"),
             )
         })
@@ -631,7 +631,7 @@ pub fn mention_badge(count: u32) -> Div {
         .justify_center()
         .text_xs()
         .font_weight(FontWeight::BOLD)
-        .text_color(gpui_kit::white())
+        .text_color(white())
         .child(if count > 99 {
             "99+".to_owned()
         } else {

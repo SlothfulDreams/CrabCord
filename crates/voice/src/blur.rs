@@ -31,7 +31,7 @@ impl BackgroundBlur {
     pub fn new() -> Result<Self, VoiceError> {
         let failed = |err: TractError| VoiceError::Capture(format!("background blur: {err}"));
         let bytes = include_bytes!("../models/human_segmentation_pphumanseg.onnx");
-        let model = tract_onnx::onnx()
+        let model = onnx()
             .model_for_read(&mut &bytes[..])
             .and_then(|m| m.with_input_fact(0, f32::fact([1, 3, SIZE, SIZE]).into()))
             .and_then(|m| m.into_optimized())

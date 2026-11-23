@@ -319,7 +319,7 @@ fn render_inlines(
                 .tooltip({
                     let name = format!(":{name}:");
                     move |window, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new(name.clone()).build(window, cx)
+                        component::tooltip::Tooltip::new(name.clone()).build(window, cx)
                     }
                 })
                 .into_any_element(),

@@ -216,7 +216,7 @@ fn rail_button(
                             .justify_center()
                             .text_xs()
                             .font_weight(FontWeight::BOLD)
-                            .text_color(gpui_kit::white())
+                            .text_color(white())
                             .child(if mentions > 99 {
                                 "99+".to_owned()
                             } else {
@@ -321,7 +321,7 @@ impl RailView {
                 })
                 .child(svg().path(crate::assets::LOGO).size(px(28.)).text_color(
                     if selected.is_none() {
-                        gpui_kit::white()
+                        white()
                     } else {
                         palette.text
                     },

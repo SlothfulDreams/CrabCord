@@ -105,7 +105,7 @@ fn guild_invite(
             .items_center()
             .justify_center()
             .bg(palette.accent)
-            .text_color(gpui::white())
+            .text_color(white())
             .child(guild.acronym())
             .into_any_element(),
     };
@@ -133,7 +133,7 @@ fn guild_invite(
         .hover(|s| s.opacity(0.85))
         .text_sm()
         .font_weight(FontWeight::MEDIUM)
-        .text_color(gpui::white());
+        .text_color(white());
     let button = if joined {
         button
             .child("Joined")

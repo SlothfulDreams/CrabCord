@@ -525,7 +525,7 @@ fn render_voice_panel(session: &Entity<Session>, cx: &App) -> Option<impl IntoEl
                                         .text_color(palette.online)
                                         .child(Icon::new(IconName::ShieldCheck).size_3())
                                         .tooltip(move |window, cx| {
-                                            gpui_kit::component::tooltip::Tooltip::new(format!(
+                                            component::tooltip::Tooltip::new(format!(
                                                 "End-to-end encrypted. Verification code: {code}"
                                             ))
                                             .build(window, cx)

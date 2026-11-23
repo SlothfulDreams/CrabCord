@@ -349,9 +349,9 @@ pub fn open_main_window(cx: &mut App) {
         // Matches the desktop entry, which portals look the app up by.
         app_id: Some("io.github.slothfuldreams.crabcord".into()),
         window_decorations: Some(WindowDecorations::Client),
-        ..gpui_kit::component::TitleBar::window_options()
+        ..component::TitleBar::window_options()
     };
-    let opened = gpui_kit::open_window(options, cx, |window, cx| {
+    let opened = open_window(options, cx, |window, cx| {
         cx.new(|cx| CrabCordApp::new(window, cx))
     });
     let (window, app) = match opened {
@@ -365,7 +365,7 @@ pub fn open_main_window(cx: &mut App) {
     window
         .update(cx, |_, window, cx| {
             // On the root so menus, tooltips and dialogs get them too.
-            gpui_kit::base::Root::update(window, cx, |root, _, _| {
+            base::Root::update(window, cx, |root, _, _| {
                 root.text_style().font_fallbacks = Some(crate::theme::font_fallbacks());
             });
             window.on_window_should_close(cx, |_, cx| {
@@ -417,7 +417,7 @@ impl Render for CrabCordApp {
 
 /// A tooltip builder for `.tooltip()`, naming an icon-only button.
 pub fn tip(text: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    move |window, cx| gpui_kit::component::tooltip::Tooltip::new(text).build(window, cx)
+    move |window, cx| component::tooltip::Tooltip::new(text).build(window, cx)
 }
 
 /// The tag after a bot's name ("APP") or Discord's own account
@@ -437,7 +437,7 @@ fn author_tag(user: &crabcord_api::models::User) -> Option<Div> {
             .bg(bg)
             .text_xs()
             .font_weight(FontWeight::BOLD)
-            .text_color(gpui_kit::white())
+            .text_color(white())
             .child(label),
     )
 }
@@ -485,7 +485,7 @@ pub fn confirm_danger(
             .title(title.clone())
             .description(description.clone())
             .ok_text(ok)
-            .ok_variant(gpui_kit::component::button::ButtonVariant::Danger)
+            .ok_variant(component::button::ButtonVariant::Danger)
             .show_cancel(true)
             .on_ok(move |_, _, cx| {
                 on_ok(cx);
@@ -519,7 +519,7 @@ fn forget_account(account: Snowflake) {
 pub fn pick_file(
     prompt: &'static str,
     cx: &mut App,
-) -> impl std::future::Future<Output = Option<(Vec<u8>, String)>> + use<> {
+) -> impl Future<Output = Option<(Vec<u8>, String)>> + use<> {
     let paths = cx.prompt_for_paths(PathPromptOptions {
         files: true,
         directories: false,
@@ -536,9 +536,7 @@ pub fn pick_file(
 
 /// Asks for an image file; resolves to it as a data URI, with the file's
 /// name, or None if none was picked.
-pub fn pick_image(
-    cx: &mut App,
-) -> impl std::future::Future<Output = Option<(String, String)>> + use<> {
+pub fn pick_image(cx: &mut App) -> impl Future<Output = Option<(String, String)>> + use<> {
     let paths = cx.prompt_for_paths(PathPromptOptions {
         files: true,
         directories: false,

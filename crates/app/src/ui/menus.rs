@@ -267,12 +267,11 @@ pub fn guild_menu(session: Entity<Session>) -> MenuFor {
                 .item(
                     PopupMenuItem::new("Server Guide").on_click(move |_, window, cx| {
                         let session = guide.clone();
-                        let open: super::sidebar::SelectChannel =
-                            std::rc::Rc::new(move |channel, _, cx| {
-                                session.update(cx, |_, cx| {
-                                    cx.emit(SessionEvent::OpenChannel(channel));
-                                });
+                        let open: super::sidebar::SelectChannel = Rc::new(move |channel, _, cx| {
+                            session.update(cx, |_, cx| {
+                                cx.emit(SessionEvent::OpenChannel(channel));
                             });
+                        });
                         open_server_guide(guide.clone(), guild_id, open, window, cx);
                     }),
                 );

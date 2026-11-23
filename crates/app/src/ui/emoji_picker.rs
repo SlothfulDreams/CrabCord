@@ -302,8 +302,7 @@ impl Render for EmojiPicker {
                     .tooltip({
                         let title = title.clone();
                         move |window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new(title.clone())
-                                .build(window, cx)
+                            component::tooltip::Tooltip::new(title.clone()).build(window, cx)
                         }
                     })
                     .on_click(move |_, _, _| scroll.scroll_to_item(row, ScrollStrategy::Top)),

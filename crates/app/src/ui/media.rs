@@ -281,10 +281,10 @@ mod tests {
 
 /// Save, copy and open for a picture at `url`, named `filename`.
 pub fn image_menu(
-    menu: gpui_kit::component::menu::PopupMenu,
+    menu: component::menu::PopupMenu,
     url: &str,
     filename: &str,
-) -> gpui_kit::component::menu::PopupMenu {
+) -> component::menu::PopupMenu {
     use gpui_kit::component::menu::PopupMenuItem;
     let (save_url, copy_url, link, open) = (
         url.to_owned(),

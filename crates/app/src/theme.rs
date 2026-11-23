@@ -63,7 +63,7 @@ pub fn font_fallbacks() -> FontFallbacks {
 /// needs it. One font at a time, so text drawn meanwhile waits for one at
 /// most; rarer fonts (bold, italic, monospace) are still matched on demand.
 pub fn prewarm_fonts(cx: &App) {
-    let theme = gpui_kit::component::ActiveTheme::theme(cx);
+    let theme = component::ActiveTheme::theme(cx);
     let font = |family: SharedString, weight| Font {
         family,
         features: FontFeatures::default(),

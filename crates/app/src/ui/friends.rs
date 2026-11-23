@@ -161,14 +161,14 @@ impl FriendsView {
             .when(selected && !is_add, |s| s.bg(palette.selected))
             .when(is_add, |s| {
                 s.bg(if selected {
-                    gpui_kit::transparent_black()
+                    transparent_black()
                 } else {
                     palette.accent
                 })
                 .text_color(if selected {
                     palette.mention_text
                 } else {
-                    gpui_kit::white()
+                    white()
                 })
             })
             .hover(|s| s.bg(palette.hover))

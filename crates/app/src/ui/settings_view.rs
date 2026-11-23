@@ -580,7 +580,7 @@ impl SettingsView {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .text_color(gpui_kit::white())
+                                    .text_color(white())
                                     .child(Icon::new(IconName::Check).size_3()),
                             )
                         }),
@@ -851,7 +851,7 @@ impl SettingsView {
                             .rounded_sm()
                             .bg(palette.accent)
                             .text_sm()
-                            .text_color(gpui_kit::white())
+                            .text_color(white())
                             .child("Press a shortcut… (Esc to cancel)")
                             .into_any_element()
                     } else {

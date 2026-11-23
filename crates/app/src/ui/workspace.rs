@@ -1226,7 +1226,7 @@ impl Render for Workspace {
                     .justify_center()
                     .items_start()
                     .pt(px(120.))
-                    .bg(gpui_kit::black().opacity(0.4))
+                    .bg(black().opacity(0.4))
                     .child(switcher.clone()),
             )
             .with_priority(2)
@@ -1357,7 +1357,7 @@ impl Render for Workspace {
                         .gap_2()
                         .bg(palette.accent)
                         .text_xs()
-                        .text_color(gpui_kit::white())
+                        .text_color(white())
                         .child("Streamer Mode is on.")
                         .child(
                             div()
@@ -1382,7 +1382,7 @@ impl Render for Workspace {
                         .justify_center()
                         .bg(palette.idle)
                         .text_xs()
-                        .text_color(gpui_kit::black())
+                        .text_color(black())
                         .child("Connection lost. Reconnecting…"),
                 )
             })
@@ -1478,7 +1478,7 @@ fn open_activity_authorize(
         .iter()
         .map(|s| format!("• {}", scope_description(s)))
         .collect();
-    let answered = std::rc::Rc::new(std::cell::Cell::new(false));
+    let answered = Rc::new(std::cell::Cell::new(false));
     window.open_alert_dialog(cx, move |dialog, _, _| {
         let (approve, decline) = (session.clone(), session.clone());
         let (nonce_ok, args_ok) = (nonce.clone(), args.clone());

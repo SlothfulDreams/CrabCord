@@ -94,7 +94,7 @@ pub fn render_call_stage(
             .border_color(if speaking {
                 palette.online
             } else {
-                gpui_kit::transparent_black()
+                transparent_black()
             })
             .child(content)
             .child(
@@ -105,9 +105,9 @@ pub fn render_call_stage(
                     .px_2()
                     .py_0p5()
                     .rounded_md()
-                    .bg(gpui_kit::black().opacity(0.6))
+                    .bg(black().opacity(0.6))
                     .text_xs()
-                    .text_color(gpui_kit::white())
+                    .text_color(white())
                     .child(name),
             )
             .when(is_live, |s| {
@@ -121,7 +121,7 @@ pub fn render_call_stage(
                         .bg(palette.danger)
                         .text_xs()
                         .font_weight(FontWeight::BOLD)
-                        .text_color(gpui_kit::white())
+                        .text_color(white())
                         .child("LIVE"),
                 )
             })
@@ -134,8 +134,8 @@ pub fn render_call_stage(
                         .left_2()
                         .p_1()
                         .rounded_md()
-                        .bg(gpui_kit::black().opacity(0.6))
-                        .text_color(gpui_kit::white())
+                        .bg(black().opacity(0.6))
+                        .text_color(white())
                         .cursor_pointer()
                         .tooltip(super::tip("Pop Out"))
                         .child(Icon::new(IconName::ExternalLink).size_4())
@@ -191,7 +191,7 @@ pub fn render_call_stage(
                         .h(px(405.))
                         .rounded_lg()
                         .overflow_hidden()
-                        .bg(gpui_kit::black())
+                        .bg(black())
                         .flex()
                         .items_center()
                         .justify_center()
@@ -202,7 +202,7 @@ pub fn render_call_stage(
                                 .into_any_element(),
                             None => div()
                                 .text_sm()
-                                .text_color(gpui_kit::white().opacity(0.6))
+                                .text_color(white().opacity(0.6))
                                 .child("Connecting to the stream…")
                                 .into_any_element(),
                         }),
@@ -212,7 +212,7 @@ pub fn render_call_stage(
                         .flex()
                         .items_center()
                         .gap_3()
-                        .child(div().text_sm().text_color(gpui_kit::white()).child(title))
+                        .child(div().text_sm().text_color(white()).child(title))
                         .child(
                             Button::new("pop-out-stream")
                                 .small()
@@ -253,7 +253,7 @@ pub fn render_call_stage(
         div()
             .flex_none()
             .p_4()
-            .bg(gpui_kit::black().opacity(0.85))
+            .bg(black().opacity(0.85))
             .flex()
             .flex_wrap()
             .justify_center()
@@ -388,7 +388,7 @@ fn render_stage(session: &Entity<Session>, channel: Snowflake, cx: &App) -> AnyE
             .pt_2()
             .text_xs()
             .font_weight(FontWeight::BOLD)
-            .text_color(gpui_kit::white().opacity(0.6))
+            .text_color(white().opacity(0.6))
             .child(title)
     };
 
@@ -411,14 +411,14 @@ fn render_stage(session: &Entity<Session>, channel: Snowflake, cx: &App) -> AnyE
                     .border_color(if speaking {
                         palette.online
                     } else {
-                        gpui_kit::transparent_black()
+                        transparent_black()
                     })
                     .child(face(user, 64.)),
             )
             .child(
                 div()
                     .text_sm()
-                    .text_color(gpui_kit::white())
+                    .text_color(white())
                     .truncate()
                     .child(name(user)),
             )
@@ -442,7 +442,7 @@ fn render_stage(session: &Entity<Session>, channel: Snowflake, cx: &App) -> AnyE
                 div()
                     .flex_1()
                     .text_sm()
-                    .text_color(gpui_kit::white())
+                    .text_color(white())
                     .child(name(user)),
             )
             .when(moderator, |s| {
@@ -488,7 +488,7 @@ fn render_stage(session: &Entity<Session>, channel: Snowflake, cx: &App) -> AnyE
             .items_center()
             .gap_2()
             .text_sm()
-            .text_color(gpui_kit::white())
+            .text_color(white())
             .child("You've been invited to speak.")
             .child(act("stage-accept".into(), "Accept", StageAction::Speak).primary())
             .child(act("stage-decline".into(), "Decline", StageAction::Listen))
@@ -516,7 +516,7 @@ fn render_stage(session: &Entity<Session>, channel: Snowflake, cx: &App) -> AnyE
     div()
         .flex_none()
         .p_4()
-        .bg(gpui_kit::black().opacity(0.85))
+        .bg(black().opacity(0.85))
         .flex()
         .flex_col()
         .gap_3()
@@ -530,7 +530,7 @@ fn render_stage(session: &Entity<Session>, channel: Snowflake, cx: &App) -> AnyE
                         .flex_1()
                         .text_lg()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(gpui_kit::white())
+                        .text_color(white())
                         .child(topic.unwrap_or_else(|| "No stage running".to_owned())),
                 )
                 .children(host),

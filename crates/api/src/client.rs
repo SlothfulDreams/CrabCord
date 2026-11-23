@@ -259,7 +259,7 @@ impl Client {
     /// How the profile effect sold as `sku` is drawn.
     pub async fn profile_effect(&self, sku: Snowflake) -> Result<Option<ProfileEffect>> {
         let product: serde_json::Value = self.get(&format!("/collectibles-products/{sku}")).await?;
-        Ok(crate::models::profile_effect_in(&product))
+        Ok(profile_effect_in(&product))
     }
 
     pub async fn user_profile(
@@ -347,7 +347,7 @@ impl Client {
         let body: serde_json::Value = self
             .get(&format!(
                 "/gifs/trending?locale={}&media_format={GIF_FORMAT}",
-                encode_path(&crate::properties::system_locale())
+                encode_path(&properties::system_locale())
             ))
             .await?;
         Ok(serde_json::from_value(body["categories"].clone()).unwrap_or_default())
@@ -358,7 +358,7 @@ impl Client {
         self.get(&format!(
             "/gifs/search?q={}&media_format={GIF_FORMAT}&locale={}&limit=50",
             encode_path(query),
-            encode_path(&crate::properties::system_locale())
+            encode_path(&properties::system_locale())
         ))
         .await
     }
@@ -367,7 +367,7 @@ impl Client {
     pub async fn trending_gifs(&self) -> Result<Vec<Gif>> {
         self.get(&format!(
             "/gifs/trending-gifs?media_format={GIF_FORMAT}&locale={}&limit=50",
-            encode_path(&crate::properties::system_locale())
+            encode_path(&properties::system_locale())
         ))
         .await
     }
@@ -584,7 +584,7 @@ impl Client {
     pub async fn set_overwrite(
         &self,
         channel: Snowflake,
-        overwrite: &crate::models::PermissionOverwrite,
+        overwrite: &PermissionOverwrite,
     ) -> Result<()> {
         self.send_json_discard(
             Method::PUT,
@@ -1377,16 +1377,12 @@ impl Client {
     }
 
     /// Discord's built-in soundboard sounds.
-    pub async fn default_sounds(&self) -> Result<Vec<crate::models::SoundboardSound>> {
+    pub async fn default_sounds(&self) -> Result<Vec<SoundboardSound>> {
         self.get("/soundboard-default-sounds").await
     }
 
     /// Plays `sound` to everyone in the call in `channel`.
-    pub async fn send_sound(
-        &self,
-        channel: Snowflake,
-        sound: &crate::models::SoundboardSound,
-    ) -> Result<()> {
+    pub async fn send_sound(&self, channel: Snowflake, sound: &SoundboardSound) -> Result<()> {
         let mut body = serde_json::json!({
             "sound_id": sound.sound_id.to_string(),
             "emoji_id": sound.emoji_id.map(|e| e.to_string()),
@@ -1754,7 +1750,7 @@ impl Client {
 
     /// Creates a role named "new role" with no colour and no permissions,
     /// as Discord's "Create Role" does.
-    pub async fn create_role(&self, guild: Snowflake) -> Result<crate::models::Role> {
+    pub async fn create_role(&self, guild: Snowflake) -> Result<Role> {
         self.send_json(
             Method::POST,
             &format!("/guilds/{guild}/roles"),
@@ -1804,13 +1800,13 @@ impl Client {
             .await
     }
 
-    pub async fn guild_invites(&self, guild: Snowflake) -> Result<Vec<crate::models::Invite>> {
+    pub async fn guild_invites(&self, guild: Snowflake) -> Result<Vec<Invite>> {
         self.get(&format!("/guilds/{guild}/invites")).await
     }
 
     /// An invite to `channel` lasting a week with unlimited uses, the
     /// "Invite People" default.
-    pub async fn create_invite(&self, channel: Snowflake) -> Result<crate::models::Invite> {
+    pub async fn create_invite(&self, channel: Snowflake) -> Result<Invite> {
         const WEEK: u32 = 7 * 24 * 60 * 60;
         self.send_json(
             Method::POST,
@@ -1825,7 +1821,7 @@ impl Client {
             .await
     }
 
-    pub async fn guild_bans(&self, guild: Snowflake) -> Result<Vec<crate::models::GuildBan>> {
+    pub async fn guild_bans(&self, guild: Snowflake) -> Result<Vec<GuildBan>> {
         self.get(&format!("/guilds/{guild}/bans?limit=1000")).await
     }
 
@@ -2246,7 +2242,7 @@ impl CreateMessage {
         Self {
             content: String::new(),
             nonce: Some(Snowflake::nonce().to_string()),
-            flags: crate::models::Message::FLAG_IS_VOICE_MESSAGE,
+            flags: Message::FLAG_IS_VOICE_MESSAGE,
             attachments: vec![AttachmentMeta {
                 id: 0,
                 filename: filename.clone(),

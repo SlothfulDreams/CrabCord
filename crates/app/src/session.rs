@@ -58,7 +58,7 @@ enum Jump {
 
 /// A nonce for an interaction: a snowflake for now, as the web client uses.
 fn interaction_nonce() -> Snowflake {
-    Snowflake::from_timestamp_ms(chrono::Utc::now().timestamp_millis().max(0) as u64)
+    Snowflake::from_timestamp_ms(Utc::now().timestamp_millis().max(0) as u64)
 }
 
 /// Moves your poll votes on `message` from the `from` answers to `to`.
@@ -848,7 +848,7 @@ impl Session {
             channel_id: channel,
             author: me,
             content: request.content.clone(),
-            timestamp: chrono::Utc::now(),
+            timestamp: Utc::now(),
             ..Default::default()
         };
         self.store
@@ -1167,7 +1167,7 @@ impl Session {
         channel: Snowflake,
         text: &str,
         cx: &mut Context<Self>,
-    ) -> anyhow::Result<bool> {
+    ) -> Result<bool> {
         let commands = self.commands(channel, cx);
         let Some((entry, args)) = crabcord_api::commands::resolve(&commands, text) else {
             // It may name a command that hasn't loaded yet; don't post it.
@@ -1843,7 +1843,7 @@ impl Session {
         let Some(guild) = self.store.channels.get(&channel).and_then(|c| c.guild_id) else {
             return;
         };
-        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let now = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         let channel_id = channel.to_string();
         let (user, body) = match action {
             StageAction::RequestToSpeak => (
@@ -2236,7 +2236,7 @@ impl Session {
                 seconds,
             } => {
                 let until = (seconds > 0)
-                    .then(|| chrono::Utc::now() + chrono::Duration::seconds(i64::from(seconds)));
+                    .then(|| Utc::now() + chrono::Duration::seconds(i64::from(seconds)));
                 self.fire(cx, |client| async move {
                     client.timeout_member(guild, user, until).await
                 });
@@ -2914,11 +2914,7 @@ impl Session {
         self.fire(cx, |client| async move { client.ring(channel).await });
     }
 
-    pub fn set_video(
-        &mut self,
-        source: Option<crabcord_voice::VideoSource>,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn set_video(&mut self, source: Option<VideoSource>, cx: &mut Context<Self>) {
         let Some(call) = self.voice.as_mut() else {
             return;
         };
@@ -3004,7 +3000,7 @@ impl Session {
             self.voice_settings
                 .control
                 .suppressed
-                .store(state.suppress, std::sync::atomic::Ordering::Relaxed);
+                .store(state.suppress, Ordering::Relaxed);
         }
         match event {
             Event::VoiceStateUpdate(state) if state.user_id == me => match state.channel_id {

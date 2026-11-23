@@ -492,14 +492,11 @@ fn qr_code(data: &str, side: Pixels) -> Option<impl IntoElement + use<>> {
             move |bounds, (), window, _| {
                 // A quiet zone of two modules all round.
                 let module = bounds.size.width / (width + 4) as f32;
-                window.paint_quad(fill(bounds, gpui_kit::white()));
+                window.paint_quad(fill(bounds, white()));
                 for (index, _) in dark.iter().enumerate().filter(|(_, d)| **d) {
                     let (x, y) = ((index % width + 2) as f32, (index / width + 2) as f32);
                     let origin = bounds.origin + point(module * x, module * y);
-                    window.paint_quad(fill(
-                        Bounds::new(origin, size(module, module)),
-                        gpui_kit::black(),
-                    ));
+                    window.paint_quad(fill(Bounds::new(origin, size(module, module)), black()));
                 }
             },
         )

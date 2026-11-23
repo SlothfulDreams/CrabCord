@@ -978,7 +978,7 @@ fn new_messages_divider() -> impl IntoElement {
                 .bg(palette.danger)
                 .text_size(px(10.))
                 .font_weight(FontWeight::BOLD)
-                .text_color(gpui_kit::white())
+                .text_color(white())
                 .child("NEW"),
         )
 }
@@ -1282,8 +1282,7 @@ impl ChatView {
                         .text_xs()
                         .text_color(palette.text_faint)
                         .tooltip(move |window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new(full.clone())
-                                .build(window, cx)
+                            component::tooltip::Tooltip::new(full.clone()).build(window, cx)
                         })
                         .child(format_timestamp(message.timestamp))
                 })
@@ -1323,7 +1322,7 @@ impl ChatView {
                 .w(px(width as f32))
                 .h(px(height as f32))
                 .rounded_md()
-                .bg(gpui_kit::black())
+                .bg(black())
                 .into_any_element();
         }
         let Some(poster) = video_poster(attachment) else {
@@ -1675,7 +1674,7 @@ impl ChatView {
                         (_, name) => name.unwrap_or_default(),
                     };
                     move |window, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new(name.clone()).build(window, cx)
+                        component::tooltip::Tooltip::new(name.clone()).build(window, cx)
                     }
                 })
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -2955,7 +2954,7 @@ pub(super) fn image_tile(
         })
         .when_some(alt, |s, alt| {
             s.tooltip(move |window, cx| {
-                gpui_kit::component::tooltip::Tooltip::new(alt.clone()).build(window, cx)
+                component::tooltip::Tooltip::new(alt.clone()).build(window, cx)
             })
         })
         .context_menu(move |menu, _, _| super::media::image_menu(menu, &menu_url, &filename))
@@ -2999,11 +2998,11 @@ fn video_poster(attachment: &Attachment) -> Option<Div> {
                         div()
                             .size(px(48.))
                             .rounded_full()
-                            .bg(gpui_kit::black().opacity(0.6))
+                            .bg(black().opacity(0.6))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_color(gpui_kit::white())
+                            .text_color(white())
                             .child(Icon::new(IconName::Play).size_6()),
                     ),
             ),

@@ -65,7 +65,7 @@ pub fn render_voice_message(
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_color(gpui_kit::white())
+                .text_color(white())
                 .when(view.loading, |s| s.opacity(0.6))
                 .child(
                     Icon::new(if view.playing {
@@ -180,7 +180,7 @@ pub fn render_audio_file(
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_color(gpui_kit::white())
+                        .text_color(white())
                         .when(view.loading, |s| s.opacity(0.6))
                         .child(
                             Icon::new(if view.playing {
