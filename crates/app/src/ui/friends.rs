@@ -8,7 +8,7 @@ use crabcord_api::models::{RelationshipType, Status};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _};
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -18,6 +18,7 @@ use super::members::activity_text;
 use super::tip;
 use crate::session::{RelationshipAction, Session};
 use crate::theme::palette;
+use crate::ui::menus::menu_item;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -261,7 +262,7 @@ impl FriendsView {
                                     let (remove, block, name) =
                                         (this.clone(), this.clone(), name.clone());
                                     let block_name = name.clone();
-                                    menu.item(PopupMenuItem::new("Remove Friend").on_click(
+                                    menu.item(menu_item("Remove Friend").on_click(
                                         move |_, window, cx| {
                                             let name = name.clone();
                                             remove
@@ -282,27 +283,25 @@ impl FriendsView {
                                         },
                                     ))
                                     .item(
-                                        PopupMenuItem::new("Block").on_click(
-                                            move |_, window, cx| {
-                                                let name = block_name.clone();
-                                                block
-                                                    .update(cx, |this, cx| {
-                                                        this.confirm(
-                                                            format!("Block '{name}'"),
-                                                            format!(
-                                                                "You won't see {name}'s messages, \
+                                        menu_item("Block").on_click(move |_, window, cx| {
+                                            let name = block_name.clone();
+                                            block
+                                                .update(cx, |this, cx| {
+                                                    this.confirm(
+                                                        format!("Block '{name}'"),
+                                                        format!(
+                                                            "You won't see {name}'s messages, \
                                                              and blocking removes them from \
                                                              your friends."
-                                                            ),
-                                                            "Block",
-                                                            RelationshipAction::Block(user),
-                                                            window,
-                                                            cx,
-                                                        );
-                                                    })
-                                                    .ok();
-                                            },
-                                        ),
+                                                        ),
+                                                        "Block",
+                                                        RelationshipAction::Block(user),
+                                                        window,
+                                                        cx,
+                                                    );
+                                                })
+                                                .ok();
+                                        }),
                                     )
                                 }
                             }),

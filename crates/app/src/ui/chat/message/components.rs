@@ -12,7 +12,7 @@ use crabcord_api::interactions::ComponentUse;
 use crabcord_api::{Snowflake, cdn};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu};
 use gpui_kit::component::{Disableable as _, Icon};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -21,6 +21,7 @@ use serde_json::Value;
 use crate::session::Session;
 use crate::theme::{hex, palette};
 use crate::ui::markdown::{LinkTarget, MarkdownContext, render_markdown};
+use crate::ui::menus::menu_item;
 
 /// Lets a chat's components be used. Forwarded copies and the pins and
 /// search panels draw them without it, inert.
@@ -513,7 +514,7 @@ fn select_menu(
     };
     for option in options {
         let value = option.value.clone();
-        let item = PopupMenuItem::new(option.label.clone()).checked(picked.contains(&value));
+        let item = menu_item(option.label.clone()).checked(picked.contains(&value));
         let item = if max == 1 {
             let send = send.clone();
             item.on_click(move |_, _, cx| send(vec![value.clone()], cx))
@@ -537,7 +538,7 @@ fn select_menu(
         let values = picked.to_vec();
         let ready = values.len() >= min;
         menu = menu.separator().item(
-            PopupMenuItem::new("Submit")
+            menu_item("Submit")
                 .disabled(!ready)
                 .on_click(move |_, _, cx| send(values.clone(), cx)),
         );

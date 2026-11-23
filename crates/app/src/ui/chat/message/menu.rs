@@ -2,6 +2,7 @@
 
 use crabcord_api::models::{ChannelType, Message};
 use crabcord_api::{Permissions, Snowflake};
+use gpui_kit::assets::IconName;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
@@ -10,10 +11,14 @@ use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use crate::session::Session;
 use crate::settings::AppSettings;
 use crate::ui::chat::composer::PickerTarget;
 use crate::ui::chat::{ChatEvent, ChatView};
-use crate::ui::menus::copy_item;
+use crate::ui::menus::{copy_icon_item, danger_menu_item, icon_menu_item};
+
+/// What a message menu entry does to the session.
+type SessionAction = Box<dyn Fn(&mut Session, &mut Context<Session>)>;
 
 impl ChatView {
     /// Builds the right-click menu for a message.
@@ -25,6 +30,7 @@ impl ChatView {
     ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
         let this = cx.weak_entity();
         move |menu, _, cx| {
+            let menu = menu.min_w(px(220.));
             let Some(view) = this.upgrade() else {
                 return menu;
             };
@@ -52,26 +58,57 @@ impl ChatView {
 
             let action =
                 |label: &'static str,
+                 icon: IconName,
                  f: fn(&mut Self, &mut Window, &mut Context<Self>, Snowflake)| {
                     let this = this.clone();
-                    PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                    icon_menu_item(label, icon).on_click(move |_, window, cx| {
                         this.update(cx, |view, cx| f(view, window, cx, id)).ok();
                     })
                 };
+            let session_action = |item: PopupMenuItem, f: SessionAction| {
+                let this = this.clone();
+                item.on_click(move |_, _, cx| {
+                    this.update(cx, |view, cx| view.session.update(cx, |s, cx| f(s, cx)))
+                        .ok();
+                })
+            };
+            // In Discord's order: reacting, then answering, then the rest,
+            // with the destructive actions last and in red.
             let mut menu = menu
-                .item(action("Add Reaction", |view, window, cx, id| {
-                    view.open_picker(PickerTarget::React(id), window, cx);
-                }))
-                .item(action("Add Super Reaction", |view, window, cx, id| {
-                    view.open_picker(PickerTarget::SuperReact(id), window, cx);
-                }))
-                .item(action("Reply", |view, window, cx, id| {
+                .item(action(
+                    "Add Reaction",
+                    IconName::FaceSlightlySmilingPlus,
+                    |view, window, cx, id| view.open_picker(PickerTarget::React(id), window, cx),
+                ))
+                .item(action(
+                    "Add Super Reaction",
+                    IconName::Sparkles,
+                    |view, window, cx, id| {
+                        view.open_picker(PickerTarget::SuperReact(id), window, cx);
+                    },
+                ))
+                .separator();
+            if editable {
+                menu = menu.item(action(
+                    "Edit Message",
+                    IconName::Pencil,
+                    |view, window, cx, id| {
+                        view.start_edit(id, window, cx);
+                    },
+                ));
+            }
+            menu = menu
+                .item(action("Reply", IconName::Reply, |view, window, cx, id| {
                     view.start_reply(id, window, cx);
                 }))
-                .item(action("Forward", |view, window, cx, id| {
-                    let (session, channel) = (view.session.clone(), view.channel);
-                    super::forward::open_forward(session, channel, id, window, cx);
-                }));
+                .item(action(
+                    "Forward",
+                    IconName::Forward,
+                    |view, window, cx, id| {
+                        let (session, channel) = (view.session.clone(), view.channel);
+                        super::forward::open_forward(session, channel, id, window, cx);
+                    },
+                ));
             let threads_allowed = permissions.contains(Permissions::CREATE_PUBLIC_THREADS)
                 && store.channels.get(&channel).is_some_and(|c| {
                     matches!(
@@ -80,15 +117,15 @@ impl ChatView {
                     )
                 });
             if threads_allowed && message.thread.is_none() {
-                menu = menu.item(action("Create Thread", |view, window, cx, id| {
-                    view.open_create_thread(id, window, cx);
-                }));
+                menu = menu.item(action(
+                    "Create Thread",
+                    IconName::MessageSquareText,
+                    |view, window, cx, id| view.open_create_thread(id, window, cx),
+                ));
             }
-            if editable {
-                menu = menu.item(action("Edit Message", |view, window, cx, id| {
-                    view.start_edit(id, window, cx);
-                }));
-            }
+            menu =
+                menu.separator()
+                    .item(copy_icon_item("Copy Text", IconName::Copy, content.clone()));
             let announcement = store
                 .channels
                 .get(&channel)
@@ -97,7 +134,7 @@ impl ChatView {
             let may_publish = (own && permissions.contains(Permissions::SEND_MESSAGES))
                 || permissions.contains(Permissions::MANAGE_MESSAGES);
             if announcement && !published && message.kind.is_regular() && may_publish {
-                menu = menu.item(action("Publish", |view, _, cx, id| {
+                menu = menu.item(action("Publish", IconName::Megaphone, |view, _, cx, id| {
                     let channel = view.channel;
                     view.session.update(cx, |s, cx| s.publish(channel, id, cx));
                 }));
@@ -108,72 +145,86 @@ impl ChatView {
                 } else {
                     "Pin Message"
                 };
-                let this = this.clone();
-                menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
-                    this.update(cx, |view, cx| {
-                        view.session
-                            .update(cx, |s, cx| s.set_pinned(channel, id, !pinned, cx));
-                    })
-                    .ok();
-                }));
+                menu = menu.item(session_action(
+                    icon_menu_item(label, IconName::Pin),
+                    Box::new(move |s, cx| s.set_pinned(channel, id, !pinned, cx)),
+                ));
             }
             let saved = store.saved_messages.contains(&id);
-            let this_saved = this.clone();
-            menu = menu.item(
-                PopupMenuItem::new(if saved {
-                    "Remove from Saved"
-                } else {
-                    "Save Message"
-                })
-                .on_click(move |_, _, cx| {
-                    this_saved
-                        .update(cx, |view, cx| {
-                            view.session
-                                .update(cx, |s, cx| s.set_saved(channel, id, !saved, cx));
-                        })
-                        .ok();
-                }),
-            );
             menu = menu
-                .item(action("Mark Unread", |view, _, cx, id| {
-                    let channel = view.channel;
-                    view.session
-                        .update(cx, |s, cx| s.mark_unread(channel, id, cx));
-                }))
+                .item(session_action(
+                    icon_menu_item(
+                        if saved {
+                            "Remove Bookmark"
+                        } else {
+                            "Bookmark Message"
+                        },
+                        IconName::Bookmark,
+                    ),
+                    Box::new(move |s, cx| s.set_saved(channel, id, !saved, cx)),
+                ))
+                .item(session_action(
+                    icon_menu_item("Mark Unread", IconName::MailOpen),
+                    Box::new(move |s, cx| s.mark_unread(channel, id, cx)),
+                ))
+                .item(copy_icon_item("Copy Message Link", IconName::Link, link))
                 .item({
                     let spoken = crate::tts::utterance(
                         &store.display_name(guild, message.author.id),
                         &content,
                     );
-                    PopupMenuItem::new("Speak Message").on_click(move |_, window, cx| {
-                        if crate::tts::available() {
-                            crate::tts::speak(&spoken);
-                        } else {
-                            window.push_notification(crate::tts::MISSING, cx);
-                        }
-                    })
-                })
-                .separator()
-                .item(copy_item("Copy Text", content))
-                .item(copy_item("Copy Message Link", link));
+                    icon_menu_item("Speak Message", IconName::Volume2).on_click(
+                        move |_, window, cx| {
+                            if crate::tts::available() {
+                                crate::tts::speak(&spoken);
+                            } else {
+                                window.push_notification(crate::tts::MISSING, cx);
+                            }
+                        },
+                    )
+                });
             if developer {
-                menu = menu.item(copy_item("Copy Message ID", id.to_string()));
+                menu = menu.item(copy_icon_item(
+                    "Copy Message ID",
+                    IconName::Copy,
+                    id.to_string(),
+                ));
+            }
+            if !own || can_delete {
+                menu = menu.separator();
             }
             if !own {
-                menu = menu.item(action("Report Message", |view, window, cx, id| {
-                    let reported = crate::ui::dialogs::report::Reported::Message {
-                        channel: view.channel,
-                        message: id,
-                    };
-                    crate::ui::dialogs::report::open(view.session.clone(), reported, window, cx);
-                }));
+                let this = this.clone();
+                menu = menu.item(
+                    danger_menu_item("Report Message", Some(IconName::Flag)).on_click(
+                        move |_, window, cx| {
+                            this.update(cx, |view, cx| {
+                                let reported = crate::ui::dialogs::report::Reported::Message {
+                                    channel: view.channel,
+                                    message: id,
+                                };
+                                crate::ui::dialogs::report::open(
+                                    view.session.clone(),
+                                    reported,
+                                    window,
+                                    cx,
+                                );
+                            })
+                            .ok();
+                        },
+                    ),
+                );
             }
             if can_delete {
-                menu = menu
-                    .separator()
-                    .item(action("Delete Message", |view, window, cx, id| {
-                        view.confirm_delete(id, window, cx);
-                    }));
+                let this = this.clone();
+                menu = menu.item(
+                    danger_menu_item("Delete Message", Some(IconName::Trash)).on_click(
+                        move |_, window, cx| {
+                            this.update(cx, |view, cx| view.confirm_delete(id, window, cx))
+                                .ok();
+                        },
+                    ),
+                );
             }
             menu
         }

@@ -10,6 +10,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::session::{ModerationAction, Session};
+use crate::ui::menus::menu_item;
 
 fn display_name(session: &Entity<Session>, guild: Snowflake, user: Snowflake, cx: &App) -> String {
     session.read(cx).store.display_name(Some(guild), user)
@@ -35,7 +36,7 @@ fn confirm(
 }
 
 pub fn kick_item(session: Entity<Session>, guild: Snowflake, user: Snowflake) -> PopupMenuItem {
-    PopupMenuItem::new("Kick").on_click(move |_, window, cx| {
+    menu_item("Kick").on_click(move |_, window, cx| {
         let name = display_name(&session, guild, user, cx);
         confirm(
             session.clone(),
@@ -50,7 +51,7 @@ pub fn kick_item(session: Entity<Session>, guild: Snowflake, user: Snowflake) ->
 }
 
 pub fn ban_item(session: Entity<Session>, guild: Snowflake, user: Snowflake) -> PopupMenuItem {
-    PopupMenuItem::new("Ban").on_click(move |_, window, cx| {
+    menu_item("Ban").on_click(move |_, window, cx| {
         let name = display_name(&session, guild, user, cx);
         confirm(
             session.clone(),
@@ -69,7 +70,7 @@ pub fn ban_item(session: Entity<Session>, guild: Snowflake, user: Snowflake) -> 
 }
 
 pub fn timeout_item(session: Entity<Session>, guild: Snowflake, user: Snowflake) -> PopupMenuItem {
-    PopupMenuItem::new("Timeout").on_click(move |_, window, cx| {
+    menu_item("Timeout").on_click(move |_, window, cx| {
         let name = display_name(&session, guild, user, cx);
         let session = session.clone();
         window.open_dialog(cx, move |dialog, _, _| {
@@ -123,7 +124,7 @@ pub fn nickname_item(
     } else {
         "Change Nickname"
     };
-    PopupMenuItem::new(label).on_click(move |_, window, cx| {
+    menu_item(label).on_click(move |_, window, cx| {
         open_nickname(session.clone(), guild, user, yours, window, cx);
     })
 }

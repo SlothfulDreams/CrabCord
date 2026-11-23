@@ -17,7 +17,6 @@ use crate::ui::forum::{ForumEvent, ForumView};
 use crate::ui::friends::{FriendsEvent, FriendsView};
 use crate::ui::members::MemberSource;
 use crate::ui::panel::{PanelKind, parse_search};
-use crate::ui::profile::open_profile;
 use crate::ui::sidebar::SidebarSelection;
 use crate::ui::switcher::{QuickSwitcher, SwitcherEvent, Target as SwitcherTarget};
 use crabcord_api::SearchScope;
@@ -242,9 +241,7 @@ impl Workspace {
                 window,
                 |this, _, event: &FriendsEvent, window, cx| match event {
                     FriendsEvent::OpenDm(user) => this.open_dm(*user, window, cx),
-                    FriendsEvent::OpenProfile(user) => {
-                        open_profile(this.session.clone(), *user, None, window, cx);
-                    }
+                    FriendsEvent::OpenProfile(user) => this.show_profile(*user, None, window, cx),
                 },
             ));
             self.friends = Some(friends);
@@ -383,9 +380,7 @@ impl Workspace {
                 ChatEvent::Jump { channel, message } => {
                     this.jump_to_message(*channel, *message, window, cx);
                 }
-                ChatEvent::OpenProfile(user) => {
-                    open_profile(this.session.clone(), *user, guild, window, cx);
-                }
+                ChatEvent::OpenProfile(user) => this.show_profile(*user, guild, window, cx),
                 ChatEvent::Notify(message) => {
                     window.push_notification(message.clone(), cx);
                 }

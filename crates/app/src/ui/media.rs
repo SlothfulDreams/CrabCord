@@ -18,6 +18,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::image_cache::SharedImageCache;
+use crate::ui::menus::menu_item;
 
 /// The most frames per second an animation is redrawn at.
 const MAX_FPS: u32 = 15;
@@ -287,7 +288,6 @@ pub fn image_menu(
     url: &str,
     filename: &str,
 ) -> component::menu::PopupMenu {
-    use gpui_kit::component::menu::PopupMenuItem;
     let (save_url, copy_url, link, open) = (
         url.to_owned(),
         url.to_owned(),
@@ -295,15 +295,15 @@ pub fn image_menu(
         url.to_owned(),
     );
     let filename = filename.to_owned();
-    menu.item(PopupMenuItem::new("Save Image").on_click(move |_, _, cx| {
+    menu.item(menu_item("Save Image").on_click(move |_, _, cx| {
         save_image(save_url.clone(), filename.clone(), cx);
     }))
-    .item(PopupMenuItem::new("Copy Image").on_click(move |_, _, cx| {
+    .item(menu_item("Copy Image").on_click(move |_, _, cx| {
         copy_image(copy_url.clone(), cx);
     }))
     .separator()
     .item(super::menus::copy_item("Copy Link", link))
-    .item(PopupMenuItem::new("Open Link").on_click(move |_, _, cx| cx.open_url(&open)))
+    .item(menu_item("Open Link").on_click(move |_, _, cx| cx.open_url(&open)))
 }
 
 /// Downloads a picture and asks where to keep it.

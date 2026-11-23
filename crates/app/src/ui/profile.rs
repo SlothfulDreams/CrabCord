@@ -18,8 +18,23 @@ use super::markdown::{LinkTarget, MarkdownContext, render_markdown};
 use crate::session::{Session, SessionEvent, on_tokio};
 use crate::theme::{hex, palette};
 
+mod popout;
+
 /// How wide the profile card is drawn.
 const CARD_WIDTH: f32 = 360.;
+
+/// How wide the popout from a name or avatar is, as Discord draws it.
+pub const POPOUT_WIDTH: f32 = 300.;
+
+/// What the profile popout asks of whoever shows it.
+pub enum ProfileEvent {
+    /// Swap the popout for the full profile.
+    OpenFull,
+    /// Send this to the user in a DM, and go there.
+    Message(String),
+}
+
+impl EventEmitter<ProfileEvent> for ProfileCard {}
 
 pub struct ProfileCard {
     session: Entity<Session>,
@@ -32,11 +47,27 @@ pub struct ProfileCard {
     /// Your note on the user, once it has loaded.
     note: Option<Entity<InputState>>,
     _note_events: Option<Subscription>,
+    /// The popout's small form of the card, with a box to message them.
+    popout: bool,
+    message: Option<Entity<InputState>>,
+    _message_events: Option<Subscription>,
     _session_events: Subscription,
     _fetch: Task<()>,
 }
 
 impl ProfileCard {
+    /// The card for the popout beside a name or avatar.
+    pub fn popout(
+        session: Entity<Session>,
+        user: Snowflake,
+        guild: Option<Snowflake>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut this = Self::new(session, user, guild, cx);
+        this.popout = true;
+        this
+    }
+
     fn new(
         session: Entity<Session>,
         user: Snowflake,
@@ -83,6 +114,9 @@ impl ProfileCard {
             _effect: None,
             note: None,
             _note_events: None,
+            popout: false,
+            message: None,
+            _message_events: None,
             _session_events: session_events,
             _fetch: fetch,
         };
@@ -204,6 +238,9 @@ pub fn open_profile(
 
 impl Render for ProfileCard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.popout {
+            return self.render_popout(window, cx).into_any_element();
+        }
         let note = self.note_field(window, cx);
         let palette = palette();
         let store = &self.session.read(cx).store;
@@ -398,5 +435,6 @@ impl Render for ProfileCard {
                     }),
             )
             .children(effect)
+            .into_any_element()
     }
 }

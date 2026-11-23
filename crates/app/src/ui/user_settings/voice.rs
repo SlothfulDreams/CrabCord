@@ -7,7 +7,7 @@ use crabcord_voice::audio::{AudioControl, input_devices, output_devices};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::*;
@@ -16,6 +16,7 @@ use gpui_kit::*;
 use crate::settings::{AppSettings, InputMode};
 use crate::theme::palette;
 use crate::ui::field_label;
+use crate::ui::menus::menu_item;
 
 pub struct VoiceSettingsView {
     control: Arc<AudioControl>,
@@ -175,7 +176,7 @@ impl VoiceSettingsView {
                     .dropdown_menu_with_anchor(Anchor::TopLeft, move |mut menu, _, _| {
                         for (label, value) in options.clone() {
                             let checked = value == selected;
-                            menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
+                            menu = menu.item(menu_item(label).checked(checked).on_click(
                                 move |_, _, cx| {
                                     let value = value.clone();
                                     AppSettings::update(cx, move |s| apply(s, value));

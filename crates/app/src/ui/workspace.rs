@@ -20,7 +20,7 @@ use super::guild_rail::{OnOpenDm, OnSelectGuild, OnToggleFolder, RailView};
 use super::members::{MemberListView, OnUser};
 use super::menus::{channel_menu, guild_menu};
 use super::panel::{MessagePanel, PanelEvent, PanelKind};
-use super::profile::open_profile;
+use super::profile::{POPOUT_WIDTH, ProfileCard, ProfileEvent, open_profile};
 use super::server_settings::{ServerSettingsEvent, ServerSettingsView};
 use super::sidebar::{OnFriends, SelectChannel, SidebarHandlers, SidebarView};
 use super::switcher::QuickSwitcher;
@@ -75,6 +75,8 @@ pub struct Workspace {
     _panel_subscription: Option<Subscription>,
     focus_handle: FocusHandle,
     switcher: Option<(Entity<QuickSwitcher>, Subscription)>,
+    /// The profile popped out beside a name or avatar, and where.
+    profile_popout: Option<(Entity<ProfileCard>, Point<Pixels>, Subscription)>,
     settings: Option<(Entity<SettingsView>, Subscription)>,
     server_settings: Option<(Entity<ServerSettingsView>, Subscription)>,
     chat: Option<Entity<ChatView>>,
@@ -159,7 +161,7 @@ impl Workspace {
                 let this = this.clone();
                 move |user, window, cx| {
                     this.update(cx, |this, cx| {
-                        open_profile(this.session.clone(), user, this.selected_guild, window, cx);
+                        this.show_profile(user, this.selected_guild, window, cx);
                     })
                     .ok();
                 }
@@ -255,6 +257,7 @@ impl Workspace {
             _panel_subscription: None,
             focus_handle: cx.focus_handle(),
             switcher: None,
+            profile_popout: None,
             settings: None,
             server_settings: None,
             chat: None,
@@ -418,6 +421,66 @@ impl Workspace {
     /// Windows the window controls.
     /// The strip along the top of the window: where you are in the middle,
     /// Discord's inbox and help buttons at the right.
+    /// Pops a user's profile out beside the pointer, as Discord does on a
+    /// click of their name or avatar: to the right of it, or to the left
+    /// near the window's right edge.
+    pub(super) fn show_profile(
+        &mut self,
+        user: Snowflake,
+        guild: Option<Snowflake>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let session = self.session.clone();
+        let card = cx.new(|cx| ProfileCard::popout(session, user, guild, cx));
+        let subscription = cx.subscribe_in(&card, window, move |this, _, event, window, cx| {
+            this.profile_popout = None;
+            match event {
+                ProfileEvent::OpenFull => {
+                    open_profile(this.session.clone(), user, guild, window, cx);
+                }
+                ProfileEvent::Message(text) => this.message_user(user, text.clone(), window, cx),
+            }
+            cx.notify();
+        });
+        let pointer = window.mouse_position();
+        let x = if pointer.x + px(28. + POPOUT_WIDTH) < window.viewport_size().width {
+            pointer.x + px(28.)
+        } else {
+            pointer.x - px(28. + POPOUT_WIDTH)
+        };
+        self.profile_popout = Some((card, point(x, pointer.y - px(20.)), subscription));
+        cx.notify();
+    }
+
+    /// Opens a DM with `user`, sends `text` there, and shows it.
+    fn message_user(
+        &mut self,
+        user: Snowflake,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let this = cx.weak_entity();
+        let window_handle = window.window_handle();
+        let session = self.session.clone();
+        self.session.update(cx, |s, cx| {
+            s.open_dm(user, cx, move |channel, cx| {
+                session.update(cx, |s, cx| {
+                    s.send_message(channel, crabcord_api::CreateMessage::text(text), cx);
+                });
+                window_handle
+                    .update(cx, |_, window, cx| {
+                        this.update(cx, |this, cx| {
+                            this.open_channel_anywhere(channel, window, cx);
+                        })
+                        .ok();
+                    })
+                    .ok();
+            });
+        });
+    }
+
     /// Shows or hides the member list, remembered across restarts as
     /// Discord does.
     fn toggle_members(&mut self, cx: &mut Context<Self>) {
@@ -767,6 +830,23 @@ impl Render for Workspace {
                 this.toggle_members(cx);
             }))
             .children(switcher)
+            .children(self.profile_popout.as_ref().map(|(card, at, _)| {
+                deferred(
+                    anchored()
+                        .position(*at)
+                        .snap_to_window_with_margin(px(8.))
+                        .child(
+                            div()
+                                .occlude()
+                                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                                    this.profile_popout = None;
+                                    cx.notify();
+                                }))
+                                .child(super::image_cache::with_image_cache(card.clone(), cx)),
+                        ),
+                )
+                .with_priority(1)
+            }))
             .children(self.render_incoming_call(cx))
             .child(title_bar)
             .when(AppSettings::get(cx).streamer_mode, |s| {

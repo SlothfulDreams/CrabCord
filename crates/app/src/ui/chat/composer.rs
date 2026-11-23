@@ -11,7 +11,7 @@ use gpui_kit::component::Icon;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -19,6 +19,7 @@ use super::{ChatEvent, ChatView};
 use crate::actions;
 use crate::settings::AppSettings;
 use crate::theme::palette;
+use crate::ui::menus::menu_item;
 use crate::ui::tip;
 
 mod attaching;
@@ -745,30 +746,26 @@ impl ChatView {
             .child(Icon::new(IconName::Plus).size_5().flex_none())
             .dropdown_menu(move |mut menu, _, _| {
                 let upload = this.clone();
-                menu = menu.item(
-                    PopupMenuItem::new("Upload a File").on_click(move |_, _, cx| {
-                        upload.update(cx, |this, cx| this.pick_files(cx)).ok();
-                    }),
-                );
+                menu = menu.item(menu_item("Upload a File").on_click(move |_, _, cx| {
+                    upload.update(cx, |this, cx| this.pick_files(cx)).ok();
+                }));
                 if can_poll {
                     let poll = this.clone();
-                    menu = menu.item(PopupMenuItem::new("Create Poll").on_click(
-                        move |_, window, cx| {
-                            poll.update(cx, |this, cx| {
-                                super::message::poll::open_create_poll(
-                                    this.session.clone(),
-                                    this.channel,
-                                    window,
-                                    cx,
-                                );
-                            })
-                            .ok();
-                        },
-                    ));
+                    menu = menu.item(menu_item("Create Poll").on_click(move |_, window, cx| {
+                        poll.update(cx, |this, cx| {
+                            super::message::poll::open_create_poll(
+                                this.session.clone(),
+                                this.channel,
+                                window,
+                                cx,
+                            );
+                        })
+                        .ok();
+                    }));
                 }
                 if can_record {
                     let record = this.clone();
-                    menu = menu.item(PopupMenuItem::new("Record a Voice Message").on_click(
+                    menu = menu.item(menu_item("Record a Voice Message").on_click(
                         move |_, _, cx| {
                             record
                                 .update(cx, |this, cx| {

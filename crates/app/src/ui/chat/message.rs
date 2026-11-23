@@ -11,7 +11,7 @@ use crabcord_store::Store;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde::Deserialize as _;
@@ -23,6 +23,7 @@ use crate::settings::AppSettings;
 use crate::theme::{EMOJI_FONT, palette};
 use crate::ui::avatar::avatar;
 use crate::ui::markdown::{LinkTarget, MarkdownContext, OnLink, render_markdown};
+use crate::ui::menus::menu_item;
 use crate::ui::{author_tag, tip};
 
 mod components;
@@ -463,18 +464,16 @@ impl ChatView {
                     let (session, emoji) = (self.session.clone(), viewed);
                     move |menu, _, _| {
                         let (session, emoji) = (session.clone(), emoji.clone());
-                        menu.item(PopupMenuItem::new("View Reactions").on_click(
-                            move |_, window, cx| {
-                                reactions::open_reactors(
-                                    session.clone(),
-                                    (channel, message_id),
-                                    emoji.clone(),
-                                    burst,
-                                    window,
-                                    cx,
-                                );
-                            },
-                        ))
+                        menu.item(menu_item("View Reactions").on_click(move |_, window, cx| {
+                            reactions::open_reactors(
+                                session.clone(),
+                                (channel, message_id),
+                                emoji.clone(),
+                                burst,
+                                window,
+                                cx,
+                            );
+                        }))
                     }
                 })
         });

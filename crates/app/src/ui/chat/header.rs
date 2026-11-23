@@ -8,7 +8,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::input::Input;
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::{Icon, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -18,6 +18,7 @@ use crate::session::Session;
 use crate::theme::palette;
 use crate::ui::avatar::avatar_on;
 use crate::ui::markdown::{LinkTarget, MarkdownContext, render_markdown};
+use crate::ui::menus::menu_item;
 use crate::ui::sidebar::channel_icon_in;
 use crate::ui::tip;
 
@@ -156,20 +157,18 @@ impl ChatView {
                         .tooltip("Threads")
                         .dropdown_menu(move |mut menu, _, _| {
                             if open.is_empty() {
-                                return menu
-                                    .item(PopupMenuItem::new("No threads yet").disabled(true));
+                                return menu.item(menu_item("No threads yet").disabled(true));
                             }
                             for (thread, name) in &open {
                                 let (thread, session) = (*thread, session.clone());
-                                menu = menu.item(PopupMenuItem::new(name.clone()).on_click(
-                                    move |_, _, cx| {
+                                menu =
+                                    menu.item(menu_item(name.clone()).on_click(move |_, _, cx| {
                                         session.update(cx, |_, cx| {
                                             cx.emit(crate::session::SessionEvent::OpenChannel(
                                                 thread,
                                             ));
                                         });
-                                    },
-                                ));
+                                    }));
                             }
                             menu
                         }),
@@ -189,7 +188,7 @@ impl ChatView {
                     .dropdown_menu(move |menu, _, _| {
                         let (mute_session, session) = (session.clone(), session.clone());
                         menu.item(
-                            PopupMenuItem::new(if muted {
+                            menu_item(if muted {
                                 "Unmute Channel"
                             } else {
                                 "Mute Channel"
@@ -201,28 +200,26 @@ impl ChatView {
                             }),
                         )
                         .item(
-                            PopupMenuItem::new("Notification Settings").on_click(
-                                move |_, window, cx| {
-                                    let Some(guild) = session
-                                        .read(cx)
-                                        .store
-                                        .channels
-                                        .get(&channel)
-                                        .and_then(|c| c.guild_id)
-                                    else {
-                                        return;
-                                    };
-                                    crate::ui::dialogs::notifications::open_notification_settings(
-                                        session.clone(),
-                                        crate::ui::dialogs::notifications::Notifying::Channel {
-                                            guild,
-                                            channel,
-                                        },
-                                        window,
-                                        cx,
-                                    );
-                                },
-                            ),
+                            menu_item("Notification Settings").on_click(move |_, window, cx| {
+                                let Some(guild) = session
+                                    .read(cx)
+                                    .store
+                                    .channels
+                                    .get(&channel)
+                                    .and_then(|c| c.guild_id)
+                                else {
+                                    return;
+                                };
+                                crate::ui::dialogs::notifications::open_notification_settings(
+                                    session.clone(),
+                                    crate::ui::dialogs::notifications::Notifying::Channel {
+                                        guild,
+                                        channel,
+                                    },
+                                    window,
+                                    cx,
+                                );
+                            }),
                         )
                     })
                 })

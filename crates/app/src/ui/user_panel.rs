@@ -23,6 +23,7 @@ use crate::session::Session;
 use crate::session::VoiceStatus;
 use crate::settings::{AppSettings, StreamQuality};
 use crate::theme::palette;
+use crate::ui::menus::menu_item;
 
 /// A small icon-only button that tints the icon `hover_color` on hover.
 fn icon_button(id: &'static str, icon: IconName, color: Hsla, hover_color: Hsla) -> Stateful<Div> {
@@ -99,18 +100,16 @@ fn device_menu(id: &'static str, output: bool, active: bool) -> impl IntoElement
                 .chain(devices.into_iter().map(|d| (d.clone(), Some(d))));
             for (label, value) in options {
                 let checked = value == selected;
-                menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
-                    move |_, _, cx| {
-                        let value = value.clone();
-                        AppSettings::update(cx, move |s| {
-                            if output {
-                                s.output_device = value;
-                            } else {
-                                s.input_device = value;
-                            }
-                        });
-                    },
-                ));
+                menu = menu.item(menu_item(label).checked(checked).on_click(move |_, _, cx| {
+                    let value = value.clone();
+                    AppSettings::update(cx, move |s| {
+                        if output {
+                            s.output_device = value;
+                        } else {
+                            s.input_device = value;
+                        }
+                    });
+                }));
             }
             menu
         });
@@ -252,7 +251,7 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
             menu = menu
                 .separator()
                 .item(
-                    PopupMenuItem::new("Set Custom Status").on_click(move |_, window, cx| {
+                    menu_item("Set Custom Status").on_click(move |_, window, cx| {
                         open_custom_status_dialog(session.clone(), status, window, cx);
                     }),
                 );
@@ -264,16 +263,14 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
                     continue;
                 }
                 let session = menu_session.clone();
-                menu = menu.item(PopupMenuItem::new(account.name).on_click(move |_, _, cx| {
+                menu = menu.item(menu_item(account.name).on_click(move |_, _, cx| {
                     session.update(cx, |s, cx| s.switch_account(Some(account.id), cx));
                 }));
             }
             let session = menu_session.clone();
-            menu.item(
-                PopupMenuItem::new("Add an Account").on_click(move |_, _, cx| {
-                    session.update(cx, |s, cx| s.switch_account(None, cx));
-                }),
-            )
+            menu.item(menu_item("Add an Account").on_click(move |_, _, cx| {
+                session.update(cx, |s, cx| s.switch_account(None, cx));
+            }))
         });
 
     let muted = state.voice_settings.muted();
@@ -395,7 +392,7 @@ fn go_live_button(session: &Entity<Session>, live: bool) -> AnyElement {
         .dropdown_menu_with_anchor(Anchor::BottomRight, move |mut menu, _, cx| {
             let screens = crabcord_voice::capture::screens();
             if screens.is_empty() {
-                return menu.item(PopupMenuItem::new("No screens found").disabled(true));
+                return menu.item(menu_item("No screens found").disabled(true));
             }
             // Stream quality, which needs Nitro above 720p and 30 FPS.
             let nitro = session.read(cx).has_nitro();
@@ -415,7 +412,7 @@ fn go_live_button(session: &Entity<Session>, live: bool) -> AnyElement {
                     }
                 };
                 menu = menu.item(
-                    PopupMenuItem::new(StreamQuality::resolution_label(resolution))
+                    menu_item(StreamQuality::resolution_label(resolution))
                         .checked(current.resolution == resolution)
                         .disabled(!quality.allowed(nitro))
                         .on_click(move |_, _, cx| {
@@ -427,7 +424,7 @@ fn go_live_button(session: &Entity<Session>, live: bool) -> AnyElement {
             for fps in StreamQuality::FRAME_RATES {
                 let quality = StreamQuality { fps, ..current };
                 menu = menu.item(
-                    PopupMenuItem::new(format!("{fps} FPS"))
+                    menu_item(format!("{fps} FPS"))
                         .checked(current.fps == fps)
                         .disabled(!quality.allowed(nitro))
                         .on_click(move |_, _, cx| {
@@ -439,14 +436,12 @@ fn go_live_button(session: &Entity<Session>, live: bool) -> AnyElement {
             for screen in screens {
                 let session = session.clone();
                 let source = screen.source;
-                menu = menu.item(
-                    PopupMenuItem::new(format!("Stream {}", screen.name)).on_click(
-                        move |_, _, cx| {
-                            let source = source.clone();
-                            session.update(cx, |s, cx| s.go_live(source, cx));
-                        },
-                    ),
-                );
+                menu = menu.item(menu_item(format!("Stream {}", screen.name)).on_click(
+                    move |_, _, cx| {
+                        let source = source.clone();
+                        session.update(cx, |s, cx| s.go_live(source, cx));
+                    },
+                ));
             }
             menu
         })
@@ -468,12 +463,12 @@ fn sound_choices(mut menu: PopupMenu, session: &Entity<Session>, cx: &App) -> Po
     };
     menu = menu
         .item(
-            PopupMenuItem::new("No Sound")
+            menu_item("No Sound")
                 .checked(!on)
                 .on_click(choose(None, false)),
         )
         .item(
-            PopupMenuItem::new("Everything Playing")
+            menu_item("Everything Playing")
                 .checked(on && chosen.is_none())
                 .on_click(choose(None, true)),
         );
@@ -481,7 +476,7 @@ fn sound_choices(mut menu: PopupMenu, session: &Entity<Session>, cx: &App) -> Po
     for app in apps {
         let checked = on && chosen.as_ref().is_some_and(|c| c.id == app.id);
         menu = menu.item(
-            PopupMenuItem::new(format!("Only {}", app.name))
+            menu_item(format!("Only {}", app.name))
                 .checked(checked)
                 .on_click(choose(Some(app), true)),
         );
@@ -500,18 +495,16 @@ fn activities_button(session: &Entity<Session>) -> AnyElement {
             let shelf = session.update(cx, |s, cx| s.activity_shelf(cx));
             let apps = shelf.in_order();
             if apps.is_empty() {
-                return menu.item(PopupMenuItem::new("Loading activities…").disabled(true));
+                return menu.item(menu_item("Loading activities…").disabled(true));
             }
             menu = menu.label("START AN ACTIVITY");
             for app in apps {
                 let (id, name) = (app.id, app.name.clone());
                 let session = session.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(app.name.clone()).on_click(move |_, _, cx| {
-                        let name = name.clone();
-                        session.update(cx, |s, cx| s.start_activity(id, name, cx));
-                    }),
-                );
+                menu = menu.item(menu_item(app.name.clone()).on_click(move |_, _, cx| {
+                    let name = name.clone();
+                    session.update(cx, |s, cx| s.start_activity(id, name, cx));
+                }));
             }
             menu.max_h(px(420.)).scrollable(true)
         })
@@ -528,7 +521,7 @@ fn soundboard_button(session: &Entity<Session>) -> AnyElement {
         .dropdown_menu_with_anchor(Anchor::BottomRight, move |mut menu, _, cx| {
             let groups = session.update(cx, |s, cx| s.soundboard(cx));
             if groups.is_empty() {
-                return menu.item(PopupMenuItem::new("Loading sounds…").disabled(true));
+                return menu.item(menu_item("Loading sounds…").disabled(true));
             }
             for (index, (name, sounds)) in groups.into_iter().enumerate() {
                 if index > 0 {
@@ -543,7 +536,7 @@ fn soundboard_button(session: &Entity<Session>) -> AnyElement {
                         _ => sound.name.clone(),
                     };
                     let session = session.clone();
-                    menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                    menu = menu.item(menu_item(label).on_click(move |_, _, cx| {
                         let sound = sound.clone();
                         session.update(cx, |s, cx| s.send_sound(sound, cx));
                     }));
@@ -583,11 +576,11 @@ fn video_button(session: &Entity<Session>, sending: bool) -> AnyElement {
                 )
                 .collect();
             if sources.is_empty() {
-                return menu.item(PopupMenuItem::new("No cameras or screens found").disabled(true));
+                return menu.item(menu_item("No cameras or screens found").disabled(true));
             }
             for (label, source) in sources {
                 let session = session.clone();
-                menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                menu = menu.item(menu_item(label).on_click(move |_, _, cx| {
                     let source = source.clone();
                     session.update(cx, |s, cx| s.set_video(Some(source), cx));
                 }));
