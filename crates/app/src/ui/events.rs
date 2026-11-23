@@ -120,14 +120,14 @@ impl Render for Events {
                 .flex_col()
                 .gap_3()
                 .children(events.iter().filter_map(|event| {
-                    let id = Snowflake(event["id"].as_str()?.parse().ok()?);
+                    let id = Snowflake::from_json(&event["id"])?;
                     let on = interested.contains(&id);
                     let live = event["status"].as_u64() == Some(2);
                     let place = event["entity_metadata"]["location"]
                         .as_str()
                         .map(str::to_owned)
                         .or_else(|| {
-                            let channel = Snowflake(event["channel_id"].as_str()?.parse().ok()?);
+                            let channel = Snowflake::from_json(&event["channel_id"])?;
                             let name = self
                                 .session
                                 .read(cx)

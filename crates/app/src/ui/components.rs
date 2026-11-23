@@ -314,10 +314,10 @@ fn render_button(
 }
 
 fn button_emoji(emoji: &Value) -> Option<AnyElement> {
-    if let Some(id) = emoji["id"].as_str().and_then(|id| id.parse().ok()) {
+    if let Some(id) = crabcord_api::Snowflake::from_json(&emoji["id"]) {
         let animated = emoji["animated"].as_bool().unwrap_or(false);
         return Some(
-            super::media::media(cdn::emoji(crabcord_api::Snowflake(id), animated, 48))
+            super::media::media(cdn::emoji(id, animated, 48))
                 .size(px(20.))
                 .into_any_element(),
         );

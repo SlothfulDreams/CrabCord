@@ -47,6 +47,10 @@ pub fn guild_icon(guild: Snowflake, hash: &str, size: u32, animate: bool) -> Str
     )
 }
 
+pub fn app_icon(app: Snowflake, hash: &str, size: u32) -> String {
+    format!("{CDN_BASE}/app-icons/{app}/{hash}.png?size={size}")
+}
+
 pub fn guild_banner(guild: Snowflake, hash: &str, size: u32, animate: bool) -> String {
     format!(
         "{CDN_BASE}/banners/{guild}/{hash}.{}?size={size}",

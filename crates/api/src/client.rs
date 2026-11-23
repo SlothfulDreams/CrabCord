@@ -508,8 +508,7 @@ impl Client {
             .await?;
         Ok(rsvps
             .iter()
-            .filter_map(|r| r["guild_scheduled_event_id"].as_str()?.parse().ok())
-            .map(Snowflake)
+            .filter_map(|r| Snowflake::from_json(&r["guild_scheduled_event_id"]))
             .collect())
     }
 

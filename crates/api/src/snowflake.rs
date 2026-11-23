@@ -14,6 +14,11 @@ pub const DISCORD_EPOCH_MS: u64 = 1_420_070_400_000;
 pub struct Snowflake(pub u64);
 
 impl Snowflake {
+    /// An ID from untyped JSON, where Discord sends them as strings.
+    pub fn from_json(value: &serde_json::Value) -> Option<Self> {
+        value.as_str()?.parse().ok()
+    }
+
     pub fn timestamp_ms(self) -> u64 {
         (self.0 >> 22) + DISCORD_EPOCH_MS
     }

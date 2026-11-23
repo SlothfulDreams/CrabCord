@@ -17,10 +17,6 @@ use super::{Loading, loaded};
 use crate::session::{NotificationChange, OPT_IN_CHANNELS_ON, OPT_IN_ENABLED, Session, on_tokio};
 use crate::theme::palette;
 
-fn id_of(value: &Value) -> Option<Snowflake> {
-    value.as_str()?.parse().ok().map(Snowflake)
-}
-
 /// The onboarding questions, answered again to change your roles and
 /// channels.
 pub fn open_channels_and_roles(
@@ -56,7 +52,7 @@ impl ChannelsAndRoles {
                         .as_array()
                         .into_iter()
                         .flatten()
-                        .filter_map(id_of)
+                        .filter_map(Snowflake::from_json)
                         .collect();
                 }
                 this.onboarding = Some(loaded.map_err(|err| err.to_string()));
@@ -81,7 +77,7 @@ impl ChannelsAndRoles {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(|o| id_of(&o["id"]))
+                .filter_map(|o| Snowflake::from_json(&o["id"]))
                 .collect();
             self.chosen.retain(|c| !siblings.contains(c));
         } else {
@@ -141,7 +137,7 @@ impl Render for ChannelsAndRoles {
                             ))
                             .child(div().flex().flex_wrap().gap_2().children(
                                 options.iter().filter_map(|option| {
-                                    let id = id_of(&option["id"])?;
+                                    let id = Snowflake::from_json(&option["id"])?;
                                     let on = self.chosen.contains(&id);
                                     let emoji = option["emoji"]["name"]
                                         .as_str()
@@ -326,7 +322,7 @@ impl Render for ServerGuide {
                         .into_any_element();
                 };
                 let entry = |kind: &'static str, item: &Value| {
-                    let channel = id_of(&item["channel_id"])?;
+                    let channel = Snowflake::from_json(&item["channel_id"])?;
                     let on_channel = self.on_channel.clone();
                     let emoji = item["emoji"]["name"].as_str().unwrap_or("•").to_owned();
                     Some(

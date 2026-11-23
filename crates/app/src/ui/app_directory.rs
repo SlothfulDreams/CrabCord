@@ -113,11 +113,11 @@ impl AppDirectory {
 
     fn render_card(&self, app: &Value, index: usize) -> Option<AnyElement> {
         let palette = palette();
-        let id = app["id"].as_str()?.to_owned();
+        let id = Snowflake::from_json(&app["id"])?;
         let name = app["name"].as_str()?.to_owned();
         let icon = app["icon"]
             .as_str()
-            .map_or_default(|hash| format!("{}/app-icons/{id}/{hash}.png?size=64", cdn::CDN_BASE));
+            .map_or_default(|hash| cdn::app_icon(id, hash, 64));
         let about = app["directory_entry"]["short_description"]
             .as_str()
             .or_else(|| app["description"].as_str())
@@ -361,13 +361,13 @@ fn describe_permissions(bits: &str) -> Option<String> {
 
 /// The dialog adding an app: to one of your servers, or to your account.
 fn open_install(session: Entity<Session>, app: &Value, window: &mut Window, cx: &mut App) {
-    let Some(id) = app["id"].as_str().and_then(|id| id.parse().ok()) else {
+    let Some(id) = Snowflake::from_json(&app["id"]) else {
         return;
     };
     let name = app["name"].as_str().unwrap_or("App").to_owned();
     let install = Install {
         session,
-        app: Snowflake(id),
+        app: id,
         name: name.clone(),
         server: InstallParams::of(app, "0"),
         account: InstallParams::of(app, "1"),
@@ -414,10 +414,10 @@ fn manageable(preview: &Value) -> Vec<Choice> {
             if !permissions.intersects(Permissions::MANAGE_GUILD | Permissions::ADMINISTRATOR) {
                 return None;
             }
-            let id = Snowflake(g["id"].as_str()?.parse().ok()?);
+            let id = Snowflake::from_json(&g["id"])?;
             let icon = g["icon"]
                 .as_str()
-                .map(|hash| format!("{}/icons/{id}/{hash}.png?size=64", cdn::CDN_BASE));
+                .map(|hash| cdn::guild_icon(id, hash, 64, false));
             Some((id, g["name"].as_str()?.to_owned(), icon))
         })
         .collect()

@@ -100,10 +100,6 @@ fn faint(text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
-fn id(value: &Value) -> Option<Snowflake> {
-    value.as_str()?.parse().ok().map(Snowflake)
-}
-
 fn act(
     on_action: &OnAction,
     action: PageAction,
@@ -185,7 +181,7 @@ pub fn audit_log(log: &Value) -> AnyElement {
         .gap_2()
         .children(entries.iter().enumerate().map(|(index, entry)| {
             let what = audit_action(entry["action_type"].as_u64().unwrap_or(0));
-            let when = id(&entry["id"]).map_or_default(id_time);
+            let when = Snowflake::from_json(&entry["id"]).map_or_default(id_time);
             row(ElementId::Integer(index as u64))
                 .child(
                     div()
@@ -218,7 +214,7 @@ pub fn automod(rules: &Value, on_action: &OnAction) -> AnyElement {
         .flex_col()
         .gap_2()
         .children(rules.iter().filter_map(|rule| {
-            let rule_id = id(&rule["id"])?;
+            let rule_id = Snowflake::from_json(&rule["id"])?;
             let enabled = rule["enabled"].as_bool().unwrap_or(false);
             let toggle = on_action.clone();
             Some(
@@ -276,8 +272,8 @@ pub fn webhooks(
         }))
         .when(hooks.is_empty(), |s| s.child(faint("No webhooks yet.")))
         .children(hooks.iter().filter_map(|hook| {
-            let hook_id = id(&hook["id"])?;
-            let channel = id(&hook["channel_id"])
+            let hook_id = Snowflake::from_json(&hook["id"])?;
+            let channel = Snowflake::from_json(&hook["channel_id"])
                 .and_then(|c| store.channels.get(&c))
                 .and_then(|c| c.name.clone())
                 .map_or_default(|n| format!("#{n}"));
@@ -328,7 +324,7 @@ pub fn integrations(list: &Value, on_action: &OnAction) -> AnyElement {
         .flex_col()
         .gap_2()
         .children(list.iter().filter_map(|integration| {
-            let integration_id = id(&integration["id"])?;
+            let integration_id = Snowflake::from_json(&integration["id"])?;
             let kind = integration["type"].as_str().unwrap_or_default().to_owned();
             Some(
                 row(ElementId::Integer(integration_id.0))
@@ -367,7 +363,7 @@ pub fn events(list: &Value, draft: &EventDraft, on_action: &OnAction, cx: &App) 
     let list = list.as_array().map_or(&[][..], Vec::as_slice);
     let ready = draft.request(cx).is_some();
     let existing = list.iter().filter_map(|event| {
-        let event_id = id(&event["id"])?;
+        let event_id = Snowflake::from_json(&event["id"])?;
         let when = event["scheduled_start_time"]
             .as_str()
             .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
