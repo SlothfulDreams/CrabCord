@@ -18,8 +18,9 @@ pub struct ProfileEditor {
     display_name: Entity<InputState>,
     pronouns: Entity<InputState>,
     bio: Entity<TextareaState>,
-    /// A new avatar picked but not saved, as a data URI.
-    avatar: Option<String>,
+    /// A new avatar picked but not saved, as a data URI. Shared because it's
+    /// large and shown every frame.
+    avatar: Option<SharedString>,
     /// The banner as loaded (its hash), and a change not yet saved.
     banner: Option<String>,
     new_banner: Option<BannerChange>,
@@ -35,7 +36,7 @@ pub struct ProfileEditor {
 #[derive(Clone)]
 enum BannerChange {
     /// A data URI.
-    Picked(String),
+    Picked(SharedString),
     Removed,
 }
 
@@ -86,7 +87,9 @@ impl ProfileEditor {
         let session = self.session.read(cx);
         let (client, me) = (session.client.clone(), session.store.my_id());
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(profile) = on_tokio(async move { client.user_profile(me, None).await }).await
+            let Ok(profile) = on_tokio(async move { client.user_profile(me, None).await })
+                .await
+                .inspect_err(|err| tracing::warn!("loading your profile to edit failed: {err}"))
             else {
                 return;
             };
@@ -123,7 +126,7 @@ impl ProfileEditor {
         cx.spawn(async move |this, cx| {
             if let Some((image, _)) = picked.await {
                 this.update(cx, |this, cx| {
-                    this.avatar = Some(image);
+                    this.avatar = Some(image.into());
                     cx.notify();
                 })
                 .ok();
@@ -137,7 +140,7 @@ impl ProfileEditor {
         cx.spawn(async move |this, cx| {
             if let Some((image, _)) = picked.await {
                 this.update(cx, |this, cx| {
-                    this.new_banner = Some(BannerChange::Picked(image));
+                    this.new_banner = Some(BannerChange::Picked(image.into()));
                     cx.notify();
                 })
                 .ok();
@@ -221,25 +224,20 @@ impl ProfileEditor {
 impl Render for ProfileEditor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = palette();
-        let current = self
-            .session
-            .read(cx)
-            .store
-            .me
-            .as_ref()
-            .map_or_default(|me| me.user.avatar_url(160));
-        let shown = self.avatar.clone().unwrap_or(current);
         let me = self.session.read(cx).store.me.as_ref();
+        let shown = self
+            .avatar
+            .clone()
+            .unwrap_or_else(|| me.map_or_default(|me| me.user.avatar_url(160)).into());
         let nitro = self.session.read(cx).has_nitro();
         let banner_image = match &self.new_banner {
             Some(BannerChange::Picked(image)) => Some(image.clone()),
             Some(BannerChange::Removed) => None,
-            None => self
-                .banner
-                .as_ref()
-                .zip(me)
-                .map(|(hash, me)| crabcord_api::cdn::user_banner(me.user.id, hash, 600, false)),
+            None => self.banner.as_ref().zip(me).map(|(hash, me)| {
+                crabcord_api::cdn::user_banner(me.user.id, hash, 600, false).into()
+            }),
         };
+        let has_banner = banner_image.is_some();
         let accent = self.accent.read(cx).value().unwrap_or(palette.accent);
         let banner = div()
             .h(px(100.))
@@ -247,7 +245,7 @@ impl Render for ProfileEditor {
             .rounded_lg()
             .overflow_hidden()
             .bg(accent)
-            .when_some(banner_image.clone(), |s, image| {
+            .when_some(banner_image, |s, image| {
                 s.child(img(image).size_full().object_fit(ObjectFit::Cover))
             });
         div()
@@ -288,7 +286,7 @@ impl Render for ProfileEditor {
                             })
                             .on_click(cx.listener(|this, _, _, cx| this.pick_banner(cx))),
                     )
-                    .when(banner_image.is_some(), |s| {
+                    .when(has_banner, |s| {
                         s.child(
                             Button::new("remove-banner")
                                 .ghost()

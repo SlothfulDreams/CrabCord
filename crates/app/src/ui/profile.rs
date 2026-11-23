@@ -1,22 +1,22 @@
 //! The user profile card shown when clicking a name, avatar or mention.
 
-use super::field_label;
 use std::rc::Rc;
 
 use crabcord_api::Snowflake;
 use crabcord_api::models::UserProfile;
+use crabcord_store::Change;
+use gpui_kit::component::Sizable as _;
 use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::avatar::decorated_avatar;
+use super::field_label;
 use super::image_cache::with_image_cache;
 use super::markdown::{LinkTarget, MarkdownContext, render_markdown};
 use crate::session::{Session, SessionEvent, on_tokio};
 use crate::theme::{hex, palette};
-use crabcord_store::Change;
-use gpui_kit::component::Sizable as _;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
 
 /// How wide the profile card is drawn.
 const CARD_WIDTH: f32 = 360.;
@@ -216,21 +216,13 @@ impl Render for ProfileCard {
             .unwrap_or_default();
         let display_name = store.display_name(self.guild, self.user);
         let status = store.status(self.user);
-        let bio = self
-            .profile
-            .as_ref()
-            .and_then(|p| {
-                p.guild_member_profile
-                    .as_ref()
-                    .and_then(|g| g.bio.clone())
-                    .filter(|b| !b.is_empty())
-            })
-            .or_else(|| {
-                self.profile
-                    .as_ref()
-                    .and_then(|p| p.user_profile.as_ref()?.bio.clone())
-                    .filter(|b| !b.is_empty())
-            });
+        // A server bio takes the place of the account-wide one.
+        let bio = self.profile.as_ref().and_then(|p| {
+            [&p.guild_member_profile, &p.user_profile]
+                .into_iter()
+                .filter_map(|meta| meta.as_ref()?.bio.as_deref())
+                .find(|bio| !bio.is_empty())
+        });
         let pronouns = self
             .profile
             .as_ref()
@@ -361,7 +353,7 @@ impl Render for ProfileCard {
                                 .flex_col()
                                 .gap_1()
                                 .child(field_label("ABOUT ME"))
-                                .child(div().text_sm().child(render_markdown(&bio, &markdown, cx))),
+                                .child(div().text_sm().child(render_markdown(bio, &markdown, cx))),
                         )
                     })
                     .child(

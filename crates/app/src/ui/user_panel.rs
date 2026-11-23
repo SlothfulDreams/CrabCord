@@ -357,7 +357,6 @@ fn sound_choices(mut menu: PopupMenu, session: &Entity<Session>, cx: &App) -> Po
     menu
 }
 
-/// The soundboard: sounds to play to the call, grouped by server.
 /// A menu of the activities that can be started in the call.
 fn activities_button(session: &Entity<Session>) -> AnyElement {
     let session = session.clone();
@@ -387,6 +386,7 @@ fn activities_button(session: &Entity<Session>) -> AnyElement {
         .into_any_element()
 }
 
+/// The soundboard: sounds to play to the call, grouped by server.
 fn soundboard_button(session: &Entity<Session>) -> AnyElement {
     let session = session.clone();
     Button::new("soundboard")
@@ -480,7 +480,7 @@ fn render_voice_panel(session: &Entity<Session>, cx: &App) -> Option<impl IntoEl
     let location = match (channel, call.guild_id.and_then(|g| store.guilds.get(&g))) {
         (Some(channel), Some(guild)) => format!(
             "{} / {}",
-            channel.name.clone().unwrap_or_default(),
+            channel.name.as_deref().unwrap_or_default(),
             guild.properties.name
         ),
         (Some(channel), None) => store.private_channel_name(channel),

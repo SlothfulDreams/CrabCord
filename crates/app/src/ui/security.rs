@@ -1,7 +1,7 @@
 //! Changing your email and turning two-factor authentication on or off,
 //! with Discord's "confirm it's you" step when it asks for one.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
@@ -40,10 +40,7 @@ pub fn with_mfa<T: Send + 'static>(
 ) {
     window
         .spawn(cx, async move |cx| {
-            let first = {
-                let (request, client) = (request.clone(), client.clone());
-                on_tokio(async move { request(client, None).await }).await
-            };
+            let first = on_tokio(request(client.clone(), None)).await;
             cx.update(|window, cx| match first {
                 Err(ApiError::MfaRequired(challenge)) => {
                     confirm_identity(client, challenge, request, done, window, cx);
@@ -79,7 +76,7 @@ fn confirm_identity<T: Send + 'static>(
             .masked(method == "password")
     });
     input.read(cx).focus_handle(cx).focus(window, cx);
-    let done = Arc::new(std::sync::Mutex::new(Some(done)));
+    let done = Rc::new(Cell::new(Some(done)));
     // Switched to "sms", with the number it went to, once a code is texted.
     let method = Rc::new(RefCell::new((method, None::<String>)));
     let can_text = challenge.methods.iter().any(|offered| offered == "sms");
@@ -91,12 +88,11 @@ fn confirm_identity<T: Send + 'static>(
             request.clone(),
             done.clone(),
         );
-        let (current, texted_to) = method.borrow().clone();
-        let label = match (current, &texted_to) {
-            ("password", _) => "Enter your password to continue.".to_owned(),
-            ("sms", Some(phone)) => format!("Enter the code texted to {phone}."),
-            _ => "Enter a code from your authenticator app (or a backup code) to continue."
-                .to_owned(),
+        let current = method.borrow().0;
+        let label: SharedString = match &*method.borrow() {
+            ("password", _) => "Enter your password to continue.".into(),
+            ("sms", Some(phone)) => format!("Enter the code texted to {phone}.").into(),
+            _ => "Enter a code from your authenticator app (or a backup code) to continue.".into(),
         };
         let text_me = (can_text && current == "totp").then(|| {
             let (method, client, ticket) =
@@ -174,11 +170,7 @@ fn confirm_identity<T: Send + 'static>(
                                         })
                                         .await;
                                         cx.update(|window, cx| {
-                                            if let Some(done) = done
-                                                .lock()
-                                                .unwrap_or_else(|e| e.into_inner())
-                                                .take()
-                                            {
+                                            if let Some(done) = done.take() {
                                                 done(result, window, cx);
                                             }
                                         })
@@ -477,16 +469,29 @@ fn otpauth_url(account: &str, secret: &str) -> String {
     format!("otpauth://totp/Discord:{account}?secret={secret}&issuer=Discord")
 }
 
-/// A QR code drawn square by square.
-fn qr_code(data: &str, side: Pixels) -> Option<impl IntoElement + use<>> {
-    let code = qrcode::QrCode::new(data.as_bytes()).ok()?;
-    let width = code.width();
-    let dark: Vec<bool> = code
-        .to_colors()
-        .into_iter()
-        .map(|c| c == qrcode::Color::Dark)
-        .collect();
-    Some(
+/// A QR code's modules, encoded once because the dialog redraws every frame.
+struct QrModules {
+    width: usize,
+    dark: Rc<[bool]>,
+}
+
+impl QrModules {
+    fn new(data: &str) -> Option<Self> {
+        let code = qrcode::QrCode::new(data.as_bytes()).ok()?;
+        let dark = code
+            .to_colors()
+            .into_iter()
+            .map(|c| c == qrcode::Color::Dark)
+            .collect();
+        Some(Self {
+            width: code.width(),
+            dark,
+        })
+    }
+
+    /// The code drawn square by square.
+    fn render(&self, side: Pixels) -> impl IntoElement + use<> {
+        let (width, dark) = (self.width, self.dark.clone());
         canvas(
             |_, _, _| {},
             move |bounds, (), window, _| {
@@ -500,8 +505,8 @@ fn qr_code(data: &str, side: Pixels) -> Option<impl IntoElement + use<>> {
                 }
             },
         )
-        .size(side),
-    )
+        .size(side)
+    }
 }
 
 /// Enable two-factor: scan the QR code (or type the secret) into an
@@ -514,17 +519,18 @@ pub fn open_enable_totp(session: Entity<Session>, window: &mut Window, cx: &mut 
         .me
         .as_ref()
         .map_or_default(|me| me.user.username.clone());
-    let url = otpauth_url(&account, &secret);
+    let qr = QrModules::new(&otpauth_url(&account, &secret));
+    let grouped: SharedString = secret
+        .as_bytes()
+        .chunks(4)
+        .map(|c| String::from_utf8_lossy(c).into_owned())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .into();
     let code = cx.new(|cx| InputState::new(window, cx).placeholder("6-digit code"));
     window.open_dialog(cx, move |dialog, _, _| {
         let palette = palette();
         let (session, secret, code) = (session.clone(), secret.clone(), code.clone());
-        let grouped = secret
-            .as_bytes()
-            .chunks(4)
-            .map(|c| String::from_utf8_lossy(c).into_owned())
-            .collect::<Vec<_>>()
-            .join(" ");
         dialog
             .w(px(440.))
             .title("Enable Authenticator App")
@@ -536,8 +542,8 @@ pub fn open_enable_totp(session: Entity<Session>, window: &mut Window, cx: &mut 
                     .child(div().text_sm().text_color(palette.text_muted).child(
                         "Scan this with an authenticator app (or enter the key below), then type the 6-digit code it shows.",
                     ))
-                    .children(qr_code(&url, px(180.)))
-                    .child(div().text_sm().font_family("monospace").child(grouped))
+                    .children(qr.as_ref().map(|qr| qr.render(px(180.))))
+                    .child(div().text_sm().font_family("monospace").child(grouped.clone()))
                     .child(Input::new(&code)),
             )
             .footer(
@@ -593,8 +599,10 @@ pub fn open_enable_totp(session: Entity<Session>, window: &mut Window, cx: &mut 
 
 /// The backup codes from turning two-factor on, to save somewhere.
 fn show_backup_codes(codes: Vec<String>, window: &mut Window, cx: &mut App) {
+    let all: SharedString = codes.join("\n").into();
+    let codes: Vec<SharedString> = codes.into_iter().map(Into::into).collect();
     window.open_dialog(cx, move |dialog, _, _| {
-        let all = codes.join("\n");
+        let all = all.clone();
         dialog
             .w(px(380.))
             .title("Save your backup codes")
@@ -618,7 +626,7 @@ fn show_backup_codes(codes: Vec<String>, window: &mut Window, cx: &mut App) {
             .footer(
                 DialogFooter::new()
                     .child(Button::new("codes-copy").ghost().label("Copy").on_click(
-                        move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(all.clone())),
+                        move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(all.to_string())),
                     ))
                     .child(
                         Button::new("codes-done")
