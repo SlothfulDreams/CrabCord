@@ -1,13 +1,12 @@
 //! Lottie stickers: JSON animations drawn on the CPU (Velato's model,
 //! Vello CPU's rasterizer) into frames GPUI plays like a GIF.
 
-use std::str::FromStr as _;
-
-use anyhow::Context as _;
 use std::collections::HashMap;
+use std::str::FromStr as _;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use anyhow::Context as _;
 use gpui_kit::{App, Asset, Global, ImageCacheError, RenderImage, Window};
 use velato::{Composition, RenderSink, Renderer, model};
 use vello_cpu::kurbo::{Affine, BezPath, Shape};
@@ -47,7 +46,12 @@ pub fn use_sticker(
     let image = window.use_asset::<LottieSticker>(source, cx);
     let now = Instant::now();
     let drawn = &mut cx.default_global::<Drawn>().0;
-    drawn.insert(source.clone(), now);
+    match drawn.get_mut(source) {
+        Some(at) => *at = now,
+        None => {
+            drawn.insert(source.clone(), now);
+        }
+    }
     if drawn.len() > KEEP {
         let idle: Vec<_> = drawn
             .iter()

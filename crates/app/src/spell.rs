@@ -97,7 +97,8 @@ pub fn status(code: &str) -> Option<Status> {
         None => LOADING
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .contains(&code.to_owned())
+            .iter()
+            .any(|loading| loading == code)
             .then_some(Status::Loading),
     }
 }
@@ -339,11 +340,8 @@ pub fn suggestions(word: &str) -> Vec<String> {
     for (_, dictionary) in LOADED.read().unwrap_or_else(PoisonError::into_inner).iter() {
         let mut more = Vec::new();
         dictionary.suggest(word, &mut more);
-        found.extend(
-            more.into_iter()
-                .filter(|s| !found.contains(s))
-                .collect::<Vec<_>>(),
-        );
+        more.retain(|s| !found.contains(s));
+        found.append(&mut more);
     }
     found.truncate(MAX_SUGGESTIONS);
     found
@@ -394,9 +392,9 @@ fn word_ranges(token: &str) -> impl Iterator<Item = Range<usize>> + '_ {
         match (is_part(c), start) {
             (true, None) => start = Some(index),
             (false, Some(begin)) => {
-                let word = token[begin..index].trim_matches(['\'', '’']);
-                let lead = token[begin..index].len()
-                    - token[begin..index].trim_start_matches(['\'', '’']).len();
+                let run = &token[begin..index];
+                let word = run.trim_matches(['\'', '’']);
+                let lead = run.len() - run.trim_start_matches(['\'', '’']).len();
                 if word.chars().count() > 1 && !word.chars().any(|c| c.is_ascii_digit()) {
                     ranges.push(begin + lead..begin + lead + word.len());
                 }

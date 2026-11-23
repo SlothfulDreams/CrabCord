@@ -89,7 +89,9 @@ impl Hotkey {
 
 impl Drop for Hotkey {
     fn drop(&mut self) {
-        let _ = self.manager.unregister(self.hotkey);
+        if let Err(err) = self.manager.unregister(self.hotkey) {
+            tracing::warn!("couldn't release the push-to-talk key: {err}");
+        }
         *HOTKEY_TARGET.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 }

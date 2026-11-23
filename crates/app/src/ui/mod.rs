@@ -98,13 +98,25 @@ impl CrabCordApp {
         }
         let accounts = Accounts::load();
         match accounts.active.zip(accounts.active_token()) {
-            Some((account, token)) => match crate::build_number::load() {
-                Some(build) => this.resume_session(account, token, build, window, cx),
-                None => this.start_session(token, Some(account), window, cx),
-            },
+            Some((account, token)) => this.open_saved(account, token, window, cx),
             None => this.show_login(None, window, cx),
         }
         this
+    }
+
+    /// Opens a saved account's session: straight away when last launch's
+    /// build number is known, otherwise once the token is verified.
+    fn open_saved(
+        &mut self,
+        account: Snowflake,
+        token: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match crate::build_number::load() {
+            Some(build) => self.resume_session(account, token, build, window, cx),
+            None => self.start_session(token, Some(account), window, cx),
+        }
     }
 
     /// Opens the workspace for a saved token right away, connecting with
@@ -214,10 +226,7 @@ impl CrabCordApp {
     /// Opens a saved account in place of the current one.
     fn switch_to(&mut self, account: Snowflake, window: &mut Window, cx: &mut Context<Self>) {
         match Accounts::load().activate(account) {
-            Ok(token) => match crate::build_number::load() {
-                Some(build) => self.resume_session(account, token, build, window, cx),
-                None => self.start_session(token, Some(account), window, cx),
-            },
+            Ok(token) => self.open_saved(account, token, window, cx),
             Err(err) => {
                 tracing::warn!("couldn't open a saved account: {err:#}");
                 self.show_login(
@@ -528,7 +537,9 @@ pub fn pick_file(
     });
     async move {
         let path = paths.await.ok()?.ok()??.into_iter().next()?;
-        let bytes = std::fs::read(&path).ok()?;
+        let bytes = std::fs::read(&path)
+            .inspect_err(|err| tracing::warn!("couldn't read {}: {err}", path.display()))
+            .ok()?;
         let name = path.file_name()?.to_str()?.to_owned();
         Some((bytes, name))
     }
@@ -545,7 +556,9 @@ pub fn pick_image(cx: &mut App) -> impl Future<Output = Option<(String, String)>
     });
     async move {
         let path = paths.await.ok()?.ok()??.into_iter().next()?;
-        let bytes = std::fs::read(&path).ok()?;
+        let bytes = std::fs::read(&path)
+            .inspect_err(|err| tracing::warn!("couldn't read {}: {err}", path.display()))
+            .ok()?;
         let mime = match path
             .extension()
             .and_then(|e| e.to_str())

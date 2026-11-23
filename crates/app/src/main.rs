@@ -36,11 +36,11 @@ fn tune_allocator() {
 fn main() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     tune_allocator();
+    let args: Vec<String> = std::env::args().collect();
     // The same binary doubles as the login webview helper process.
-    if std::env::args().any(|arg| arg == crabcord_login::HELPER_FLAG) {
+    if args.iter().any(|arg| arg == crabcord_login::HELPER_FLAG) {
         crabcord_login::run_helper();
     }
-    let args: Vec<String> = std::env::args().collect();
     if let [_, flag, url, title, ..] = args.as_slice()
         && flag == crabcord_login::activity::ACTIVITY_FLAG
     {

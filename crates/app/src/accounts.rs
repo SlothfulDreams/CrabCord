@@ -27,9 +27,11 @@ impl Accounts {
     }
 
     pub fn load() -> Self {
-        Self::path()
-            .and_then(|path| std::fs::read(path).ok())
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        let Some(bytes) = Self::path().and_then(|path| std::fs::read(path).ok()) else {
+            return Self::default();
+        };
+        serde_json::from_slice(&bytes)
+            .inspect_err(|err| tracing::warn!("couldn't read the saved accounts: {err}"))
             .unwrap_or_default()
     }
 
@@ -68,8 +70,11 @@ impl Accounts {
     }
 
     pub fn remove(&mut self, id: Snowflake) -> Result<()> {
-        if let Ok(entry) = entry(id) {
-            let _ = entry.delete_credential();
+        if let Ok(entry) = entry(id)
+            && let Err(err) = entry.delete_credential()
+            && !matches!(err, keyring::Error::NoEntry)
+        {
+            tracing::warn!("could not delete the saved token: {err}");
         }
         self.accounts.retain(|a| a.id != id);
         if self.active == Some(id) {

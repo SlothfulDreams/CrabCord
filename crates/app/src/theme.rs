@@ -35,8 +35,9 @@ pub const SYMBOLS_FONT_DATA: &[u8] = include_bytes!("../fonts/symbols.ttf");
 /// character none of its presets cover, loading each: a frame-long stall and
 /// hundreds of megabytes on systems with thousands of fonts. The list mirrors
 /// its presets, which come first anyway, and adds the bundled symbols, the
-/// locale's CJK font and the blank font. GPUI drops entries without a Latin `m`, so symbol and
-/// script-only fonts can't be listed; missing families are skipped.
+/// locale's CJK font and the blank font. GPUI drops entries without a Latin
+/// `m`, so symbol and script-only fonts can't be listed; missing families
+/// are skipped.
 pub fn font_fallbacks() -> FontFallbacks {
     static FALLBACKS: LazyLock<FontFallbacks> = LazyLock::new(|| {
         FontFallbacks::from_fonts(
@@ -51,7 +52,7 @@ pub fn font_fallbacks() -> FontFallbacks {
                 BLANK_FONT,
             ]
             .map(String::from)
-            .to_vec(),
+            .into(),
         )
     });
     FALLBACKS.clone()

@@ -40,7 +40,12 @@ pub fn use_apng(
     let image = window.use_asset::<AnimatedPng>(source, cx);
     let now = Instant::now();
     let drawn = &mut cx.default_global::<Drawn>().0;
-    drawn.insert(source.clone(), now);
+    match drawn.get_mut(source) {
+        Some(at) => *at = now,
+        None => {
+            drawn.insert(source.clone(), now);
+        }
+    }
     if drawn.len() > KEEP {
         let idle: Vec<_> = drawn
             .iter()

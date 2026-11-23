@@ -36,7 +36,6 @@ pub fn speak(text: &str) {
 /// Reads `text` aloud and returns once it has been.
 fn say(text: &str) {
     for mut command in commands(text) {
-        let program = command.get_program().to_string_lossy().into_owned();
         match command.stdin(Stdio::piped()).stdout(Stdio::null()).spawn() {
             Ok(mut child) => {
                 // Windows reads the text from standard input.
@@ -48,6 +47,7 @@ fn say(text: &str) {
             }
             Err(err) if err.kind() == ErrorKind::NotFound => continue,
             Err(err) => {
+                let program = command.get_program().to_string_lossy();
                 tracing::warn!("couldn't run {program}: {err}");
                 return;
             }
