@@ -35,8 +35,15 @@ pub enum PanelEvent {
         channel: Snowflake,
         message: Snowflake,
     },
+    /// Show another list in its place: the inbox's tabs.
+    Show(PanelKind),
     Close,
 }
+
+/// How wide the pins and inbox popouts are, as Discord draws them.
+pub const PINS_WIDTH: f32 = 420.;
+pub const INBOX_WIDTH: f32 = 560.;
+pub const POPOUT_HEIGHT: f32 = 640.;
 
 enum State {
     Loading,
@@ -124,6 +131,12 @@ impl MessagePanel {
         };
         this.load(cx);
         this
+    }
+
+    /// Pins and the inbox pop out under their buttons; search results sit
+    /// beside the chat.
+    pub fn is_popout(&self) -> bool {
+        !matches!(self.kind, PanelKind::Search { .. })
     }
 
     pub fn kind(&self) -> &PanelKind {
@@ -320,19 +333,29 @@ impl MessagePanel {
                 _ => {}
             }),
         };
+        let popout = self.is_popout();
         div()
             .id(ElementId::Name(format!("result-{id}").into()))
-            .m_2()
-            .p_3()
-            .rounded_md()
-            .bg(palette.chat)
+            .relative()
+            .mb_2()
+            .mr_1()
+            .rounded(px(8.))
+            .bg(palette.card)
             .border_1()
-            .border_color(palette.divider)
+            .border_color(palette.chip)
             .cursor_pointer()
-            .hover(|s| s.border_color(palette.text_faint))
+            .hover(|s| s.border_color(palette.text_faint.opacity(0.4)))
+            .pl(px(72.))
+            .pr_4()
+            .py_4()
             .flex()
             .flex_col()
             .gap_1()
+            .child(div().absolute().left_4().top(px(18.)).child(avatar(
+                message.author.avatar_url(80),
+                px(40.),
+                None,
+            )))
             .when_some(location, |s, location| {
                 s.child(
                     div()
@@ -361,25 +384,28 @@ impl MessagePanel {
             .child(
                 div()
                     .flex()
-                    .items_center()
+                    .items_baseline()
                     .gap_2()
-                    .child(avatar(message.author.avatar_url(80), px(24.), None))
+                    .line_height(px(22.))
                     .child(
                         div()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(name_color)
                             .child(store.author_name(message)),
                     )
+                    .children(super::guild_tag(&message.author))
                     .child(
                         div()
                             .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(palette.text_faint)
                             .child(format_timestamp(message.timestamp)),
                     ),
             )
             .child(
                 div()
-                    .text_sm()
+                    .line_height(px(22.))
+                    .when(!popout, |s| s.text_sm())
                     .child(render_markdown(&message.content, &markdown, cx)),
             )
             .children(
@@ -397,12 +423,17 @@ impl MessagePanel {
             // Pictures show as thumbnails; anything else is counted.
             .when(!pictures.is_empty(), |s| {
                 s.child(
-                    div().flex().gap_1().children(
-                        pictures
-                            .iter()
-                            .take(4)
-                            .map(|a| image_tile(a, (72, 72), true)),
-                    ),
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_1()
+                        .children(pictures.iter().take(4).map(|a| {
+                            if popout {
+                                image_tile(a, (314, 300), false)
+                            } else {
+                                image_tile(a, (72, 72), true)
+                            }
+                        })),
                 )
             })
             .when(other_files > 0, |s| {
@@ -485,26 +516,128 @@ impl Render for MessagePanel {
                 })
                 .into_any_element(),
         };
+        let body = div()
+            .id("panel-body")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .pt_2()
+            .pl_2()
+            .child(body);
+        if self.is_popout() {
+            let inbox = !matches!(self.kind, PanelKind::Pins(_));
+            let tab = |id: &'static str, label: &'static str, kind: PanelKind| {
+                let selected = self.kind == kind;
+                div()
+                    .id(id)
+                    .flex_1()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .border_b_2()
+                    .border_color(if selected {
+                        palette.strong
+                    } else {
+                        transparent_black()
+                    })
+                    .cursor_pointer()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(if selected {
+                        palette.strong
+                    } else {
+                        palette.text_subtle
+                    })
+                    .hover(|s| s.text_color(palette.strong))
+                    .child(label)
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(PanelEvent::Show(kind.clone()));
+                    }))
+            };
+            return div()
+                .id("message-popout")
+                .w(px(if inbox { INBOX_WIDTH } else { PINS_WIDTH }))
+                .h(px(POPOUT_HEIGHT))
+                .rounded(px(8.))
+                .bg(palette.input)
+                .shadow_lg()
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .occlude()
+                .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(PanelEvent::Close)))
+                .child(
+                    div()
+                        .flex_none()
+                        .p_4()
+                        .when(inbox, |s| s.pb_0())
+                        .border_b_1()
+                        .border_color(palette.chip)
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    Icon::new(if inbox {
+                                        IconName::Inbox
+                                    } else {
+                                        IconName::Pin
+                                    })
+                                    .size_6()
+                                    .text_color(palette.text_subtle),
+                                )
+                                .child(
+                                    div()
+                                        .text_xl()
+                                        .line_height(px(24.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(palette.strong)
+                                        .child(if inbox { "Inbox" } else { "Pinned Messages" }),
+                                ),
+                        )
+                        .when(inbox, |s| {
+                            s.child(
+                                div()
+                                    .h(px(38.))
+                                    .flex()
+                                    .child(tab("inbox-mentions", "Mentions", PanelKind::Mentions))
+                                    .child(tab("inbox-bookmarks", "Bookmarks", PanelKind::Saved)),
+                            )
+                        }),
+                )
+                .child(body)
+                .into_any_element();
+        }
         div()
             .flex_none()
-            .w(px(360.))
+            .w(px(PINS_WIDTH))
             .h_full()
             .flex()
             .flex_col()
-            .bg(palette.sidebar)
+            .bg(palette.chat)
             .border_l_1()
-            .border_color(palette.rail)
+            .border_color(palette.divider)
             .child(
                 div()
                     .flex_none()
-                    .h(px(48.))
+                    .h(px(49.))
                     .px_4()
                     .flex()
                     .items_center()
                     .justify_between()
                     .border_b_1()
-                    .border_color(palette.rail)
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(self.title()))
+                    .border_color(palette.divider)
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(palette.strong)
+                            .child(self.title()),
+                    )
                     .child(
                         div()
                             .id("close-panel")
@@ -515,13 +648,8 @@ impl Render for MessagePanel {
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(PanelEvent::Close))),
                     ),
             )
-            .child(
-                div()
-                    .id("panel-body")
-                    .flex_1()
-                    .overflow_y_scroll()
-                    .child(body),
-            )
+            .child(body)
+            .into_any_element()
     }
 }
 

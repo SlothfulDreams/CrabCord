@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crabcord_api::Snowflake;
 use crabcord_api::models::Status;
@@ -72,6 +72,9 @@ pub struct Workspace {
     friends: Option<Entity<FriendsView>>,
     _friends_subscription: Option<Subscription>,
     panel: Option<Entity<MessagePanel>>,
+    /// The popout last closed by a click outside it, and when: a click on
+    /// its own button closes it that way, and mustn't open it again.
+    closed_popout: Option<(PanelKind, Instant)>,
     _panel_subscription: Option<Subscription>,
     focus_handle: FocusHandle,
     switcher: Option<(Entity<QuickSwitcher>, Subscription)>,
@@ -254,6 +257,7 @@ impl Workspace {
             friends: None,
             _friends_subscription: None,
             panel: None,
+            closed_popout: None,
             _panel_subscription: None,
             focus_handle: cx.focus_handle(),
             switcher: None,
@@ -331,6 +335,13 @@ impl Workspace {
 
     fn open_panel(&mut self, kind: PanelKind, window: &mut Window, cx: &mut Context<Self>) {
         if self
+            .closed_popout
+            .take()
+            .is_some_and(|(closed, at)| closed == kind && at.elapsed() < Duration::from_millis(300))
+        {
+            return;
+        }
+        if self
             .panel
             .as_ref()
             .is_some_and(|p| *p.read(cx).kind() == kind)
@@ -346,8 +357,14 @@ impl Workspace {
             window,
             |this, _, event: &PanelEvent, window, cx| match event {
                 PanelEvent::Close => {
-                    this.panel = None;
+                    if let Some(panel) = this.panel.take() {
+                        this.closed_popout = Some((panel.read(cx).kind().clone(), Instant::now()));
+                    }
                     cx.notify();
+                }
+                PanelEvent::Show(kind) => {
+                    this.panel = None;
+                    this.open_panel(kind.clone(), window, cx);
                 }
                 PanelEvent::Jump { channel, message } => {
                     this.jump_to_message(*channel, *message, window, cx);
@@ -550,13 +567,6 @@ impl Workspace {
                     .gap_3()
                     .pr_3()
                     .child(
-                        button("saved-messages", IconName::Bookmark)
-                            .tooltip(super::tip("Saved Messages"))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_panel(PanelKind::Saved, window, cx);
-                            })),
-                    )
-                    .child(
                         button("inbox", IconName::Inbox)
                             .tooltip(super::tip("Inbox"))
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -650,7 +660,24 @@ impl Render for Workspace {
 
         let user_panel = render_user_panel(&self.session, cx);
 
-        let side_panel = self.panel.clone().map(|p| p.into_any_element());
+        // Pins and the inbox pop out under their buttons, search results
+        // sit beside the chat.
+        let (popout_panel, side_panel) = match &self.panel {
+            Some(panel) if panel.read(cx).is_popout() => {
+                let pins = matches!(panel.read(cx).kind(), PanelKind::Pins(_));
+                let popout = deferred(
+                    div()
+                        .absolute()
+                        .top(px(if pins { 81. } else { 36. }))
+                        .right(px(if pins { 304. } else { 48. }))
+                        .child(panel.clone()),
+                )
+                .with_priority(1);
+                (Some(popout), None)
+            }
+            Some(panel) => (None, Some(panel.clone().into_any_element())),
+            None => (None, None),
+        };
         let members = member_source.filter(|_| shown.is_none()).map(|_| {
             self.member_list
                 .clone()
@@ -829,6 +856,7 @@ impl Render for Workspace {
                 this.toggle_members(cx);
             }))
             .children(switcher)
+            .children(popout_panel)
             .children(self.profile_popout.as_ref().map(|(card, at, _)| {
                 deferred(
                     anchored()

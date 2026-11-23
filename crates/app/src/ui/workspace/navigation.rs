@@ -500,7 +500,9 @@ impl Workspace {
     pub(super) fn member_source(&self, window: &Window, cx: &App) -> Option<MemberSource> {
         // Like Discord, give a narrow window's width to the chat.
         let fits = window.viewport_size().width >= px(MEMBER_LIST_MIN_WINDOW_WIDTH);
-        if !self.show_members || !fits || self.on_friends_page() || self.panel.is_some() {
+        // Search results take the member list's place; popouts float over it.
+        let side_panel = self.panel.as_ref().is_some_and(|p| !p.read(cx).is_popout());
+        if !self.show_members || !fits || self.on_friends_page() || side_panel {
             return None;
         }
         let channel = self.current_channel(cx)?;
