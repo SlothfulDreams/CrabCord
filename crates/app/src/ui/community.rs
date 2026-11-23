@@ -110,10 +110,9 @@ impl Render for ChannelsAndRoles {
         let body = loaded(&self.onboarding).map_or_else(
             |status| status,
             |onboarding| {
-                let prompts: Vec<Value> = onboarding["prompts"]
+                let prompts = onboarding["prompts"]
                     .as_array()
-                    .cloned()
-                    .unwrap_or_default();
+                    .map_or(&[][..], Vec::as_slice);
                 if prompts.is_empty() {
                     return div()
                         .text_sm()
@@ -125,9 +124,8 @@ impl Render for ChannelsAndRoles {
                     .flex()
                     .flex_col()
                     .gap_4()
-                    .children(prompts.into_iter().map(|prompt| {
-                        let options: Vec<Value> =
-                            prompt["options"].as_array().cloned().unwrap_or_default();
+                    .children(prompts.iter().map(|prompt| {
+                        let options = prompt["options"].as_array().map_or(&[][..], Vec::as_slice);
                         div()
                             .flex()
                             .flex_col()
@@ -211,7 +209,7 @@ pub fn open_browse_channels(
                     .child(
                         div()
                             .text_sm()
-                            .child(format!("# {}", channel.name.clone().unwrap_or_default())),
+                            .child(format!("# {}", channel.name.as_deref().unwrap_or_default())),
                     )
                     .child(
                         Switch::new(SharedString::from(format!("pick-{id}")))
@@ -228,7 +226,7 @@ pub fn open_browse_channels(
                 .gap_1()
                 .when_some(group.category, |s, category| {
                     s.child(field_label(
-                        category.name.clone().unwrap_or_default().to_uppercase(),
+                        category.name.as_deref().unwrap_or_default().to_uppercase(),
                     ))
                 })
                 .children(rows)
@@ -353,14 +351,12 @@ impl Render for ServerGuide {
                             }),
                     )
                 };
-                let actions: Vec<Value> = guide["new_member_actions"]
+                let actions = guide["new_member_actions"]
                     .as_array()
-                    .cloned()
-                    .unwrap_or_default();
-                let resources: Vec<Value> = guide["resource_channels"]
+                    .map_or(&[][..], Vec::as_slice);
+                let resources = guide["resource_channels"]
                     .as_array()
-                    .cloned()
-                    .unwrap_or_default();
+                    .map_or(&[][..], Vec::as_slice);
                 div()
                     .flex()
                     .flex_col()

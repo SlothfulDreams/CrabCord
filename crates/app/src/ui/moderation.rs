@@ -151,7 +151,7 @@ pub fn open_nickname(
     });
     input.read(cx).focus_handle(cx).focus(window, cx);
     window.open_dialog(cx, move |dialog, _, _| {
-        let (session, input) = (session.clone(), input.clone());
+        let input = input.clone();
         let target = (!yours).then_some(user);
         let setter = session.clone();
         let set = move |nick: Option<String>, window: &mut Window, cx: &mut App| {

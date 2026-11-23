@@ -26,7 +26,6 @@ type Loaded = (Vec<Value>, Vec<Snowflake>);
 struct Events {
     session: Entity<Session>,
     guild: Snowflake,
-    /// None while loading.
     loaded: Loading<Loaded>,
 }
 
@@ -77,9 +76,10 @@ impl Events {
                 interested.push(event);
             }
             // The count moves with you.
+            let id = event.to_string();
             if let Some(found) = events
                 .iter_mut()
-                .find(|e| e["id"].as_str() == Some(&event.to_string()))
+                .find(|e| e["id"].as_str() == Some(id.as_str()))
             {
                 let count = found["user_count"].as_i64().unwrap_or(0) + if on { 1 } else { -1 };
                 found["user_count"] = Value::from(count.max(0));

@@ -166,8 +166,13 @@ fn thread_items(
 ) -> PopupMenu {
     use crabcord_api::threads::ThreadAction;
     let manage = permissions.contains(Permissions::MANAGE_THREADS);
-    let owner = thread.owner_id == Some(me);
-    let meta = thread.thread_metadata.clone().unwrap_or_default();
+    if !manage && thread.owner_id != Some(me) {
+        return menu;
+    }
+    let (archived, locked) = thread
+        .thread_metadata
+        .as_ref()
+        .map_or((false, false), |meta| (meta.archived, meta.locked));
     let id = thread.id;
     let item = |label: &'static str, action: ThreadAction| {
         let session = session.clone();
@@ -175,16 +180,13 @@ fn thread_items(
             session.update(cx, |s, cx| s.set_thread_state(id, action, cx));
         })
     };
-    if !manage && !owner {
-        return menu;
-    }
-    let mut menu = menu.separator().item(if meta.archived {
+    let mut menu = menu.separator().item(if archived {
         item("Unarchive Thread", ThreadAction::Unarchive)
     } else {
         item("Archive Thread", ThreadAction::Archive)
     });
     if manage {
-        menu = menu.item(if meta.locked {
+        menu = menu.item(if locked {
             item("Unlock Thread", ThreadAction::Unlock)
         } else {
             item("Lock Thread", ThreadAction::Lock)
@@ -235,10 +237,8 @@ pub fn guild_menu(session: Entity<Session>) -> MenuFor {
                     );
                 })
             });
-        if store
-            .guild_permissions(guild_id)
-            .contains(Permissions::CHANGE_NICKNAME)
-        {
+        let permissions = store.guild_permissions(guild_id);
+        if permissions.contains(Permissions::CHANGE_NICKNAME) {
             let me = store.my_id();
             menu = menu.item(super::moderation::nickname_item(
                 session.clone(),
@@ -297,16 +297,12 @@ pub fn guild_menu(session: Entity<Session>) -> MenuFor {
                     }),
                 );
         }
-        let permissions = store.guild_permissions(guild_id);
-        let can_configure = [
-            Permissions::MANAGE_GUILD,
-            Permissions::MANAGE_ROLES,
-            Permissions::MANAGE_EXPRESSIONS,
-            Permissions::BAN_MEMBERS,
-        ]
-        .iter()
-        .any(|p| permissions.contains(*p));
-        if can_configure {
+        if permissions.intersects(
+            Permissions::MANAGE_GUILD
+                | Permissions::MANAGE_ROLES
+                | Permissions::MANAGE_EXPRESSIONS
+                | Permissions::BAN_MEMBERS,
+        ) {
             let session = session.clone();
             menu = menu.item(
                 PopupMenuItem::new("Server Settings").on_click(move |_, _, cx| {
@@ -483,7 +479,9 @@ pub fn user_menu(
     Rc::new(move |menu, user_id, _, cx| {
         let store = &session.read(cx).store;
         let me = store.my_id();
-        let username = store.user(user_id).map_or_default(|u| u.username.clone());
+        let user = store.user(user_id);
+        let username = user.map_or_default(|u| u.username.clone());
+        let bot = user.is_some_and(|u| u.bot);
         let developer = AppSettings::get(cx).developer_mode;
         let guild_permissions = guild
             .and_then(|g| {
@@ -499,7 +497,6 @@ pub fn user_menu(
             PopupMenuItem::new("Profile")
                 .on_click(move |_, window, cx| on_profile(user_id, window, cx)),
         );
-        let bot = store.user(user_id).is_some_and(|u| u.bot);
         if user_id != me {
             let (on_message, mention, call) =
                 (on_message.clone(), session.clone(), session.clone());

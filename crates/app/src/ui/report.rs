@@ -46,7 +46,6 @@ pub fn open(session: Entity<Session>, reported: Reported, window: &mut Window, c
 struct ReportFlow {
     session: Entity<Session>,
     reported: Reported,
-    /// None while loading.
     menu: Loading<Value>,
     /// The pages walked, the current one last.
     path: Vec<i64>,
@@ -315,11 +314,11 @@ impl ReportFlow {
                     .into_any_element()
             }
             "breadcrumbs" => {
-                let trail: Vec<String> = self
+                let trail: Vec<&str> = self
                     .path
                     .iter()
                     .skip(1)
-                    .filter_map(|id| self.node(*id)?["header"].as_str().map(str::to_owned))
+                    .filter_map(|id| self.node(*id)?["header"].as_str())
                     .collect();
                 if trail.is_empty() {
                     return None;
@@ -347,10 +346,10 @@ impl Render for ReportFlow {
             .flatten()
             .filter_map(|e| self.render_element(e, window, cx))
             .collect();
-        let children = node["children"].as_array().cloned().unwrap_or_default();
-        let button = node["button"]["type"].as_str().map(str::to_owned);
+        let children = node["children"].as_array().map_or(&[][..], Vec::as_slice);
+        let button = node["button"]["type"].as_str();
         let target = node["button"]["target"].as_i64();
-        let can_go_back = self.path.len() > 1 && !matches!(button.as_deref(), Some("done"));
+        let can_go_back = self.path.len() > 1 && button != Some("done");
         div()
             .flex()
             .flex_col()
@@ -410,7 +409,7 @@ impl Render for ReportFlow {
                     }))
                     .children(button.and_then(|kind| {
                         let button = Button::new("report-button").primary();
-                        Some(match kind.as_str() {
+                        Some(match kind {
                             "next" => {
                                 button
                                     .label("Next")

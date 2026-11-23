@@ -136,9 +136,7 @@ pub fn open_roles(
                 .unwrap_or(0)
         };
         let mine = position_of(me);
-        let has: Vec<Snowflake> = store
-            .member(guild, user)
-            .map_or_default(|m| m.roles.clone());
+        let has: &[Snowflake] = store.member(guild, user).map_or(&[], |m| &m.roles);
         let rows = server
             .sorted_roles()
             .into_iter()
@@ -340,7 +338,7 @@ pub fn open_follow(
                             .permissions_in(c.id)
                             .contains(Permissions::MANAGE_WEBHOOKS)
                     })
-                    .map(move |c| (guild.properties.name.clone(), c))
+                    .map(move |c| (&guild.properties.name, c))
             })
             .map(|(server, target)| {
                 let (session, target_id) = (session.clone(), target.id);
@@ -349,7 +347,7 @@ pub fn open_follow(
                     .w_full()
                     .label(format!(
                         "{server} — #{}",
-                        target.name.clone().unwrap_or_default()
+                        target.name.as_deref().unwrap_or_default()
                     ))
                     .on_click(move |_, window, cx| {
                         session.update(cx, |s, cx| s.follow_channel(channel, target_id, cx));

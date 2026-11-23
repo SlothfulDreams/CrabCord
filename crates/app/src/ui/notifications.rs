@@ -1,6 +1,8 @@
 //! Notification Settings for a server or a channel: which messages
 //! notify you, as Discord offers them.
 
+use std::borrow::Cow;
+
 use crabcord_api::Snowflake;
 use crabcord_api::models::NotificationLevel;
 use gpui_kit::component::WindowExt as _;
@@ -42,9 +44,8 @@ pub fn open_notification_settings(
         let settings = store
             .guild_settings
             .get(&Some(guild))
-            .cloned()
-            .unwrap_or_default();
-        let (title, current, mut choices) = match target {
+            .map_or_default(Cow::Borrowed);
+        let (title, current) = match target {
             Notifying::Server(_) => (
                 store
                     .guilds
@@ -60,7 +61,6 @@ pub fn open_notification_settings(
                     ),
                     level => level,
                 },
-                LEVELS.to_vec(),
             ),
             Notifying::Channel { channel, .. } => (
                 format!(
@@ -76,19 +76,19 @@ pub fn open_notification_settings(
                     .iter()
                     .find(|o| o.channel_id == channel)
                     .map_or(NotificationLevel::Inherit, |o| o.message_notifications),
-                LEVELS.to_vec(),
             ),
         };
-        if matches!(target, Notifying::Channel { .. }) {
-            choices.push(("Use Server Default", NotificationLevel::Inherit));
-        }
+        let choices = LEVELS.into_iter().chain(
+            matches!(target, Notifying::Channel { .. })
+                .then_some(("Use Server Default", NotificationLevel::Inherit)),
+        );
         let change = {
             let session = session.clone();
             move |change: NotificationChange, cx: &mut App| {
                 session.update(cx, |s, cx| s.change_notifications(Some(guild), change, cx));
             }
         };
-        let levels = choices.into_iter().map(|(label, level)| {
+        let levels = choices.map(|(label, level)| {
             let change = change.clone();
             Button::new(label)
                 .label(label)

@@ -19,7 +19,7 @@ pub fn open_reactors(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let title = match (emoji.id, emoji.name.clone()) {
+    let title = match (emoji.id, emoji.name.as_deref()) {
         (Some(_), Some(name)) => format!("Reactions — :{name}:"),
         (_, name) => format!("Reactions — {}", name.unwrap_or_default()),
     };
@@ -33,7 +33,6 @@ struct Reactors {
     session: Entity<Session>,
     /// The message's server, whose nicknames are shown.
     guild: Option<Snowflake>,
-    /// None while loading.
     users: Loading<Vec<User>>,
 }
 
