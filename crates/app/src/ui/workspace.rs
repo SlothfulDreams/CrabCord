@@ -711,9 +711,8 @@ impl Render for Workspace {
                     .size_full()
                     .flex()
                     .justify_center()
-                    .items_start()
-                    .pt(px(120.))
-                    .bg(black().opacity(0.4))
+                    .items_center()
+                    .bg(black().opacity(0.7))
                     .child(switcher.clone()),
             )
             .with_priority(2)

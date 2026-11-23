@@ -74,7 +74,15 @@ impl Workspace {
             return;
         }
         let session = self.session.clone();
-        let switcher = cx.new(|cx| QuickSwitcher::new(session, window, cx));
+        // The channels before this one, each once, the latest last.
+        let current = self.current_channel(cx);
+        let mut recent: Vec<Snowflake> = Vec::new();
+        for channel in self.back.iter().rev() {
+            if Some(*channel) != current && !recent.contains(channel) {
+                recent.insert(0, *channel);
+            }
+        }
+        let switcher = cx.new(|cx| QuickSwitcher::new(session, recent, window, cx));
         let subscription = cx.subscribe_in(
             &switcher,
             window,
