@@ -10,7 +10,7 @@ use crabcord_voice::clip::{ClipPlayer, SoundTrack};
 use crabcord_voice::download::{Download, Feed, Urgency};
 use crabcord_voice::movie::{self, MoviePlayer};
 use crabcord_voice::video::BgraFrame;
-use futures_util::StreamExt as _;
+use futures::StreamExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};

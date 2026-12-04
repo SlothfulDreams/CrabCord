@@ -108,7 +108,7 @@ is in `packaging/aur`.
 source) and FFmpeg's libraries, then `cargo run --release`. On macOS that's
 `brew install ffmpeg pkg-config`; on Windows, unpack a shared FFmpeg build
 (such as the LGPL one from
-[FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases)),
+[FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds/releases)),
 point `FFMPEG_DIR` at it and add its `bin` folder to `PATH`.
 
 FFmpeg plays the videos in chat (H.264, HEVC, VP8, VP9, AV1).
