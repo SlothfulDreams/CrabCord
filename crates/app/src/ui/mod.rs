@@ -32,7 +32,7 @@ use gpui_kit::*;
 
 use crate::theme::palette;
 
-pub use app::{closing_main_window, open_main_window};
+pub use app::{apply_font_fallbacks, closing_main_window, open_main_window};
 
 /// A tooltip builder for `.tooltip()`, naming an icon-only button.
 pub fn tip(text: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {

@@ -13,6 +13,7 @@ mod spell;
 mod theme;
 mod tray;
 mod tts;
+mod twemoji;
 mod ui;
 mod web_font;
 
@@ -73,6 +74,7 @@ fn main() {
             tracing::warn!("could not load the bundled fonts: {err:#}");
         }
         web_font::load(cx);
+        twemoji::load(cx);
         let app_settings = settings::AppSettings::load();
         actions::bind_keys(&app_settings.keybinds, cx);
         if app_settings.spellcheck {

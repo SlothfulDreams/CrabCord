@@ -287,6 +287,26 @@ struct MainWindow(WeakEntity<CrabCordApp>, AnyWindowHandle);
 impl Global for MainWindow {}
 
 /// Opens the main window, or brings it forward if it's open.
+/// Sets the text's fallback fonts on the window's root, so menus, tooltips
+/// and dialogs get them too.
+fn set_font_fallbacks(window: &mut Window, cx: &mut App) {
+    base::Root::update(window, cx, |root, _, _| {
+        root.text_style().font_fallbacks = Some(crate::theme::font_fallbacks());
+    });
+}
+
+/// Sets the fallback fonts again in every window, after one was added.
+pub fn apply_font_fallbacks(cx: &mut App) {
+    for window in cx.windows() {
+        window
+            .update(cx, |_, window, cx| {
+                set_font_fallbacks(window, cx);
+                window.refresh();
+            })
+            .ok();
+    }
+}
+
 pub fn open_main_window(cx: &mut App) {
     if let Some(MainWindow(app, window)) = cx.try_global::<MainWindow>()
         && app.upgrade().is_some()
@@ -319,10 +339,7 @@ pub fn open_main_window(cx: &mut App) {
     cx.set_global(MainWindow(app.downgrade(), window));
     window
         .update(cx, |_, window, cx| {
-            // On the root so menus, tooltips and dialogs get them too.
-            base::Root::update(window, cx, |root, _, _| {
-                root.text_style().font_fallbacks = Some(crate::theme::font_fallbacks());
-            });
+            set_font_fallbacks(window, cx);
             window.on_window_should_close(cx, |_, cx| {
                 closing_main_window(cx);
                 true

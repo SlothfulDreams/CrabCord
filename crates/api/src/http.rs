@@ -286,6 +286,18 @@ pub async fn fetch_media(url: &str) -> wreq::Result<Vec<u8>> {
     Ok(response.bytes().await?.into())
 }
 
+/// Downloads a file published outside Discord, following the redirects
+/// to wherever it's stored.
+pub async fn fetch_file(url: &str) -> wreq::Result<Vec<u8>> {
+    let response = MEDIA_CLIENT
+        .get(url)
+        .redirect(wreq::redirect::Policy::limited(5))
+        .send()
+        .await?
+        .error_for_status()?;
+    Ok(response.bytes().await?.into())
+}
+
 /// What the web app's page loads from discord.com besides images.
 #[derive(Clone, Copy)]
 pub(crate) enum PageAsset {

@@ -18,6 +18,8 @@ crabcord-rpc.workspace = true
 crabcord-store.workspace = true
 crabcord-voice.workspace = true
 dirs = "7.0.0"
+# Checks the downloaded emoji font against the release it was pinned to.
+sha2 = "0.10.9"
 wuff = { version = "0.2.10", default-features = false, features = ["brotli"] }
 emojis = "0.9.1"
 futures = "0.3.34"

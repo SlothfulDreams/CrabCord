@@ -37,25 +37,30 @@ pub const SYMBOLS_FONT_DATA: &[u8] = include_bytes!("../fonts/symbols.ttf");
 /// its presets, which come first anyway, and adds the bundled symbols, the
 /// locale's CJK font and the blank font. GPUI drops entries without a Latin
 /// `m`, so symbol and script-only fonts can't be listed; missing families
-/// are skipped.
+/// are skipped. Twemoji, once loaded, comes first, so emoji are drawn as
+/// Discord draws them.
 pub fn font_fallbacks() -> FontFallbacks {
-    static FALLBACKS: LazyLock<FontFallbacks> = LazyLock::new(|| {
-        FontFallbacks::from_fonts(
-            [
-                "Noto Sans",
-                "DejaVu Sans",
-                "FreeSans",
-                "Noto Sans Symbols",
-                "Noto Sans Math",
-                SYMBOLS_FONT,
-                cjk_font(&crabcord_api::properties::system_locale()),
-                BLANK_FONT,
-            ]
-            .map(String::from)
-            .into(),
-        )
+    static FALLBACKS: LazyLock<Vec<String>> = LazyLock::new(|| {
+        [
+            "Noto Sans",
+            "DejaVu Sans",
+            "FreeSans",
+            "Noto Sans Symbols",
+            "Noto Sans Math",
+            SYMBOLS_FONT,
+            cjk_font(&crabcord_api::properties::system_locale()),
+            BLANK_FONT,
+        ]
+        .map(String::from)
+        .into()
     });
-    FALLBACKS.clone()
+    let twemoji = crate::twemoji::family().map(String::from);
+    FontFallbacks::from_fonts(
+        twemoji
+            .into_iter()
+            .chain(FALLBACKS.iter().cloned())
+            .collect(),
+    )
 }
 
 /// Works out which installed faces match the fonts and weights most text
