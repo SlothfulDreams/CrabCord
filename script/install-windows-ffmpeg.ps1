@@ -11,3 +11,9 @@ Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-dist
 $dir = (Resolve-Path "ffmpeg-dist\$build").Path
 "FFMPEG_DIR=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append
 "$dir\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+
+# bindgen, run by ffmpeg-sys-next's build script, recurses deep enough over
+# FFmpeg's headers to overflow Windows' 1 MB main-thread stack unless the
+# build scripts are optimised.
+"CARGO_PROFILE_DEV_BUILD_OVERRIDE_OPT_LEVEL=3" | Out-File -FilePath $env:GITHUB_ENV -Append
+"CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_OPT_LEVEL=3" | Out-File -FilePath $env:GITHUB_ENV -Append
