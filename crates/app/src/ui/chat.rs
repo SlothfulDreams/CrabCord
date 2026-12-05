@@ -15,7 +15,7 @@ use crate::session::{Session, SessionEvent};
 use crate::settings::AppSettings;
 use crate::theme::palette;
 
-mod attachments;
+pub(crate) mod attachments;
 mod composer;
 mod header;
 pub mod message;

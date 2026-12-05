@@ -24,6 +24,21 @@ impl Client {
         .await
     }
 
+    /// Tells Discord how far into a video quest's clip you've watched, as
+    /// its player does while it plays; the quest completes once enough is.
+    pub async fn quest_video_progress(
+        &self,
+        quest: Snowflake,
+        seconds: f64,
+    ) -> Result<serde_json::Value> {
+        self.send_json(
+            Method::POST,
+            &format!("/quests/{quest}/video-progress"),
+            serde_json::json!({ "timestamp": seconds }),
+        )
+        .await
+    }
+
     /// The Shop's categories and what each sells.
     pub async fn shop_categories(&self) -> Result<serde_json::Value> {
         self.get("/collectibles-categories?include_bundles=true&include_unpublished=false")

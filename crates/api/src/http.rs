@@ -333,6 +333,13 @@ pub(crate) async fn fetch_page_asset(url: &str, kind: PageAsset) -> wreq::Result
     Ok(response.bytes().await?.into())
 }
 
+/// How many bytes a file on Discord's CDN has, from the start of its
+/// download (which is then dropped).
+pub async fn media_length(url: &str) -> wreq::Result<u64> {
+    let response = open_media(url, 0).await?;
+    Ok(response.content_length().unwrap_or(0))
+}
+
 /// Starts downloading a file from Discord's CDN from byte `from` on, to be
 /// read as it arrives. A server that honours `from` answers 206.
 pub async fn open_media(url: &str, from: u64) -> wreq::Result<wreq::Response> {

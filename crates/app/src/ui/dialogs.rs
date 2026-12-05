@@ -13,6 +13,7 @@ pub mod group_dm;
 pub mod invite;
 pub mod moderation;
 pub mod notifications;
+pub mod quest_video;
 pub mod report;
 pub mod server_safety;
 pub mod shortcuts;

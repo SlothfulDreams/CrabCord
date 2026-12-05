@@ -460,10 +460,29 @@ impl QuestsPage {
         }
     }
 
-    fn enroll(&mut self, quest: Snowflake, cx: &mut Context<Self>) {
+    /// Accepts the quest; a video quest's clip then plays, as Start Video
+    /// Quest does in Discord.
+    fn enroll(
+        &mut self,
+        quest: Snowflake,
+        clip: Option<crate::ui::dialogs::quest_video::QuestClip>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let client = self.session.read(cx).client.clone();
+        let window_handle = window.window_handle();
+        let session = self.session.clone();
         cx.spawn(async move |this, cx| {
             let status = on_tokio(async move { client.enroll_quest(quest).await }).await;
+            if status.is_ok()
+                && let Some(clip) = clip
+            {
+                window_handle
+                    .update(cx, |_, window, cx| {
+                        crate::ui::dialogs::quest_video::open(session, clip, window, cx);
+                    })
+                    .ok();
+            }
             this.update(cx, |this, cx| {
                 if let (Ok(status), Some(Ok(quests))) = (status, this.quests.as_mut()) {
                     for q in quests.iter_mut() {
@@ -481,7 +500,53 @@ impl QuestsPage {
 }
 
 fn asset(path: &str) -> String {
+    if path.starts_with("https://") {
+        return path.to_owned();
+    }
     format!("https://cdn.discordapp.com/{path}")
+}
+
+/// A video quest's clip, how long Discord wants it watched, and how much
+/// already counts. None for other kinds of quest.
+fn quest_clip(quest: &Value, id: Snowflake) -> Option<crate::ui::dialogs::quest_video::QuestClip> {
+    let task = &quest["config"]["task_config_v2"]["tasks"]["WATCH_VIDEO"];
+    let assets = &task["assets"];
+    let video = [&assets["video_low_res"], &assets["video"]]
+        .into_iter()
+        .find(|v| v["url"].as_str().is_some_and(|u| u.ends_with(".mp4")))?;
+    let target = task["target"].as_f64()?;
+    let watched = quest["user_status"]["progress"]["WATCH_VIDEO"]["value"]
+        .as_f64()
+        .unwrap_or(0.);
+    let dimension = |key: &str| video[key].as_u64().and_then(|n| u32::try_from(n).ok());
+    Some(crate::ui::dialogs::quest_video::QuestClip {
+        quest: id,
+        name: quest["config"]["messages"]["quest_name"]
+            .as_str()
+            .unwrap_or("Video Quest")
+            .to_owned(),
+        url: asset(video["url"].as_str()?),
+        size: (
+            dimension("width").unwrap_or(1280),
+            dimension("height").unwrap_or(720),
+        ),
+        target,
+        watched,
+    })
+}
+
+/// The clip of the loaded quest `id`, read again when its button is
+/// pressed so the progress is current.
+fn quest_clip_again(
+    quests: &Loading<Vec<Value>>,
+    id: Snowflake,
+) -> Option<crate::ui::dialogs::quest_video::QuestClip> {
+    let quests = quests.as_ref()?.as_ref().ok()?;
+    let id_text = id.0.to_string();
+    let quest = quests
+        .iter()
+        .find(|q| q["id"].as_str() == Some(id_text.as_str()))?;
+    quest_clip(quest, id)
 }
 
 /// "27D 0H", the time left as Discord writes it on a quest.
@@ -533,6 +598,8 @@ impl Render for QuestsPage {
                         .and_then(|id| id.parse().ok())
                         .map_or_default(Snowflake);
                     let enrolled = !quest["user_status"]["enrolled_at"].is_null();
+                    let completed = !quest["user_status"]["completed_at"].is_null();
+                    let clip = quest_clip(quest, id);
                     let hero = config["assets"]["hero"]
                         .as_str()
                         .or(config["assets"]["quest_bar_hero"].as_str())
@@ -634,21 +701,44 @@ impl Render for QuestsPage {
                                         .text_color(palette.text)
                                         .child(format!("Claim {reward}")),
                                 )
-                                .child(
+                                .child({
+                                    // A video quest plays here: Discord's
+                                    // Start Video Quest, then Resume Video.
+                                    let label = match (&clip, enrolled) {
+                                        (Some(_), _) if completed => "Quest Completed",
+                                        (Some(clip), true) if clip.watched > 0. => "Resume Video",
+                                        (Some(_), _) => "Start Video Quest",
+                                        (None, true) => "Quest Accepted",
+                                        (None, false) => "Accept Quest",
+                                    };
+                                    let playable = clip.is_some() && !completed;
+                                    let session = self.session.clone();
                                     Button::new(SharedString::from(format!("quest-{}", id.0)))
-                                        .map(|b| if enrolled { b.secondary() } else { b.primary() })
+                                        .map(|b| {
+                                            if enrolled && !playable {
+                                                b.secondary()
+                                            } else {
+                                                b.primary()
+                                            }
+                                        })
                                         .w_full()
                                         .h_9()
-                                        .label(if enrolled {
-                                            "Quest Accepted"
-                                        } else {
-                                            "Accept Quest"
-                                        })
-                                        .disabled(enrolled || claimed_tab)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.enroll(id, cx);
-                                        })),
-                                ),
+                                        .label(label)
+                                        .disabled((enrolled && !playable) || claimed_tab)
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            let clip = quest_clip_again(&this.quests, id);
+                                            if enrolled && let Some(clip) = clip {
+                                                crate::ui::dialogs::quest_video::open(
+                                                    session.clone(),
+                                                    clip,
+                                                    window,
+                                                    cx,
+                                                );
+                                            } else {
+                                                this.enroll(id, clip, window, cx);
+                                            }
+                                        }))
+                                }),
                         )
                 });
                 div()

@@ -467,6 +467,13 @@ impl InlineVideo {
         self.move_seek_bar(window, cx);
     }
 
+    /// Where playback is, and whether it's moving (not paused, loading,
+    /// buffering or ended).
+    pub fn progress(&self) -> (Duration, bool) {
+        let moving = matches!(self.state, State::Playing) && !self.buffering;
+        (self.position, moving)
+    }
+
     /// The size the chat shows the video at.
     pub fn size(&self) -> (u32, u32) {
         self.size
