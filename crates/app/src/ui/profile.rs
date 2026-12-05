@@ -22,6 +22,7 @@ use crate::session::{Session, SessionEvent, on_tokio};
 use crate::theme::{hex, palette};
 
 mod activity;
+mod badges;
 mod popout;
 
 /// The full profile's left column, where its effect plays.
@@ -77,6 +78,10 @@ pub struct ProfileCard {
     _avatar_color: Task<()>,
     /// Redraws the Spotify card's progress each second.
     _tick: Option<Task<()>>,
+    /// The details behind the profile's badges (tiers, pictures), once
+    /// fetched.
+    badge_details: Vec<std::rc::Rc<serde_json::Value>>,
+    _badges: Option<Task<()>>,
     _session_events: Subscription,
     _fetch: Task<()>,
 }
@@ -170,10 +175,13 @@ impl ProfileCard {
             avatar_color: None,
             _avatar_color: avatar_color,
             _tick: None,
+            badge_details: Vec::new(),
+            _badges: None,
             _session_events: session_events,
             _fetch: fetch,
         };
         this.load_effect(cx);
+        this.load_badges(cx);
         this
     }
 
@@ -442,17 +450,7 @@ impl Render for ProfileCard {
             .banner
             .as_deref()
             .map(|hash| crabcord_api::cdn::user_banner(user.id, hash, 600, true));
-        let badges: Vec<(String, String)> = self.profile.as_ref().map_or_default(|p| {
-            p.badges
-                .iter()
-                .map(|b| {
-                    (
-                        crabcord_api::cdn::badge_icon(&b.icon),
-                        b.description.clone(),
-                    )
-                })
-                .collect()
-        });
+        let badges = badges::badge_row(self.badges(), display_name.clone(), false);
         let roles: Vec<_> = self
             .guild
             .and_then(|g| {
@@ -593,19 +591,7 @@ impl Render for ProfileCard {
                                             .child(pronouns)
                                     })
                                     .children(super::guild_tag(&user))
-                                    .children(badges.into_iter().enumerate().map(
-                                        |(index, (url, description))| {
-                                            div()
-                                                .id(ElementId::Name(
-                                                    format!("full-badge-{index}").into(),
-                                                ))
-                                                .size_5()
-                                                .child(img(url).size_5())
-                                                .tooltip(move |_, cx| {
-                                                    super::tip_view(description.clone(), cx)
-                                                })
-                                        },
-                                    )),
+                                    .children(badges),
                             ),
                     )
                     .when(!me, |s| {

@@ -79,17 +79,7 @@ impl ProfileCard {
             .as_ref()
             .and_then(|p| p.user_profile.as_ref()?.pronouns.clone())
             .filter(|p| !p.is_empty());
-        let badges: Vec<(String, String)> = self.profile.as_ref().map_or_default(|p| {
-            p.badges
-                .iter()
-                .map(|b| {
-                    (
-                        crabcord_api::cdn::badge_icon(&b.icon),
-                        b.description.clone(),
-                    )
-                })
-                .collect()
-        });
+        let badges = super::badges::badge_row(self.badges(), display_name.clone(), true);
         let mutual_guilds = self.profile.as_ref().and_then(|p| p.mutual_guilds.as_ref());
         let mutual_servers = mutual_guilds.map_or(0, Vec::len);
         // The first mutual server's icon leads the line, as in Discord.
@@ -323,23 +313,7 @@ impl ProfileCard {
                                     })
                                     .children(guild_tag),
                             )
-                            .when(!badges.is_empty(), |s| {
-                                s.child(div().mt_1().flex().flex_wrap().gap(px(2.)).children(
-                                    badges.into_iter().enumerate().map(
-                                        |(index, (url, description))| {
-                                            div()
-                                                .id(ElementId::Name(
-                                                    format!("badge-{index}").into(),
-                                                ))
-                                                .size_5()
-                                                .child(img(url).size_5())
-                                                .tooltip(move |_, cx| {
-                                                    crate::ui::tip_view(description.clone(), cx)
-                                                })
-                                        },
-                                    ),
-                                ))
-                            }),
+                            .children(badges),
                     )
                     .when(!mutuals.is_empty(), |s| {
                         s.child(

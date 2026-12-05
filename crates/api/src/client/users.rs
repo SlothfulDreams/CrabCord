@@ -49,6 +49,13 @@ impl Client {
         self.get(&path).await
     }
 
+    /// A user's badges in detail: each one's tiers, rarity, progress and
+    /// pictures, in the order their profile shows them.
+    pub async fn user_badges(&self, user: Snowflake) -> Result<Vec<serde_json::Value>> {
+        let body: serde_json::Value = self.get(&format!("/users/{user}/badges")).await?;
+        Ok(body["badges"].as_array().cloned().unwrap_or_default())
+    }
+
     /// The questions Discord asks to report a `kind` of thing: "message",
     /// "user", "guild" and so on.
     pub async fn report_menu(&self, kind: &str) -> Result<serde_json::Value> {

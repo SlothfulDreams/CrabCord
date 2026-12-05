@@ -17,6 +17,7 @@ gpui_kit::assets::icon_assets!(
         Gift,
         CircleCheck,
         ListChecks,
+        Lock,
         MapPin,
         Store,
         ArrowLeft,
