@@ -357,13 +357,14 @@ mod platform {
 
     #[cfg(windows)]
     fn set_overlay(window: &gpui_kit::Window, unread: u32) {
-        use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
         use windows::Win32::Foundation::HWND;
         use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
         use windows::Win32::UI::Shell::{ITaskbarList3, TaskbarList};
         use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON};
         use windows::core::HSTRING;
-        let Ok(handle) = window.window_handle() else {
+        // The trait's handle, not GPUI's own `window_handle`.
+        let Ok(handle) = HasWindowHandle::window_handle(window) else {
             return;
         };
         let RawWindowHandle::Win32(win32) = handle.as_raw() else {
