@@ -13,6 +13,7 @@ use gpui_kit::*;
 
 use crate::session::Session;
 use crate::settings::AppSettings;
+use crate::theme::{EMOJI_FONT, palette};
 use crate::ui::chat::composer::PickerTarget;
 use crate::ui::chat::{ChatEvent, ChatView};
 use crate::ui::menus::{copy_icon_item, danger_menu_item, icon_menu_item};
@@ -71,6 +72,66 @@ impl ChatView {
                     this.update(cx, |view, cx| view.session.update(cx, |s, cx| f(s, cx)))
                         .ok();
                 })
+            };
+            // Discord's row of the four emoji used most lately, to react
+            // with in one click.
+            let quick: Vec<_> = AppSettings::get(cx)
+                .frequent_emoji
+                .iter()
+                .take(4)
+                .cloned()
+                .collect();
+            let can_react = permissions.contains(Permissions::ADD_REACTIONS) || guild.is_none();
+            let menu = if can_react && !quick.is_empty() {
+                let react = this.clone();
+                menu.item(PopupMenuItem::element(move |_, _| {
+                    let palette = palette();
+                    div()
+                        .flex()
+                        .gap_2()
+                        .py_1()
+                        .children(quick.iter().map(|emoji| {
+                            let face: AnyElement = match emoji.url(64) {
+                                Some(url) => {
+                                    crate::ui::media::media(url).size_6().into_any_element()
+                                }
+                                None => div()
+                                    .font_family(EMOJI_FONT)
+                                    .text_size(px(22.))
+                                    .child(emoji.name.clone().unwrap_or_default())
+                                    .into_any_element(),
+                            };
+                            let (react, emoji) = (react.clone(), emoji.clone());
+                            div()
+                                .id(ElementId::Name(
+                                    format!("menu-quick-{}", emoji.reaction_key()).into(),
+                                ))
+                                .size(px(40.))
+                                .rounded(px(8.))
+                                .bg(palette.chip.opacity(0.5))
+                                .hover(|s| s.bg(palette.chip))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(face)
+                                .on_click(move |_, window, cx| {
+                                    let emoji = emoji.clone();
+                                    react
+                                        .update(cx, |view, cx| {
+                                            AppSettings::update(cx, |s| s.note_emoji(&emoji));
+                                            let channel = view.channel;
+                                            view.session.update(cx, |s, cx| {
+                                                s.toggle_reaction(channel, id, emoji, false, cx);
+                                            });
+                                        })
+                                        .ok();
+                                    window.refresh();
+                                })
+                        }))
+                }))
+                .separator()
+            } else {
+                menu
             };
             // In Discord's order: reacting, then answering, then the rest,
             // with the destructive actions last and in red.

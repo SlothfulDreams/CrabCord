@@ -194,6 +194,7 @@ static SHOW_EMBEDS: AtomicBool = AtomicBool::new(true);
 static INLINE_MEDIA: AtomicBool = AtomicBool::new(true);
 static ANIMATE_EMOJI: AtomicBool = AtomicBool::new(true);
 static ANIMATE_AVATARS: AtomicBool = AtomicBool::new(true);
+static SKIN_TONE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 /// Whether embeds and link previews show under messages.
 pub fn show_embeds() -> bool {
@@ -208,6 +209,11 @@ pub fn inline_media() -> bool {
 /// Whether animated emoji move.
 pub fn animate_emoji() -> bool {
     ANIMATE_EMOJI.load(Ordering::Relaxed)
+}
+
+/// The skin tone chosen for emoji, 0 (none) to 5 (dark).
+pub fn skin_tone() -> u8 {
+    SKIN_TONE.load(Ordering::Relaxed)
 }
 
 /// Whether avatars play when hovered.
@@ -343,6 +349,9 @@ pub struct AppSettings {
     /// Emoji picked lately, most recent first: the picker's Frequently
     /// Used row and the quick reactions over a hovered message.
     pub frequent_emoji: Vec<crabcord_api::models::PartialEmoji>,
+    /// The skin tone emoji are picked in, 0 (none) to 5 (dark), as the
+    /// picker's hand chooses it.
+    pub emoji_skin_tone: u8,
     /// Messages without avatars, a line each.
     pub compact: bool,
     /// The size of message text, in pixels.
@@ -477,6 +486,7 @@ impl Default for AppSettings {
             user_volumes: BTreeMap::new(),
             muted_users: Vec::new(),
             frequent_emoji: Vec::new(),
+            emoji_skin_tone: 0,
             compact: false,
             chat_font_size: DEFAULT_CHAT_FONT_SIZE,
             zoom: 1.0,
@@ -550,6 +560,7 @@ impl AppSettings {
     /// colours.
     pub fn apply(&self, cx: &mut App) {
         CLOCK_24H.store(self.clock_24h, Ordering::Relaxed);
+        SKIN_TONE.store(self.emoji_skin_tone.min(5), Ordering::Relaxed);
         ROLE_COLORS.store(self.role_colors, Ordering::Relaxed);
         let display = [
             (&SHOW_EMBEDS, self.show_embeds),

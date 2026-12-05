@@ -74,6 +74,57 @@ pub struct EmojiPicker {
 impl EventEmitter<PickerEvent> for EmojiPicker {}
 
 impl EmojiPicker {
+    /// Discord's skin tone selector: a clapping hand in the chosen tone,
+    /// opening all six.
+    fn skin_tone_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_kit::component::button::ButtonVariants as _;
+        use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+        let now = usize::from(crate::settings::skin_tone());
+        let this = cx.weak_entity();
+        gpui_kit::component::button::Button::new("skin-tone")
+            .text()
+            .size_10()
+            .child(
+                div()
+                    .font_family(crate::theme::EMOJI_FONT)
+                    .text_size(px(24.))
+                    .child(clapping(now)),
+            )
+            .tooltip(format!(
+                "Select emoji skin tone, {}",
+                SKIN_TONE_NAMES[now.min(5)]
+            ))
+            .dropdown_menu(move |mut menu, _, _| {
+                for (tone, name) in SKIN_TONE_NAMES.into_iter().enumerate() {
+                    let this = this.clone();
+                    menu = menu.item(
+                        PopupMenuItem::element(move |_, _| {
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .font_family(crate::theme::EMOJI_FONT)
+                                        .text_size(px(22.))
+                                        .child(clapping(tone)),
+                                )
+                                .child(div().text_sm().child(name))
+                        })
+                        .checked(tone == now)
+                        .on_click(move |_, _, cx| {
+                            let tone = tone as u8;
+                            crate::settings::AppSettings::update(cx, |s| s.emoji_skin_tone = tone);
+                            this.update(cx, |picker, cx| picker.refresh(cx)).ok();
+                        }),
+                    );
+                }
+                menu
+            })
+    }
+}
+
+impl EmojiPicker {
     pub fn new(
         session: Entity<Session>,
         guild: Option<Snowflake>,
@@ -295,6 +346,33 @@ pub fn expand_custom_emoji(store: &Store, guild: Option<Snowflake>, text: &str) 
     out
 }
 
+/// The tones the picker's hand offers, in Discord's order.
+const SKIN_TONES: [emojis::SkinTone; 6] = [
+    emojis::SkinTone::Default,
+    emojis::SkinTone::Light,
+    emojis::SkinTone::MediumLight,
+    emojis::SkinTone::Medium,
+    emojis::SkinTone::MediumDark,
+    emojis::SkinTone::Dark,
+];
+
+/// What Discord calls each tone.
+const SKIN_TONE_NAMES: [&str; 6] = [
+    "Default",
+    "Light skin tone",
+    "Medium-light skin tone",
+    "Medium skin tone",
+    "Medium-dark skin tone",
+    "Dark skin tone",
+];
+
+/// 👏 in `tone`.
+fn clapping(tone: usize) -> &'static str {
+    emojis::get("👏")
+        .and_then(|e| e.with_skin_tone(SKIN_TONES[tone.min(5)]))
+        .map_or("👏", |e| e.as_str())
+}
+
 /// Custom emoji the user may use here, then unicode emoji, matching `query`.
 pub fn search_emoji(
     store: &Store,
@@ -334,6 +412,7 @@ pub fn search_emoji(
         .take(limit)
         .collect();
 
+    let tone = SKIN_TONES[usize::from(crate::settings::skin_tone().min(5))];
     for emoji in emojis::iter() {
         if items.len() >= limit {
             break;
@@ -344,13 +423,15 @@ pub fn search_emoji(
         {
             continue;
         }
+        // Shown, and picked, in the chosen skin tone where it has one.
+        let shown = emoji.with_skin_tone(tone).unwrap_or(emoji);
         let Some(code) = emoji.shortcode() else {
             continue;
         };
         let hit = matches(code) || emoji.shortcodes().any(matches) || matches(emoji.name());
         if hit {
             items.push(PickerEmoji {
-                emoji: PartialEmoji::unicode(emoji.as_str()),
+                emoji: PartialEmoji::unicode(shown.as_str()),
                 name: code.to_owned(),
                 section: group_name(emoji.group()).into(),
             });
@@ -571,6 +652,9 @@ impl Render for EmojiPicker {
                             .pb_3()
                             .border_b_1()
                             .border_color(palette.chip)
+                            .flex()
+                            .items_center()
+                            .gap_2()
                             .child(
                                 div()
                                     .w(px(300.))
@@ -589,7 +673,8 @@ impl Render for EmojiPicker {
                                                 .text_color(palette.text),
                                         ),
                                     ),
-                            ),
+                            )
+                            .child(self.skin_tone_button(cx)),
                     )
                     .child(
                         div()
