@@ -85,8 +85,7 @@ impl ChatView {
         if content.is_empty() && (self.uploads.is_empty() || self.editing.is_some()) {
             return;
         }
-        self.composer
-            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.set_composer("", window, cx);
         self.last_typing = None;
         // Replying means the new messages have been seen.
         self.unread_after = None;
@@ -121,8 +120,7 @@ impl ChatView {
                 Ok(false) => {}
                 Err(problem) => {
                     // Put the command back so it can be fixed.
-                    self.composer
-                        .update(cx, |state, cx| state.set_value(content, window, cx));
+                    self.set_composer(content, window, cx);
                     cx.emit(ChatEvent::Notify(problem.to_string().into()));
                     return;
                 }
@@ -299,8 +297,8 @@ impl ChatView {
         let head = &new_text[..before.len() + inserted.len()];
         let line = head.matches('\n').count() as u32;
         let column = head.rsplit('\n').next().map_or(0, |l| l.chars().count()) as u32;
+        self.set_composer(new_text, window, cx);
         self.composer.update(cx, |state, cx| {
-            state.set_value(new_text, window, cx);
             state.set_cursor_position(Position::new(line, column), window, cx);
         });
         self.completion = None;
@@ -417,16 +415,14 @@ impl ChatView {
         };
         self.reply_to = None;
         self.editing = Some(message);
-        self.composer
-            .update(cx, |state, cx| state.set_value(content, window, cx));
+        self.set_composer(content, window, cx);
         self.focus_composer(window, cx);
         self.invalidate_rows(cx);
     }
 
     fn cancel_compose_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.editing.take().is_some() {
-            self.composer
-                .update(cx, |state, cx| state.set_value("", window, cx));
+            self.set_composer("", window, cx);
         }
         self.reply_to = None;
         self.scheduled_for = None;
@@ -765,12 +761,24 @@ impl ChatView {
             .into_any_element()
     }
 
+    /// Replaces the composer's text. `set_value` sends no change event, so
+    /// the spellcheck underlines are redone here.
+    fn set_composer(
+        &mut self,
+        text: impl Into<input::InputContent>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.composer
+            .update(cx, |state, cx| state.set_value(text, window, cx));
+        self.check_spelling(cx);
+    }
+
     /// Lists the apps' commands, which is how apps are run here.
     fn use_apps(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.composer.update(cx, |state, cx| {
-            state.set_value("/", window, cx);
-            state.focus(window, cx);
-        });
+        self.set_composer("/", window, cx);
+        self.composer
+            .update(cx, |state, cx| state.focus(window, cx));
     }
 
     /// The plus at the composer's left: Discord's menu for adding files,

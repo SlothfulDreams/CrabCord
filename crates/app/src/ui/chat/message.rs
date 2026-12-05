@@ -627,6 +627,12 @@ impl ChatView {
                     s.child(
                         div()
                             .text_color(text_color)
+                            // "(edited)" follows the text, as in Discord,
+                            // wrapping under it only when the line is full.
+                            .flex()
+                            .flex_wrap()
+                            .items_baseline()
+                            .gap_x_1()
                             .child(render_markdown(&message.content, &markdown, cx))
                             .when_some(message.edited_timestamp, |s, _| {
                                 s.child(
