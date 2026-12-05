@@ -198,6 +198,12 @@ pub struct SettingsView {
 impl EventEmitter<SettingsEvent> for SettingsView {}
 
 impl SettingsView {
+    /// Shows Voice & Video, as the voice menus' "Voice Settings" does.
+    pub fn show_voice(&mut self, cx: &mut Context<Self>) {
+        self.section = Section::Voice;
+        cx.notify();
+    }
+
     pub fn new(
         session: Entity<Session>,
         voice_panel: Option<AnyView>,

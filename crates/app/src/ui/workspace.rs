@@ -331,6 +331,18 @@ impl Workspace {
         this
     }
 
+    fn open_voice_settings(
+        &mut self,
+        _: &crate::actions::OpenVoiceSettings,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_settings(&OpenSettings, window, cx);
+        if let Some((view, _)) = &self.settings {
+            view.update(cx, |view, cx| view.show_voice(cx));
+        }
+    }
+
     fn open_settings(&mut self, _: &OpenSettings, window: &mut Window, cx: &mut Context<Self>) {
         let session = self.session.clone();
         let control = session.read(cx).voice_settings.control.clone();
@@ -976,6 +988,7 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(Self::toggle_switcher))
             .on_action(cx.listener(Self::open_settings))
+            .on_action(cx.listener(Self::open_voice_settings))
             .on_action(cx.listener(|this, _: &PreviousChannel, window, cx| {
                 this.step_channel(-1, window, cx);
             }))

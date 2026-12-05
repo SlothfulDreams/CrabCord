@@ -63,9 +63,16 @@ fn audio_devices() -> (Vec<String>, Vec<String>) {
     devices.lock().map_or_default(|d| d.clone())
 }
 
-/// The chevron beside mute or deafen: picks the input or output device.
-pub(crate) fn device_menu(id: &'static str, output: bool, active: bool) -> impl IntoElement {
+/// The chevron beside mute or deafen: Discord's Input Options or Output
+/// Options, with the device, input profile, volume and Voice Settings.
+pub(crate) fn device_menu(
+    id: &'static str,
+    output: bool,
+    active: bool,
+    session: &Entity<Session>,
+) -> impl IntoElement {
     let palette = palette();
+    let session = session.clone();
     // The text variant has no padding, which would squeeze the chevron out
     // of a button this narrow.
     let button = Button::new(id)
@@ -82,20 +89,51 @@ pub(crate) fn device_menu(id: &'static str, output: bool, active: bool) -> impl 
                     palette.text_subtle
                 }),
         )
-        .dropdown_menu_with_anchor(Anchor::BottomLeft, move |mut menu, _, cx| {
+        .tooltip(if output {
+            "Output Options"
+        } else {
+            "Input Options"
+        })
+        .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, window, cx| {
+            voice_options(menu, output, &session, window, cx)
+        });
+    div()
+        .flex_none()
+        .rounded_r(px(8.))
+        .when(active, |s| s.bg(palette.chip))
+        .hover(|s| s.bg(palette.chip))
+        .child(button)
+}
+
+/// The contents of Input Options or Output Options.
+fn voice_options(
+    menu: PopupMenu,
+    output: bool,
+    session: &Entity<Session>,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let settings = AppSettings::get(cx).clone();
+    let selected = if output {
+        settings.output_device.clone()
+    } else {
+        settings.input_device.clone()
+    };
+    let device_label = if output {
+        "Output Device"
+    } else {
+        "Input Device"
+    };
+    let mut menu = menu.min_w(px(220.)).submenu(
+        format!(
+            "{device_label}: {}",
+            selected.as_deref().unwrap_or("Default")
+        ),
+        window,
+        cx,
+        move |mut menu, _, _| {
             let (inputs, outputs) = audio_devices();
             let devices = if output { outputs } else { inputs };
-            let settings = AppSettings::get(cx);
-            let selected = if output {
-                settings.output_device.clone()
-            } else {
-                settings.input_device.clone()
-            };
-            menu = menu.label(if output {
-                "OUTPUT DEVICE"
-            } else {
-                "INPUT DEVICE"
-            });
             let options = std::iter::once(("Default".to_owned(), None))
                 .chain(devices.into_iter().map(|d| (d.clone(), Some(d))));
             for (label, value) in options {
@@ -112,13 +150,166 @@ pub(crate) fn device_menu(id: &'static str, output: bool, active: bool) -> impl 
                 }));
             }
             menu
+        },
+    );
+    if !output {
+        menu = menu.submenu(
+            format!("Input Profile: {}", InputProfile::of(&settings).label()),
+            window,
+            cx,
+            |mut menu, _, cx| {
+                let current = InputProfile::of(AppSettings::get(cx));
+                for profile in [
+                    InputProfile::VoiceIsolation,
+                    InputProfile::Studio,
+                    InputProfile::Custom,
+                ] {
+                    menu = menu.item(
+                        PopupMenuItem::element(move |_, _| {
+                            let palette = palette();
+                            div()
+                                .flex()
+                                .flex_col()
+                                .child(div().text_sm().child(profile.label()))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(palette.text_muted)
+                                        .child(profile.description()),
+                                )
+                        })
+                        .checked(profile == current)
+                        .on_click(move |_, window, cx| profile.choose(window, cx)),
+                    );
+                }
+                menu
+            },
+        );
+    }
+    // The volume slider, as the menu's own row.
+    let control = session.read(cx).voice_settings.control.clone();
+    let start = if output {
+        settings.output_volume
+    } else {
+        settings.input_volume
+    };
+    let slider = cx.new(|_| {
+        gpui_kit::component::slider::SliderState::new()
+            .min(0.)
+            .max(200.)
+            .step(1.)
+            .default_value(start * 100.)
+    });
+    cx.subscribe(
+        &slider,
+        move |_, _, event: &gpui_kit::component::slider::SliderEvent, cx| {
+            use gpui_kit::component::slider::SliderEvent;
+            let (value, save) = match event {
+                SliderEvent::Change(value) => (value.start() / 100., false),
+                SliderEvent::Release(value) => (value.start() / 100., true),
+            };
+            // The audio follows while dragging; the setting is saved on release.
+            if output {
+                control.set_output_volume(value);
+            } else {
+                control.set_input_volume(value);
+            }
+            if save {
+                AppSettings::update(cx, move |s| {
+                    if output {
+                        s.output_volume = value;
+                    } else {
+                        s.input_volume = value;
+                    }
+                });
+            }
+        },
+    )
+    .detach();
+    let volume_label = if output {
+        "Output Volume"
+    } else {
+        "Input Volume"
+    };
+    menu.separator()
+        .item(PopupMenuItem::element(move |_, _| {
+            let palette = palette();
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .py_1()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(palette.text_muted)
+                        .child(volume_label),
+                )
+                .child(gpui_kit::component::slider::Slider::new(&slider))
+        }))
+        .separator()
+        .item(menu_item("Voice Settings").on_click(|_, window, cx| {
+            window.dispatch_action(Box::new(crate::actions::OpenVoiceSettings), cx);
+        }))
+}
+
+/// Discord's input profiles: presets of the voice processing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InputProfile {
+    VoiceIsolation,
+    Studio,
+    Custom,
+}
+
+impl InputProfile {
+    /// The profile the processing switches add up to.
+    fn of(settings: &AppSettings) -> Self {
+        match (
+            settings.noise_suppression,
+            settings.echo_cancellation,
+            settings.automatic_gain_control,
+        ) {
+            (true, true, true) => Self::VoiceIsolation,
+            (false, false, false) => Self::Studio,
+            _ => Self::Custom,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::VoiceIsolation => "Voice Isolation",
+            Self::Studio => "Studio",
+            Self::Custom => "Custom",
+        }
+    }
+
+    fn description(self) -> &'static str {
+        match self {
+            Self::VoiceIsolation => "Just your beautiful voice: let Discord cut through the noise",
+            Self::Studio => "Pure audio: open mic with no processing",
+            Self::Custom => "Advanced mode: give me all the buttons and dials!",
+        }
+    }
+
+    /// Voice Isolation and Studio set the processing; Custom opens the
+    /// switches to set it by hand.
+    fn choose(self, window: &mut Window, cx: &mut App) {
+        let on = match self {
+            Self::VoiceIsolation => true,
+            Self::Studio => false,
+            Self::Custom => {
+                window.dispatch_action(Box::new(crate::actions::OpenVoiceSettings), cx);
+                return;
+            }
+        };
+        AppSettings::update(cx, |s| {
+            s.noise_suppression = on;
+            s.echo_cancellation = on;
+            s.automatic_gain_control = on;
         });
-    div()
-        .flex_none()
-        .rounded_r(px(8.))
-        .when(active, |s| s.bg(palette.chip))
-        .hover(|s| s.bg(palette.chip))
-        .child(button)
+    }
 }
 
 /// What Discord calls each status, under your name.
@@ -337,12 +528,12 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
         .child(div().flex_1())
         .child(pair(
             mute_button,
-            device_menu("input-devices", false, muted).into_any_element(),
+            device_menu("input-devices", false, muted, session).into_any_element(),
         ))
         .child(
             pair(
                 deafen_button,
-                device_menu("output-devices", true, deafened).into_any_element(),
+                device_menu("output-devices", true, deafened, session).into_any_element(),
             )
             .ml_2(),
         )

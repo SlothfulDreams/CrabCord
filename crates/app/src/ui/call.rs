@@ -93,6 +93,7 @@ fn controls(session: &Entity<Session>, channel: Snowflake, cx: &App) -> AnyEleme
                     "call-mic-device",
                     false,
                     muted,
+                    session,
                 ))
                 .child(
                     button(

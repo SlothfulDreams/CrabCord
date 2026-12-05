@@ -58,6 +58,8 @@ actions!(
         ToggleMemberList,
         /// Opens user settings.
         OpenSettings,
+        /// Opens user settings at Voice & Video.
+        OpenVoiceSettings,
         /// Turns Streamer Mode on or off (no key until you choose one).
         ToggleStreamerMode,
         /// Replaces a misspelled word with the first correction offered.
