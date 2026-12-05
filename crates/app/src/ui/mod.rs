@@ -19,6 +19,7 @@ mod members;
 mod menus;
 mod panel;
 mod profile;
+mod server_boosts;
 mod server_settings;
 mod sidebar;
 mod switcher;

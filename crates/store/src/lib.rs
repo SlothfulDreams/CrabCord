@@ -43,6 +43,35 @@ pub struct Guild {
     pub voice_states: HashMap<Snowflake, VoiceState>,
     /// How many events are scheduled or under way, as last heard.
     pub events: usize,
+    /// An event under way, shown above the channels.
+    pub live_event: Option<LiveEvent>,
+}
+
+/// A scheduled event that has started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveEvent {
+    pub id: Snowflake,
+    pub name: String,
+    /// Where it's held: a place's name, or a voice or stage channel.
+    pub location: Option<String>,
+    pub channel_id: Option<Snowflake>,
+}
+
+impl LiveEvent {
+    /// The first event in `events` (raw scheduled events) that's active.
+    fn find(events: &[serde_json::Value]) -> Option<Self> {
+        // Status 2 is ACTIVE.
+        let event = events.iter().find(|e| e["status"].as_u64() == Some(2))?;
+        let id = |value: &serde_json::Value| value.as_str()?.parse().ok().map(Snowflake);
+        Some(Self {
+            id: id(&event["id"])?,
+            name: event["name"].as_str()?.to_owned(),
+            location: event["entity_metadata"]["location"]
+                .as_str()
+                .map(str::to_owned),
+            channel_id: id(&event["channel_id"]),
+        })
+    }
 }
 
 impl Guild {
@@ -553,6 +582,7 @@ impl Store {
             emojis: guild.emojis,
             stickers: guild.stickers,
             events: guild.guild_scheduled_events.len(),
+            live_event: LiveEvent::find(&guild.guild_scheduled_events),
             ..Default::default()
         };
         // Unavailable guilds only carry an ID.

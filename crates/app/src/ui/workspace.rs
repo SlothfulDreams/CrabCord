@@ -86,6 +86,8 @@ pub struct Workspace {
     server_settings: Option<(Entity<ServerSettingsView>, Subscription)>,
     chat: Option<Entity<ChatView>>,
     forum: Option<Entity<ForumView>>,
+    /// A server's Server Boosts page, shown instead of the chat.
+    boosts: Option<Entity<super::server_boosts::ServerBoosts>>,
     _chat_subscription: Option<Subscription>,
     _subscriptions: Vec<Subscription>,
 }
@@ -269,6 +271,7 @@ impl Workspace {
             server_settings: None,
             chat: None,
             forum: None,
+            boosts: None,
             _chat_subscription: None,
             _subscriptions: subscriptions,
         };
@@ -797,7 +800,13 @@ impl Render for Workspace {
         };
         let title_bar = self.render_title_bar(place, cx);
         let friends = self.friends.clone().filter(|_| on_friends_page);
-        let main = if let Some(friends) = friends {
+        let boosts = self
+            .boosts
+            .clone()
+            .filter(|b| Some(b.read(cx).guild()) == self.selected_guild);
+        let main = if let Some(boosts) = boosts {
+            boosts.into_any_element()
+        } else if let Some(friends) = friends {
             friends.into_any_element()
         } else if let Some(chat) = &self.chat {
             // Not cached itself: a cached view redraws every cached view

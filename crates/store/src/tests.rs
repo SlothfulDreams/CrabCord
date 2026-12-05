@@ -567,3 +567,21 @@ fn a_channel_moves_before_another_in_its_category() {
     // A channel can't go among the categories.
     assert!(store.move_channel(Snowflake(11), Snowflake(15)).is_none());
 }
+
+#[test]
+fn finds_the_event_under_way() {
+    let events = vec![
+        serde_json::json!({ "id": "1", "name": "Later", "status": 1 }),
+        serde_json::json!({
+            "id": "2",
+            "name": "Now",
+            "status": 2,
+            "entity_metadata": { "location": "The park" },
+        }),
+    ];
+    let event = crate::LiveEvent::find(&events).unwrap();
+    assert_eq!(event.id, Snowflake(2));
+    assert_eq!(event.name, "Now");
+    assert_eq!(event.location.as_deref(), Some("The park"));
+    assert_eq!(crate::LiveEvent::find(&events[..1]), None);
+}

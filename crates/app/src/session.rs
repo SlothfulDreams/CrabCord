@@ -92,6 +92,8 @@ pub enum SessionEvent {
     },
     /// Server Settings were asked for, from a menu.
     OpenServerSettings(Snowflake),
+    /// Show the server's Server Boosts page.
+    ShowBoosts(Snowflake),
     /// An app answered an interaction with a form to fill in.
     OpenModal(Arc<crabcord_gateway::InteractionModal>),
     /// A server being previewed has arrived, to be shown.

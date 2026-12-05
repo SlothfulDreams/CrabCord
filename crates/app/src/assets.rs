@@ -8,6 +8,14 @@ gpui_kit::assets::icon_assets!(
     AppIcons,
     [
         Inbox,
+        Badge,
+        Globe,
+        Infinity,
+        ArrowUp,
+        CircleCheck,
+        ListChecks,
+        MapPin,
+        Store,
         ArrowLeft,
         ArrowRight,
         Info,
@@ -99,6 +107,8 @@ macro_rules! filled {
     };
 }
 const FILLED: &[(&str, &[u8])] = &[
+    // Drawn for CrabCord rather than taken from Material Symbols.
+    filled!("badge"),
     filled!("ban"),
     filled!("bell"),
     filled!("bookmark"),

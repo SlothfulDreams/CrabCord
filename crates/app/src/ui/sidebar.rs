@@ -13,6 +13,8 @@ use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+mod server_top;
+
 use super::avatar::avatar;
 use super::dragging::{self, Dragged};
 use super::menus::MenuFor;
@@ -57,17 +59,18 @@ pub const SIDEBAR_WIDTH: Pixels = px(236.);
 
 /// The strip above a channel list, as tall as the chat's header so their
 /// bottom borders line up.
-fn sidebar_header(content: impl IntoElement) -> Div {
+/// `on_banner` drops the line under it, which would cut across the banner.
+fn sidebar_header(on_banner: bool, content: impl IntoElement) -> Div {
     let palette = palette();
     div()
+        .relative()
         .flex_none()
         .h(px(49.))
         .px_2()
         .flex()
         .items_center()
         .gap_1()
-        .border_b_1()
-        .border_color(palette.hover)
+        .when(!on_banner, |s| s.border_b_1().border_color(palette.hover))
         .child(content)
 }
 
@@ -108,8 +111,13 @@ pub struct ChannelListHandlers {
     pub arrange: Option<ArrangeChannels>,
     /// Shows the server's events.
     pub on_events: OnClick,
-    /// Invites people, when you may.
-    pub on_invite: Option<OnClick>,
+    /// Invites people, or says you may not.
+    pub on_invite: OnClick,
+    /// Shows the server's boosts.
+    pub on_boosts: OnClick,
+    pub on_channels_and_roles: OnClick,
+    /// Hides the card for the event under way, if it isn't already.
+    pub on_dismiss_event: Option<OnClick>,
 }
 
 /// Moves the dragged channel before the one it's dropped on.
@@ -132,13 +140,19 @@ pub fn render_guild_sidebar(
         arrange,
         on_events,
         on_invite,
+        on_boosts,
+        on_channels_and_roles,
+        on_dismiss_event,
     } = handlers;
     let palette = palette();
     let Some(guild) = store.guilds.get(&guild_id) else {
         return div();
     };
-    let invite_width = if on_invite.is_some() { px(36.) } else { px(0.) };
+    let banner = server_top::banner_url(guild);
+    let on_banner = banner.is_some();
+    let invite_width = px(36.);
     let header = sidebar_header(
+        on_banner,
         Button::new("guild-menu")
             .ghost()
             .h(px(32.))
@@ -154,8 +168,9 @@ pub fn render_guild_sidebar(
                     .min_w_0()
                     .flex()
                     .items_center()
-                    .gap(px(2.))
-                    .text_color(palette.strong)
+                    .gap_1()
+                    .text_color(if on_banner { white() } else { palette.strong })
+                    .children(server_top::badge(guild))
                     .child(
                         div()
                             .min_w_0()
@@ -167,47 +182,89 @@ pub fn render_guild_sidebar(
             )
             .dropdown_menu(move |popup, window, cx| guild_menu(popup, guild_id, window, cx)),
     )
-    .when_some(on_invite, |s, on_invite| {
-        s.child(
-            div()
-                .id("invite-people")
-                .flex_none()
-                .size_8()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(8.))
-                .cursor_pointer()
-                .text_color(palette.strong)
-                .hover(|s| s.bg(palette.hover))
-                .child(Icon::new(IconName::UserPlus).size_5())
-                .tooltip(super::tip("Invite to Server"))
-                .on_click(move |_, window, cx| on_invite(window, cx)),
-        )
-    });
+    .child(
+        div()
+            .id("invite-people")
+            .flex_none()
+            .size_8()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(8.))
+            .cursor_pointer()
+            .text_color(palette.strong)
+            .hover(|s| s.bg(palette.hover))
+            .child(Icon::new(IconName::UserPlus).size_5())
+            .tooltip(super::tip("Invite to Server"))
+            .on_click(move |_, window, cx| on_invite(window, cx)),
+    );
+    // Over the banner, if there's one, as in Discord.
+    let header = match banner {
+        Some(url) => div()
+            .relative()
+            .flex_none()
+            .h(px(server_top::BANNER_HEIGHT))
+            .child(
+                img(url)
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .object_fit(ObjectFit::Cover),
+            )
+            .child(server_top::banner_shade())
+            .child(header),
+        None => div().flex_none().child(header),
+    };
 
     let mut rows: Vec<AnyElement> = Vec::new();
+    if let (Some(event), Some(on_dismiss)) = (&guild.live_event, on_dismiss_event) {
+        rows.push(server_top::live_event(event, on_events.clone(), on_dismiss));
+    }
+    let mut pages = Vec::new();
     if guild.events > 0 {
+        let label = if guild.events == 1 {
+            "1 Event".to_owned()
+        } else {
+            format!("{} Events", guild.events)
+        };
+        pages.push(server_top::page_row(
+            "server-events",
+            IconName::Calendar,
+            label,
+            Some(guild.events),
+            on_events,
+        ));
+    }
+    if server_top::has_onboarding(guild) {
+        pages.push(server_top::page_row(
+            "channels-and-roles",
+            IconName::ListChecks,
+            "Channels & Roles".to_owned(),
+            None,
+            on_channels_and_roles,
+        ));
+    }
+    if server_top::has_shop(guild) {
+        let url = server_top::shop_url(guild_id);
+        pages.push(server_top::page_row(
+            "server-shop",
+            IconName::Store,
+            "Server Shop".to_owned(),
+            None,
+            std::rc::Rc::new(move |_, cx| cx.open_url(&url)),
+        ));
+    }
+    let boost_goal = server_top::boost_goal(guild, on_boosts);
+    let divided = boost_goal.is_some() || !pages.is_empty();
+    rows.extend(boost_goal);
+    rows.extend(pages);
+    if divided {
         rows.push(
             div()
-                .id("server-events")
-                .h(px(32.))
-                .px_2()
-                .mt_2()
-                .rounded_md()
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_color(palette.text_muted)
-                .hover(|s| s.bg(palette.hover).text_color(palette.text))
-                .cursor_pointer()
-                .child(Icon::new(IconName::Calendar).size_4())
-                .child(if guild.events == 1 {
-                    "1 Event".to_owned()
-                } else {
-                    format!("{} Events", guild.events)
-                })
-                .on_click(move |_, window, cx| on_events(window, cx))
+                .mx_2()
+                .mt_3()
+                .h_px()
+                .bg(palette.chip)
                 .into_any_element(),
         );
     }
@@ -368,6 +425,8 @@ pub struct SidebarView {
     speaking: HashSet<Snowflake>,
     /// The DM recipients' statuses, as last drawn.
     dm_statuses: Vec<Status>,
+    /// Events under way whose card you closed.
+    dismissed_events: HashSet<Snowflake>,
     handlers: SidebarHandlers,
     _subscriptions: [Subscription; 2],
 }
@@ -420,6 +479,7 @@ impl SidebarView {
             selection: SidebarSelection::default(),
             speaking: HashSet::new(),
             dm_statuses: Vec::new(),
+            dismissed_events: HashSet::new(),
             handlers,
             _subscriptions: subscriptions,
         }
@@ -456,12 +516,49 @@ impl Render for SidebarView {
                             super::dialogs::events::open_events(session.clone(), guild, window, cx);
                         })
                     },
-                    on_invite: super::menus::invite_channel(store, guild).map(|channel| {
+                    on_invite: {
+                        let session = self.session.clone();
+                        let channel = super::menus::invite_channel(store, guild);
+                        std::rc::Rc::new(move |window: &mut Window, cx: &mut App| match channel {
+                            Some(channel) => {
+                                super::dialogs::invite::open(session.clone(), channel, window, cx);
+                            }
+                            None => super::dialogs::invite::open_denied(window, cx),
+                        })
+                    },
+                    on_boosts: {
+                        let session = self.session.clone();
+                        std::rc::Rc::new(move |_: &mut Window, cx: &mut App| {
+                            session.update(cx, |_, cx| cx.emit(SessionEvent::ShowBoosts(guild)));
+                        })
+                    },
+                    on_channels_and_roles: {
                         let session = self.session.clone();
                         std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
-                            super::dialogs::invite::open(session.clone(), channel, window, cx);
-                        }) as OnClick
-                    }),
+                            super::dialogs::community::open_channels_and_roles(
+                                session.clone(),
+                                guild,
+                                window,
+                                cx,
+                            );
+                        })
+                    },
+                    on_dismiss_event: store
+                        .guilds
+                        .get(&guild)
+                        .and_then(|g| g.live_event.as_ref())
+                        .filter(|event| !self.dismissed_events.contains(&event.id))
+                        .map(|event| {
+                            let id = event.id;
+                            let this = cx.weak_entity();
+                            std::rc::Rc::new(move |_: &mut Window, cx: &mut App| {
+                                this.update(cx, |this, cx| {
+                                    this.dismissed_events.insert(id);
+                                    cx.notify();
+                                })
+                                .ok();
+                            }) as OnClick
+                        }),
                     arrange: store
                         .guild_permissions(guild)
                         .contains(crabcord_api::Permissions::MANAGE_CHANNELS)
@@ -725,6 +822,7 @@ pub fn render_dm_sidebar(
     let palette = palette();
     // Like Discord's "Find or start a conversation": opens the switcher.
     let header = sidebar_header(
+        false,
         div()
             .id("find-conversation")
             .w_full()

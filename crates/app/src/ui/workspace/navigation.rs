@@ -238,6 +238,7 @@ impl Workspace {
 
     pub(super) fn show_friends(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.leave_preview_for(None, cx);
+        self.boosts = None;
         window.focus(&self.focus_handle, cx);
         self.selected_guild = None;
         self.showing_friends = true;
@@ -293,6 +294,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.showing_friends = false;
+        self.boosts = None;
         let target = self.session.read(cx).store.channels.get(&channel);
         let is_voice = target.is_some_and(|c| c.kind.is_voice());
         let is_forum = target.is_some_and(|c| is_forum(c.kind));

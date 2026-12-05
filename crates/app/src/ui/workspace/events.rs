@@ -68,6 +68,13 @@ impl Workspace {
             SessionEvent::Changed(Change::User | Change::Guild(_) | Change::Guilds) => {
                 cx.notify();
             }
+            SessionEvent::ShowBoosts(guild) => {
+                let session = self.session.clone();
+                let guild = *guild;
+                self.boosts =
+                    Some(cx.new(|_| crate::ui::server_boosts::ServerBoosts::new(session, guild)));
+                cx.notify();
+            }
             SessionEvent::OpenServerSettings(guild) => {
                 self.open_server_settings(*guild, window, cx);
             }
