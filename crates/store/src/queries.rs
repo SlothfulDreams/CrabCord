@@ -15,6 +15,19 @@ impl Store {
         self.guilds.get(&guild)?.members.get(&user)
     }
 
+    /// The owner Discord crowns in `guild`'s member list. Discord leaves the
+    /// crown off when a role shown apart has Administrator, as the owner is
+    /// no longer the one in charge to look at.
+    pub fn crowned_owner(&self, guild: Snowflake) -> Option<Snowflake> {
+        let guild = self.guilds.get(&guild)?;
+        let hoisted_admin = guild.roles.values().any(|r| {
+            r.hoist
+                && r.permissions
+                    .contains(crabcord_api::Permissions::ADMINISTRATOR)
+        });
+        (!hoisted_admin).then_some(guild.properties.owner_id)
+    }
+
     pub fn status(&self, user: Snowflake) -> Status {
         self.presences
             .get(&user)

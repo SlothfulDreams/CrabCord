@@ -74,15 +74,32 @@ fn group_label(store: &Store, guild: Snowflake, id: &str, count: u32) -> String 
     format!("{name} — {count}")
 }
 
-fn member_row(
-    store: &Store,
+/// The pink Discord draws boosting in.
+const BOOST_PINK: Hsla = crate::theme::hex(0xff73fa);
+
+/// What every row of one member list shares.
+struct ListContext<'a> {
+    store: &'a Store,
     guild: Option<Snowflake>,
+    /// A group DM's owner, crowned like a server's.
+    group_owner: Option<Snowflake>,
+    on_user: &'a OnUser,
+    menu: &'a MenuFor,
+}
+
+fn member_row(
+    list: &ListContext,
     user: Snowflake,
     hovered: bool,
     on_hover: impl Fn(&bool, &mut Window, &mut App) + 'static,
-    on_user: &OnUser,
-    menu: &MenuFor,
 ) -> AnyElement {
+    let ListContext {
+        store,
+        guild,
+        group_owner,
+        on_user,
+        menu,
+    } = *list;
     let palette = palette();
     let status = store.status(user);
     let offline = matches!(status, Status::Offline | Status::Invisible);
@@ -100,6 +117,43 @@ fn member_row(
     });
     let tag = store.user(user).and_then(super::author_tag);
     let guild_tag = store.user(user).and_then(super::guild_tag);
+    // Discord's crown for the owner (of a server, or a group DM) and gem
+    // for a booster, after the name.
+    let crown = match guild {
+        Some(guild) => store
+            .crowned_owner(guild)
+            .filter(|owner| *owner == user)
+            .map(|_| "Server Owner"),
+        None => group_owner
+            .filter(|owner| *owner == user)
+            .map(|_| "Group Owner"),
+    }
+    .map(|tip| {
+        div()
+            .id(ElementId::Name(format!("crown-{user}").into()))
+            .flex_none()
+            .ml(px(2.))
+            .text_color(palette.idle)
+            .child(gpui_kit::component::Icon::new(gpui_kit::assets::IconName::Crown).size(px(14.)))
+            .tooltip(super::tip(tip))
+    });
+    let boosting = guild
+        .and_then(|g| store.member(g, user)?.premium_since)
+        .map(|since| {
+            let since = since
+                .with_timezone(&chrono::Local)
+                .format("%b %-d, %Y")
+                .to_string();
+            div()
+                .id(ElementId::Name(format!("booster-{user}").into()))
+                .flex_none()
+                .ml(px(1.))
+                .text_color(BOOST_PINK)
+                .child(
+                    gpui_kit::component::Icon::new(gpui_kit::assets::IconName::Gem).size(px(14.)),
+                )
+                .tooltip(move |_, cx| super::tip_view(format!("Server boosting since {since}"), cx))
+        });
     let activity = activity_text(store, user);
     // Discord marks someone in a game with a controller before the line,
     // the game's name standing in for "Playing …" when there's no status.
@@ -179,7 +233,9 @@ fn member_row(
                                 .child(store.display_name(guild, user)),
                         )
                         .children(guild_tag)
-                        .children(tag),
+                        .children(tag)
+                        .children(crown)
+                        .children(boosting),
                 )
                 .when_some(activity.filter(|_| !offline), |s, activity| {
                     s.child(
@@ -385,12 +441,25 @@ impl Render for MemberListView {
                     Some(MemberSource::Guild(guild)) => Some(guild),
                     _ => None,
                 };
+                let group_owner = match this.source {
+                    Some(MemberSource::Group(channel)) => {
+                        store.channels.get(&channel).and_then(|c| c.owner_id)
+                    }
+                    _ => None,
+                };
                 let menu = user_menu(
                     this.session.clone(),
                     guild,
                     this.on_user.clone(),
                     this.on_message.clone(),
                 );
+                let list = ListContext {
+                    store,
+                    guild,
+                    group_owner,
+                    on_user: &this.on_user,
+                    menu: &menu,
+                };
                 this.rows[range]
                     .iter()
                     .map(|row| match row {
@@ -407,15 +476,7 @@ impl Render for MemberListView {
                                 }
                                 cx.notify();
                             });
-                            member_row(
-                                store,
-                                guild,
-                                user,
-                                this.hovered == Some(user),
-                                on_hover,
-                                &this.on_user,
-                                &menu,
-                            )
+                            member_row(&list, user, this.hovered == Some(user), on_hover)
                         }
                     })
                     .collect()
