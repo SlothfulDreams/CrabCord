@@ -690,7 +690,51 @@ impl Workspace {
                 super::closing_main_window(cx);
                 window.remove_window();
             })
-            .child(div().flex_1())
+            // Discord's back and forward arrows, through the channels
+            // visited (also Alt+arrows).
+            .child({
+                let arrow = |id: &'static str, icon: IconName, can: bool, back: bool| {
+                    div()
+                        .id(id)
+                        .size_6()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(6.))
+                        .text_color(if can {
+                            palette.text_muted
+                        } else {
+                            palette.text_faint.opacity(0.5)
+                        })
+                        .when(can, |s| {
+                            s.cursor_pointer()
+                                .hover(|s| s.text_color(palette.text))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.navigate(back, window, cx);
+                                }))
+                        })
+                        .child(Icon::new(icon).size(px(18.)))
+                };
+                div()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .pl_2()
+                    .child(
+                        arrow("back", IconName::ArrowLeft, !self.back.is_empty(), true)
+                            .tooltip(super::tip("Back")),
+                    )
+                    .child(
+                        arrow(
+                            "forward",
+                            IconName::ArrowRight,
+                            !self.forward.is_empty(),
+                            false,
+                        )
+                        .tooltip(super::tip("Forward")),
+                    )
+            })
             .child(
                 div()
                     .min_w_0()

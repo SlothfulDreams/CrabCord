@@ -120,6 +120,27 @@ pub struct ChannelListHandlers {
     pub on_channels_and_roles: OnClick,
     /// Hides the card for the event under way, if it isn't already.
     pub on_dismiss_event: Option<OnClick>,
+    /// A channel row's own buttons: Create Invite and Edit Channel.
+    pub on_channel_button: OnChannelButton,
+}
+
+/// What a channel row's buttons do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChannelButton {
+    Invite,
+    Edit,
+}
+
+pub type OnChannelButton = std::rc::Rc<dyn Fn(ChannelButton, Snowflake, &mut Window, &mut App)>;
+
+/// What every channel row in one list shares.
+struct RowContext<'a> {
+    selected: Option<Snowflake>,
+    on_select: &'a SelectChannel,
+    menu: &'a MenuFor,
+    on_button: &'a OnChannelButton,
+    /// Whether channels may be edited here, which shows their gear.
+    can_edit: bool,
 }
 
 /// Moves the dragged channel before the one it's dropped on.
@@ -145,10 +166,20 @@ pub fn render_guild_sidebar(
         on_boosts,
         on_channels_and_roles,
         on_dismiss_event,
+        on_channel_button,
     } = handlers;
     let palette = palette();
     let Some(guild) = store.guilds.get(&guild_id) else {
         return div();
+    };
+    let row_context = RowContext {
+        selected,
+        on_select: &on_select,
+        menu: &menu,
+        on_button: &on_channel_button,
+        can_edit: store
+            .guild_permissions(guild_id)
+            .contains(crabcord_api::Permissions::MANAGE_CHANNELS),
     };
     let banner = server_top::banner_url(guild);
     let on_banner = banner.is_some();
@@ -345,31 +376,15 @@ pub fn render_guild_sidebar(
                     .iter()
                     .filter(|c| Some(c.id) == selected || store.is_unread(c.id))
                 {
-                    rows.push(channel_row(
-                        store,
-                        channel,
-                        selected,
-                        &on_select,
-                        &menu,
-                        arrange.as_ref(),
-                    ));
+                    rows.push(channel_row(store, channel, &row_context, arrange.as_ref()));
                 }
                 continue;
             }
         }
         for channel in group.channels {
-            rows.push(channel_row(
-                store,
-                channel,
-                selected,
-                &on_select,
-                &menu,
-                arrange.as_ref(),
-            ));
+            rows.push(channel_row(store, channel, &row_context, arrange.as_ref()));
             for thread in store.threads_of(channel.id) {
-                rows.push(channel_row(
-                    store, thread, selected, &on_select, &menu, None,
-                ));
+                rows.push(channel_row(store, thread, &row_context, None));
             }
             if channel.kind.is_voice() {
                 for state in store.voice_members(channel.id) {
@@ -548,6 +563,32 @@ impl Render for SidebarView {
                             );
                         })
                     },
+                    on_channel_button: {
+                        let session = self.session.clone();
+                        std::rc::Rc::new(
+                            move |which: ChannelButton,
+                                  channel: Snowflake,
+                                  window: &mut Window,
+                                  cx: &mut App| {
+                                match which {
+                                    ChannelButton::Invite => super::dialogs::invite::open(
+                                        session.clone(),
+                                        channel,
+                                        window,
+                                        cx,
+                                    ),
+                                    ChannelButton::Edit => {
+                                        super::dialogs::channel::open_edit_channel(
+                                            session.clone(),
+                                            channel,
+                                            window,
+                                            cx,
+                                        );
+                                    }
+                                }
+                            },
+                        )
+                    },
                     on_dismiss_event: store
                         .guilds
                         .get(&guild)
@@ -616,11 +657,16 @@ impl Render for SidebarView {
 fn channel_row(
     store: &Store,
     channel: &Channel,
-    selected: Option<Snowflake>,
-    on_select: &SelectChannel,
-    menu: &MenuFor,
+    context: &RowContext,
     arrange: Option<&ArrangeChannels>,
 ) -> AnyElement {
+    let RowContext {
+        selected,
+        on_select,
+        menu,
+        on_button,
+        can_edit,
+    } = *context;
     let palette = palette();
     let id = channel.id;
     let is_selected = selected == Some(id);
@@ -638,8 +684,10 @@ fn channel_row(
         (palette.text_faint, palette.text_faint)
     };
     let on_select = on_select.clone();
+    let group = SharedString::from(format!("channel-row-{id}"));
     div()
         .id(ElementId::Integer(id.0))
+        .group(group.clone())
         .relative()
         .h(px(32.))
         .when(is_thread, |s| s.ml_6())
@@ -680,6 +728,45 @@ fn channel_row(
                 .child(channel.name.clone().unwrap_or_default()),
         )
         .when(mentions > 0, |s| s.child(mention_badge(mentions)))
+        // Discord's Create Invite and Edit Channel, on the row under the
+        // pointer and the one open.
+        .when(!is_thread, |s| {
+            let button = |which: ChannelButton, icon: IconName, tip: &'static str| {
+                let on_button = on_button.clone();
+                div()
+                    .id(ElementId::Name(format!("{which:?}-{id}").into()))
+                    .flex_none()
+                    .size_4()
+                    .text_color(palette.text_subtle)
+                    .hover(|s| s.text_color(palette.strong))
+                    .when(!is_selected, |s| {
+                        s.invisible().group_hover(group.clone(), |s| s.visible())
+                    })
+                    .child(Icon::new(icon).size_4())
+                    .tooltip(super::tip(tip))
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        on_button(which, id, window, cx);
+                    })
+            };
+            let can_invite = store
+                .permissions_in(id)
+                .contains(crabcord_api::Permissions::CREATE_INSTANT_INVITE);
+            s.when(can_invite, |s| {
+                s.child(button(
+                    ChannelButton::Invite,
+                    IconName::UserPlus,
+                    "Create Invite",
+                ))
+            })
+            .when(can_edit, |s| {
+                s.child(button(
+                    ChannelButton::Edit,
+                    IconName::Settings,
+                    "Edit Channel",
+                ))
+            })
+        })
         .on_click(move |_, window, cx| on_select(id, window, cx))
         .map(|s| arrangeable(s, id, channel.name.clone(), arrange))
         .context_menu({
