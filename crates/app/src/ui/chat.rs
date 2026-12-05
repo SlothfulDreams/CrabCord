@@ -69,6 +69,8 @@ pub struct ChatView {
     /// list or search results.
     aside: Option<(AnyView, Pixels)>,
     reply_to: Option<Snowflake>,
+    /// When the message being written is to be sent, if it's scheduled.
+    scheduled_for: Option<chrono::DateTime<chrono::Local>>,
     editing: Option<Snowflake>,
     revealed_spoilers: HashSet<Snowflake>,
     /// Poll answers picked but not yet voted for, by message.
@@ -302,6 +304,7 @@ impl ChatView {
             shown: true,
             aside: None,
             reply_to: None,
+            scheduled_for: None,
             editing: None,
             revealed_spoilers: HashSet::new(),
             poll_picks: HashMap::new(),

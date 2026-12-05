@@ -19,13 +19,14 @@ use super::{ChatEvent, ChatView};
 use crate::actions;
 use crate::settings::AppSettings;
 use crate::theme::palette;
-use crate::ui::menus::menu_item;
+use crate::ui::menus::{icon_menu_item, menu_item};
 use crate::ui::tip;
 
 mod attaching;
 pub mod autocomplete;
 pub mod emoji_picker;
 pub mod media_picker;
+mod schedule;
 mod spelling;
 pub mod uploads;
 
@@ -95,6 +96,10 @@ impl ChatView {
                 session.edit_message(channel, message, content, cx);
             });
             self.invalidate_rows(cx);
+            return;
+        }
+        if let Some(at) = self.scheduled_for.take() {
+            self.schedule(content, at, cx);
             return;
         }
         // Discord's built-in /tts: send the rest to be read aloud.
@@ -424,6 +429,7 @@ impl ChatView {
                 .update(cx, |state, cx| state.set_value("", window, cx));
         }
         self.reply_to = None;
+        self.scheduled_for = None;
         self.invalidate_rows(cx);
     }
 
@@ -480,6 +486,8 @@ impl ChatView {
         let store = self.store(cx);
         let label = if self.editing.is_some() {
             "Editing message".to_owned()
+        } else if let Some(at) = self.scheduled_for {
+            format!("Scheduling for {}", schedule::describe(at))
         } else {
             let id = self.reply_to?;
             let message = store.messages(self.channel).and_then(|c| c.find(id))?;
@@ -547,6 +555,14 @@ impl ChatView {
             && self.uploads.is_empty()
             && self.editing.is_none()
             && self.composer.read(cx).value().is_empty();
+        let can_thread = permissions.contains(Permissions::CREATE_PUBLIC_THREADS)
+            && self.store(cx).channels.get(&self.channel).is_some_and(|c| {
+                matches!(
+                    c.kind,
+                    crabcord_api::models::ChannelType::GuildText
+                        | crabcord_api::models::ChannelType::GuildAnnouncement
+                )
+            });
 
         let upload_chips = self.uploads.iter().enumerate().map(|(index, upload)| {
             upload_chip(
@@ -644,7 +660,7 @@ impl ChatView {
                     .py(px(10.))
                     .flex()
                     .items_start()
-                    .child(self.attach_menu(can_poll, can_record, cx))
+                    .child(self.attach_menu(can_thread, can_poll, can_record, cx))
                     .capture_action(Self::composer_key_listener::<input::MoveUp>(
                         ComposerKey::Up,
                         cx,
@@ -710,6 +726,13 @@ impl ChatView {
                             }),
                     )
                     .child(
+                        composer_button("gift-button", IconName::Gift)
+                            .mr_2()
+                            .tooltip(tip("Send a gift"))
+                            // Gifting is bought, which happens on the web.
+                            .on_click(|_, _, cx| cx.open_url("https://discord.com/nitro")),
+                    )
+                    .child(
                         composer_button("gif-button", IconName::ImagePlay)
                             .tooltip(tip("Open GIF Picker"))
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -731,15 +754,30 @@ impl ChatView {
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_picker(PickerTarget::Composer, window, cx);
                             })),
+                    )
+                    .child(
+                        composer_button("apps-button", IconName::LayoutGrid)
+                            .ml_2()
+                            .tooltip(tip("Apps"))
+                            .on_click(cx.listener(|this, _, window, cx| this.use_apps(window, cx))),
                     ),
             )
             .into_any_element()
+    }
+
+    /// Lists the apps' commands, which is how apps are run here.
+    fn use_apps(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer.update(cx, |state, cx| {
+            state.set_value("/", window, cx);
+            state.focus(window, cx);
+        });
     }
 
     /// The plus at the composer's left: Discord's menu for adding files,
     /// polls and (CrabCord's addition) voice messages.
     fn attach_menu(
         &self,
+        can_thread: bool,
         can_poll: bool,
         can_record: bool,
         cx: &Context<Self>,
@@ -758,38 +796,95 @@ impl ChatView {
             .rounded(px(8.))
             // Flex-none, or the button's own padding squeezes the icon.
             .child(Icon::new(IconName::Plus).size_5().flex_none())
-            .dropdown_menu(move |mut menu, _, _| {
+            .dropdown_menu(move |mut menu, window, cx| {
                 let upload = this.clone();
-                menu = menu.item(menu_item("Upload a File").on_click(move |_, _, cx| {
-                    upload.update(cx, |this, cx| this.pick_files(cx)).ok();
-                }));
+                menu = menu.item(icon_menu_item("Upload a File", IconName::FileUp).on_click(
+                    move |_, _, cx| {
+                        upload.update(cx, |this, cx| this.pick_files(cx)).ok();
+                    },
+                ));
+                if can_thread {
+                    let thread = this.clone();
+                    menu = menu.item(
+                        icon_menu_item("Create Thread", IconName::MessagesSquare).on_click(
+                            move |_, window, cx| {
+                                thread
+                                    .update(cx, |this, cx| {
+                                        schedule::open_create_thread(
+                                            this.session.clone(),
+                                            this.channel,
+                                            window,
+                                            cx,
+                                        );
+                                    })
+                                    .ok();
+                            },
+                        ),
+                    );
+                }
                 if can_poll {
                     let poll = this.clone();
-                    menu = menu.item(menu_item("Create Poll").on_click(move |_, window, cx| {
-                        poll.update(cx, |this, cx| {
-                            super::message::poll::open_create_poll(
-                                this.session.clone(),
-                                this.channel,
-                                window,
-                                cx,
-                            );
-                        })
-                        .ok();
-                    }));
-                }
-                if can_record {
-                    let record = this.clone();
-                    menu = menu.item(menu_item("Record a Voice Message").on_click(
-                        move |_, _, cx| {
-                            record
-                                .update(cx, |this, cx| {
-                                    let channel = this.channel;
-                                    this.session
-                                        .update(cx, |s, cx| s.start_recording(channel, cx));
-                                })
-                                .ok();
+                    menu = menu.item(icon_menu_item("Create Poll", IconName::ChartBar).on_click(
+                        move |_, window, cx| {
+                            poll.update(cx, |this, cx| {
+                                super::message::poll::open_create_poll(
+                                    this.session.clone(),
+                                    this.channel,
+                                    window,
+                                    cx,
+                                );
+                            })
+                            .ok();
                         },
                     ));
+                }
+                let apps = this.clone();
+                menu = menu.item(icon_menu_item("Use Apps", IconName::LayoutGrid).on_click(
+                    move |_, window, cx| {
+                        apps.update(cx, |this, cx| this.use_apps(window, cx)).ok();
+                    },
+                ));
+                let when = this.clone();
+                menu = menu.submenu_with_icon(
+                    Some(
+                        Icon::new(IconName::Calendar)
+                            .size_5()
+                            .text_color(palette.text_subtle),
+                    ),
+                    "Schedule Message",
+                    window,
+                    cx,
+                    move |mut menu, _, _| {
+                        for (label, at) in schedule::presets(chrono::Local::now()) {
+                            let when = when.clone();
+                            menu = menu.item(menu_item(label).on_click(move |_, window, cx| {
+                                when.update(cx, |this, cx| {
+                                    this.scheduled_for = Some(at);
+                                    this.composer
+                                        .update(cx, |state, cx| state.focus(window, cx));
+                                    cx.notify();
+                                })
+                                .ok();
+                            }));
+                        }
+                        menu
+                    },
+                );
+                if can_record {
+                    let record = this.clone();
+                    menu = menu.item(
+                        icon_menu_item("Record a Voice Message", IconName::Mic).on_click(
+                            move |_, _, cx| {
+                                record
+                                    .update(cx, |this, cx| {
+                                        let channel = this.channel;
+                                        this.session
+                                            .update(cx, |s, cx| s.start_recording(channel, cx));
+                                    })
+                                    .ok();
+                            },
+                        ),
+                    );
                 }
                 menu
             })

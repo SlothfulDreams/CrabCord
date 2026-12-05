@@ -32,6 +32,36 @@ impl Client {
         .await
     }
 
+    /// Starts a thread in `channel` that isn't on a message.
+    pub async fn create_thread(&self, channel: Snowflake, name: &str) -> Result<Channel> {
+        self.send_json(
+            Method::POST,
+            &format!("/channels/{channel}/threads"),
+            serde_json::json!({ "name": name, "type": 11, "auto_archive_duration": 4320 }),
+        )
+        .await
+    }
+
+    /// Has Discord send `content` to `channel` at `at`.
+    pub async fn schedule_message(
+        &self,
+        channel: Snowflake,
+        content: &str,
+        at: chrono::DateTime<chrono::Utc>,
+    ) -> Result<()> {
+        self.send_json_discard(
+            Method::POST,
+            "/users/@me/scheduled-messages",
+            serde_json::json!({
+                "channel_id": channel,
+                "content": content,
+                "scheduled_timestamp": at.to_rfc3339(),
+                "attachments": [],
+            }),
+        )
+        .await
+    }
+
     /// Sets a role's or member's permission override on a channel.
     pub async fn set_overwrite(
         &self,
