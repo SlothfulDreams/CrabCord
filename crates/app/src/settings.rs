@@ -12,22 +12,29 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeChoice {
+    /// Discord calls it Ash.
     #[default]
     Dark,
     Light,
+    /// Discord calls it Dark.
+    Darker,
+    /// Discord calls it Onyx.
+    Midnight,
 }
 
 impl ThemeChoice {
     /// Switches both CrabCord's palette and gpui-kit's component theme.
     pub fn apply(self, cx: &mut App) {
-        crate::theme::set_light(self == Self::Light);
+        crate::theme::set_theme(self);
         let mode = match self {
-            Self::Dark => gpui_kit::component::ThemeMode::Dark,
+            Self::Dark | Self::Darker | Self::Midnight => gpui_kit::component::ThemeMode::Dark,
             Self::Light => gpui_kit::component::ThemeMode::Light,
         };
         gpui_kit::component::Theme::change(mode, None, cx);
         match self {
-            Self::Dark => gpui_kit::component::Theme::update(cx, discord_dark),
+            Self::Dark | Self::Darker | Self::Midnight => {
+                gpui_kit::component::Theme::update(cx, discord_dark);
+            }
             Self::Light => {
                 // Primary buttons, switches and sliders take the accent.
                 let accent = crate::theme::palette().accent;
@@ -74,7 +81,7 @@ fn discord_dark(theme: &mut gpui_kit::component::Theme) {
     theme.muted_foreground = palette.text_muted;
     theme.accent = grey(0.12);
     theme.accent_foreground = palette.text;
-    theme.popover = hex(0x3c3d45);
+    theme.popover = palette.card;
     theme.popover_foreground = palette.text;
     theme.overlay = gpui_kit::black().opacity(0.7);
     theme.link = palette.link;

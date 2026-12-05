@@ -199,16 +199,28 @@ impl SettingsView {
                     .flex()
                     .gap_4()
                     .child(option(
-                        "theme-dark",
-                        "Dark",
-                        ThemeChoice::Dark,
-                        crate::theme::Palette::DARK.chat,
-                    ))
-                    .child(option(
                         "theme-light",
                         "Light",
                         ThemeChoice::Light,
                         crate::theme::Palette::LIGHT.chat,
+                    ))
+                    .child(option(
+                        "theme-ash",
+                        "Ash",
+                        ThemeChoice::Dark,
+                        crate::theme::Palette::DARK.chat,
+                    ))
+                    .child(option(
+                        "theme-dark",
+                        "Dark",
+                        ThemeChoice::Darker,
+                        crate::theme::Palette::DARKER.chat,
+                    ))
+                    .child(option(
+                        "theme-onyx",
+                        "Onyx",
+                        ThemeChoice::Midnight,
+                        crate::theme::Palette::MIDNIGHT.chat,
                     )),
             )
             .child(self.toggle_row(

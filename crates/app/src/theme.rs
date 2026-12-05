@@ -1,7 +1,9 @@
 //! CrabCord's own palette, layered over the gpui-kit theme.
 
 use std::sync::LazyLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use crate::settings::ThemeChoice;
 
 use gpui_kit::*;
 
@@ -161,7 +163,7 @@ pub struct Palette {
 }
 
 impl Palette {
-    /// Discord's dark theme (the 2025 visual refresh), from its stylesheet.
+    /// Discord's Ash theme (`theme-dark` in its stylesheet), the default.
     pub const DARK: Self = Self {
         rail: hex(0x2c2d32),
         sidebar: hex(0x2c2d32),
@@ -194,6 +196,56 @@ impl Palette {
         chip: hexa(0x97979f, 0.12),
         chip_strong: hexa(0x97979f, 0.2),
         chip_selected: hexa(0x5865f2, 0.24),
+    };
+}
+
+impl Palette {
+    /// Discord's Dark theme (`theme-darker`).
+    pub const DARKER: Self = Self {
+        rail: hex(0x121214),
+        sidebar: hex(0x121214),
+        chat: hex(0x1a1a1e),
+        panel: hex(0x202024),
+        card: hex(0x28282d),
+        input: hex(0x242429),
+        hover: hex(0x222225),
+        selected: hex(0x2d2d30),
+        text: hex(0xefeff1),
+        strong: hex(0xfbfbfb),
+        text_muted: hex(0x96979e),
+        text_subtle: hex(0xabacb2),
+        text_faint: hex(0x81828a),
+        muted_channel: hex(0x4d505b),
+        mention_bg: hex(0x292c51),
+        mention_text: hex(0xa9bbff),
+        divider: hex(0x29292e),
+        link: hex(0x4d96ee),
+        unread_pill: hex(0xefeff1),
+        ..Self::DARK
+    };
+
+    /// Discord's Onyx theme (`theme-midnight`): black, for OLED screens.
+    pub const MIDNIGHT: Self = Self {
+        rail: hex(0x000000),
+        sidebar: hex(0x000000),
+        chat: hex(0x000000),
+        panel: hex(0x000000),
+        card: hex(0x121214),
+        input: hex(0x0a0a0c),
+        hover: hex(0x121213),
+        selected: hex(0x242426),
+        text: hex(0xd4d5d8),
+        strong: hex(0xdcdcdf),
+        text_muted: hex(0x81828a),
+        text_subtle: hex(0x96979e),
+        text_faint: hex(0x7a7b83),
+        muted_channel: hex(0x4d505b),
+        mention_bg: hex(0x15183a),
+        mention_text: hex(0x8ca0fd),
+        divider: hex(0x1e1e20),
+        link: hex(0x2781e7),
+        unread_pill: hex(0xd4d5d8),
+        ..Self::DARK
     };
 }
 
@@ -278,16 +330,25 @@ pub const fn hexa(value: u32, alpha: f32) -> Hsla {
     color
 }
 
-static LIGHT: AtomicBool = AtomicBool::new(false);
+const PALETTES: [&Palette; 4] = [
+    &Palette::DARK,
+    &Palette::LIGHT,
+    &Palette::DARKER,
+    &Palette::MIDNIGHT,
+];
 
-pub fn set_light(light: bool) {
-    LIGHT.store(light, Ordering::Relaxed);
+static CURRENT: AtomicUsize = AtomicUsize::new(0);
+
+pub fn set_theme(theme: ThemeChoice) {
+    let index = match theme {
+        ThemeChoice::Dark => 0,
+        ThemeChoice::Light => 1,
+        ThemeChoice::Darker => 2,
+        ThemeChoice::Midnight => 3,
+    };
+    CURRENT.store(index, Ordering::Relaxed);
 }
 
 pub fn palette() -> &'static Palette {
-    if LIGHT.load(Ordering::Relaxed) {
-        &Palette::LIGHT
-    } else {
-        &Palette::DARK
-    }
+    PALETTES[CURRENT.load(Ordering::Relaxed)]
 }
