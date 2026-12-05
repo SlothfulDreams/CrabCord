@@ -13,6 +13,7 @@
 #![warn(missing_docs)]
 
 pub mod activity;
+pub mod captcha;
 
 use std::io::{BufRead as _, BufReader};
 use std::process::{Command, Stdio};

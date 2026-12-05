@@ -64,9 +64,25 @@ impl Client {
         channel: Snowflake,
         message: CreateMessage,
     ) -> Result<Message> {
+        self.create_message_with(channel, message, None).await
+    }
+
+    /// [`Self::create_message`], sent again with the captcha Discord
+    /// demanded for it, once solved.
+    pub async fn create_message_with(
+        &self,
+        channel: Snowflake,
+        message: CreateMessage,
+        captcha: Option<&crate::error::CaptchaAnswer>,
+    ) -> Result<Message> {
         let path = format!("/channels/{channel}/messages");
+        let proof = captcha.map_or(super::Proof::None, super::Proof::Captcha);
         if message.files.is_empty() {
-            return self.send_json(Method::POST, &path, &message).await;
+            let body = Body::Json(serde_json::to_value(&message)?);
+            let bytes = self
+                .request_raw_with_mfa(Method::POST, &path, body, proof)
+                .await?;
+            return super::parse_reply(&bytes);
         }
         let message = Arc::new(message);
         let form = move || {
@@ -84,8 +100,10 @@ impl Client {
             }
             form
         };
-        self.request(Method::POST, &path, Body::Multipart(Box::new(form)))
-            .await
+        let bytes = self
+            .request_raw_with_mfa(Method::POST, &path, Body::Multipart(Box::new(form)), proof)
+            .await?;
+        super::parse_reply(&bytes)
     }
 
     pub async fn edit_message(

@@ -46,6 +46,11 @@ fn main() {
     {
         crabcord_login::activity::run_activity_helper(url, title);
     }
+    if let [_, flag, sitekey, rest @ ..] = args.as_slice()
+        && flag == crabcord_login::captcha::CAPTCHA_FLAG
+    {
+        crabcord_login::captcha::run_captcha_helper(sitekey, rest.first().map(String::as_str));
+    }
 
     tracing_subscriber::fmt()
         .with_env_filter(

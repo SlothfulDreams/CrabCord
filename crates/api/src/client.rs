@@ -131,17 +131,18 @@ impl Client {
     }
 
     async fn request_raw(&self, method: Method, path: &str, body: Body) -> Result<Vec<u8>> {
-        self.request_raw_with_mfa(method, path, body, None).await
+        self.request_raw_with_mfa(method, path, body, Proof::None)
+            .await
     }
 
-    /// Sends a request, with an MFA verification token from
-    /// [`Self::finish_mfa`] if one is given.
+    /// Sends a request, with proof Discord asked for: an MFA verification
+    /// token from [`Self::finish_mfa`] or a solved captcha.
     async fn request_raw_with_mfa(
         &self,
         method: Method,
         path: &str,
         body: Body,
-        mfa: Option<&str>,
+        proof: Proof<'_>,
     ) -> Result<Vec<u8>> {
         let route = route_key(&method, path);
         // A POST that failed after reaching Discord may still have been
@@ -154,7 +155,7 @@ impl Client {
             attempt += 1;
             self.inner.limiter.acquire(&route).await;
 
-            let builder = self.build_request(&method, path, &body, mfa);
+            let builder = self.build_request(&method, path, &body, proof);
             let response = match builder.send().await {
                 Ok(response) => response,
                 Err(err)
@@ -201,6 +202,11 @@ impl Client {
                 tokio::time::sleep(backoff(attempt)).await;
                 continue;
             }
+            if status == StatusCode::BAD_REQUEST
+                && let Some(challenge) = crate::error::CaptchaChallenge::parse(&bytes)
+            {
+                return Err(Error::CaptchaRequired(challenge));
+            }
             if !status.is_success() {
                 let body = serde_json::from_slice(&bytes).unwrap_or_else(|_| ApiErrorBody {
                     message: String::from_utf8_lossy(&bytes).into_owned(),
@@ -221,7 +227,7 @@ impl Client {
         method: &Method,
         path: &str,
         body: &Body,
-        mfa: Option<&str>,
+        proof: Proof<'_>,
     ) -> wreq::RequestBuilder {
         let mut builder = self
             .inner
@@ -234,8 +240,18 @@ impl Client {
         if !matches!(*method, Method::GET | Method::HEAD) {
             builder = builder.header(header::ORIGIN, "https://discord.com");
         }
-        if let Some(mfa) = mfa {
-            builder = builder.header("x-discord-mfa-authorization", mfa);
+        match proof {
+            Proof::None => {}
+            Proof::Mfa(token) => builder = builder.header("x-discord-mfa-authorization", token),
+            Proof::Captcha(answer) => {
+                builder = builder.header("x-captcha-key", &answer.key);
+                if let Some(token) = &answer.rqtoken {
+                    builder = builder.header("x-captcha-rqtoken", token);
+                }
+                if let Some(session) = &answer.session_id {
+                    builder = builder.header("x-captcha-session-id", session);
+                }
+            }
         }
         match body {
             Body::None => builder,
@@ -282,8 +298,9 @@ impl Client {
         body: serde_json::Value,
         mfa: Option<&str>,
     ) -> Result<serde_json::Value> {
+        let proof = mfa.map_or(Proof::None, Proof::Mfa);
         let bytes = self
-            .request_raw_with_mfa(method, path, Body::Json(body), mfa)
+            .request_raw_with_mfa(method, path, Body::Json(body), proof)
             .await?;
         parse_reply(&bytes)
     }
@@ -388,4 +405,13 @@ mod tests {
         let reply: serde_json::Value = parse_reply(b"").unwrap();
         assert_eq!(reply, serde_json::Value::Null);
     }
+}
+
+/// What a request carries to prove it may go ahead.
+#[derive(Clone, Copy)]
+enum Proof<'a> {
+    None,
+    /// A token from [`Client::finish_mfa`].
+    Mfa(&'a str),
+    Captcha(&'a crate::error::CaptchaAnswer),
 }

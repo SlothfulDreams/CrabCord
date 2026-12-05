@@ -195,8 +195,37 @@ impl Session {
 
         let client = self.client.clone();
         cx.spawn(async move |this, cx| {
-            let result =
+            let retry = request.clone();
+            let mut result =
                 on_tokio(async move { client.create_message(channel, request).await }).await;
+            // Discord sometimes asks for a captcha (a first message to
+            // someone new): the person solves it, and it goes again.
+            if let Err(crabcord_api::Error::CaptchaRequired(challenge)) = &result {
+                let challenge = challenge.clone();
+                let solving = challenge.clone();
+                let solved = cx
+                    .background_executor()
+                    .spawn(async move {
+                        crabcord_login::captcha::solve(&solving.sitekey, solving.rqdata.as_deref())
+                    })
+                    .await;
+                match solved {
+                    Ok(Some(key)) => {
+                        let answer = challenge.answer(key);
+                        let client = this.update(cx, |this, _| this.client.clone());
+                        if let Ok(client) = client {
+                            result = on_tokio(async move {
+                                client
+                                    .create_message_with(channel, retry, Some(&answer))
+                                    .await
+                            })
+                            .await;
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(err) => tracing::warn!("couldn't open the captcha: {err}"),
+                }
+            }
             this.update(cx, |this, cx| {
                 match Self::report(result, cx) {
                     // Settle the send from the reply rather than waiting for
