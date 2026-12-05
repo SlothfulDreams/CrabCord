@@ -242,6 +242,12 @@ impl ServerSettingsView {
             .collect()
     }
 
+    /// Opens Events, where a new event is made.
+    pub fn show_events(&mut self, cx: &mut Context<Self>) {
+        self.open(Section::Events, cx);
+        cx.notify();
+    }
+
     fn open(&mut self, section: Section, cx: &mut Context<Self>) {
         self.section = section;
         match section {

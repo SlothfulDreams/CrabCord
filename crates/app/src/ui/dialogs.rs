@@ -13,5 +13,6 @@ pub mod invite;
 pub mod moderation;
 pub mod notifications;
 pub mod report;
+pub mod server_safety;
 pub mod shortcuts;
 pub mod user_actions;

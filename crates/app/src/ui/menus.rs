@@ -338,6 +338,77 @@ fn thread_items(
     menu
 }
 
+/// Discord's "Create Event", for those who can make events.
+fn create_event_item(
+    session: &Entity<Session>,
+    guild: Snowflake,
+    icon: Option<IconName>,
+) -> PopupMenuItem {
+    let session = session.clone();
+    let item = match icon {
+        Some(icon) => icon_menu_item("Create Event", icon),
+        None => menu_item("Create Event"),
+    };
+    item.on_click(move |_, _, cx| {
+        session.update(cx, |_, cx| cx.emit(SessionEvent::CreateEvent(guild)));
+    })
+}
+
+/// Privacy Settings, then for moderators Security Actions and Report Raid.
+fn safety_items(
+    mut menu: PopupMenu,
+    session: &Entity<Session>,
+    guild: Snowflake,
+    permissions: Permissions,
+    icons: bool,
+) -> PopupMenu {
+    let item = |label: &'static str, icon: IconName| {
+        if icons {
+            icon_menu_item(label, icon)
+        } else {
+            menu_item(label)
+        }
+    };
+    let privacy = session.clone();
+    menu = menu.item(
+        item("Privacy Settings", IconName::Shield).on_click(move |_, window, cx| {
+            super::dialogs::server_safety::open_privacy(privacy.clone(), guild, window, cx);
+        }),
+    );
+    // Discord offers these to anyone who can act on a raid.
+    if permissions.intersects(
+        Permissions::ADMINISTRATOR
+            | Permissions::MANAGE_GUILD
+            | Permissions::BAN_MEMBERS
+            | Permissions::KICK_MEMBERS
+            | Permissions::MODERATE_MEMBERS,
+    ) {
+        let (security, raid) = (session.clone(), session.clone());
+        menu = menu
+            .item(
+                item("Security Actions", IconName::ShieldCheck).on_click(move |_, window, cx| {
+                    super::dialogs::server_safety::open_security_actions(
+                        security.clone(),
+                        guild,
+                        window,
+                        cx,
+                    );
+                }),
+            )
+            .item(
+                item("Report Raid", IconName::ShieldAlert).on_click(move |_, window, cx| {
+                    super::dialogs::server_safety::open_report_raid(
+                        raid.clone(),
+                        guild,
+                        window,
+                        cx,
+                    );
+                }),
+            );
+    }
+    menu
+}
+
 /// Where a server's invites go: the first channel you can invite people
 /// into, if any.
 pub fn invite_channel(store: &crabcord_store::Store, guild: Snowflake) -> Option<Snowflake> {
@@ -440,6 +511,13 @@ pub fn guild_header_menu(session: Entity<Session>) -> MenuFor {
                     Creating::Category,
                 ));
         }
+        if permissions.intersects(Permissions::CREATE_EVENTS | Permissions::MANAGE_EVENTS) {
+            menu = menu.item(create_event_item(
+                &session,
+                guild_id,
+                Some(IconName::Calendar),
+            ));
+        }
         if community {
             menu = menu.item(
                 checkbox_menu_item("Show All Channels", IconName::Eye, !picked_only).on_click(
@@ -450,20 +528,19 @@ pub fn guild_header_menu(session: Entity<Session>) -> MenuFor {
             );
         }
         let notify = session.clone();
-        menu = menu
-            .item(
-                icon_menu_item("Notification Settings", IconName::Bell).on_click(
-                    move |_, window, cx| {
-                        super::dialogs::notifications::open_notification_settings(
-                            notify.clone(),
-                            super::dialogs::notifications::Notifying::Server(guild_id),
-                            window,
-                            cx,
-                        );
-                    },
-                ),
-            )
-            .separator();
+        menu = menu.item(
+            icon_menu_item("Notification Settings", IconName::Bell).on_click(
+                move |_, window, cx| {
+                    super::dialogs::notifications::open_notification_settings(
+                        notify.clone(),
+                        super::dialogs::notifications::Notifying::Server(guild_id),
+                        window,
+                        cx,
+                    );
+                },
+            ),
+        );
+        menu = safety_items(menu, &session, guild_id, permissions, true).separator();
         if permissions.contains(Permissions::CHANGE_NICKNAME) {
             let session = session.clone();
             let me = store.my_id();
@@ -623,6 +700,10 @@ pub fn guild_menu(session: Entity<Session>) -> MenuFor {
                 .item(create("Create Channel", Creating::Channel(None)))
                 .item(create("Create Category", Creating::Category));
         }
+        if permissions.intersects(Permissions::CREATE_EVENTS | Permissions::MANAGE_EVENTS) {
+            menu = menu.item(create_event_item(&session, guild_id, None));
+        }
+        menu = safety_items(menu.separator(), &session, guild_id, permissions, false);
         if developer {
             menu = menu
                 .separator()

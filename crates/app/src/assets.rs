@@ -95,6 +95,8 @@ gpui_kit::assets::icon_assets!(
         Search,
         Send,
         Settings,
+        Shield,
+        ShieldAlert,
         ShieldCheck,
         FaceSlightlySmilingPlus,
         Trash,

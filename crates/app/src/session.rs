@@ -96,6 +96,8 @@ pub enum SessionEvent {
     },
     /// Server Settings were asked for, from a menu.
     OpenServerSettings(Snowflake),
+    /// Server Settings opened at Events, to make one.
+    CreateEvent(Snowflake),
     /// Show the server's Server Boosts page.
     ShowBoosts(Snowflake),
     /// An app answered an interaction with a form to fill in.

@@ -224,6 +224,53 @@ impl Client {
     }
 
     /// Patches the user's notification settings for a guild (`None` for DMs).
+    /// Your account settings in Discord's older JSON form, which still
+    /// holds the per-server privacy lists (`restricted_guilds` and others).
+    pub async fn legacy_settings(&self) -> Result<serde_json::Value> {
+        self.get("/users/@me/settings").await
+    }
+
+    /// Replaces the account settings in `patch` (older JSON form).
+    pub async fn update_legacy_settings(&self, patch: serde_json::Value) -> Result<()> {
+        self.send_json_discard(Method::PATCH, "/users/@me/settings", patch)
+            .await
+    }
+
+    /// The server's raid measures in force: `invites_disabled_until` and
+    /// `dms_disabled_until`, from the guild object moderators get.
+    pub async fn guild_incidents(&self, guild: Snowflake) -> Result<serde_json::Value> {
+        let guild: serde_json::Value = self.get(&format!("/guilds/{guild}")).await?;
+        Ok(guild["incidents_data"].clone())
+    }
+
+    /// Discord's Security Actions: pauses invites and DMs in `guild` until
+    /// the times given (None lifts a pause).
+    pub async fn set_guild_incident_actions(
+        &self,
+        guild: Snowflake,
+        invites_until: Option<chrono::DateTime<chrono::Utc>>,
+        dms_until: Option<chrono::DateTime<chrono::Utc>>,
+    ) -> Result<()> {
+        self.send_json_discard(
+            Method::PUT,
+            &format!("/guilds/{guild}/incident-actions"),
+            serde_json::json!({
+                "invites_disabled_until": invites_until.map(|t| t.to_rfc3339()),
+                "dms_disabled_until": dms_until.map(|t| t.to_rfc3339()),
+            }),
+        )
+        .await
+    }
+
+    /// Tells Discord's safety team the server is being raided.
+    pub async fn report_raid(&self, guild: Snowflake) -> Result<()> {
+        self.send_empty(
+            Method::POST,
+            &format!("/guilds/{guild}/auto-moderation/report-raid"),
+        )
+        .await
+    }
+
     pub async fn update_guild_settings(
         &self,
         guild: Option<Snowflake>,

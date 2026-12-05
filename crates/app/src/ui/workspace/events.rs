@@ -78,6 +78,12 @@ impl Workspace {
             SessionEvent::OpenServerSettings(guild) => {
                 self.open_server_settings(*guild, window, cx);
             }
+            SessionEvent::CreateEvent(guild) => {
+                self.open_server_settings(*guild, window, cx);
+                if let Some((view, _)) = &self.server_settings {
+                    view.update(cx, |view, cx| view.show_events(cx));
+                }
+            }
             SessionEvent::OpenModal(modal) => {
                 crate::ui::dialogs::app_modal::open_app_modal(
                     self.session.clone(),
