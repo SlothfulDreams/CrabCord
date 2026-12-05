@@ -488,16 +488,140 @@ fn history_start(store: &Store, channel: Snowflake, more: bool) -> AnyElement {
 pub struct MessageList {
     pub(super) chat: WeakEntity<ChatView>,
     pub(super) list: ListState,
+    pub(super) autoscroll: Option<Autoscroll>,
+}
+
+/// Middle-click autoscroll, as Chromium (so Discord) does it: press the
+/// middle button and move away from that point to scroll, faster the
+/// further away. Letting go after moving stops it; a click without moving
+/// leaves it on until the next click.
+pub(super) struct Autoscroll {
+    origin: Point<Pixels>,
+    pointer: Point<Pixels>,
+    held: bool,
+    _ticks: Task<()>,
+}
+
+/// Chromium's dead zone around the click, per axis.
+const DEAD_ZONE: f32 = 15.0;
+
+/// Chromium's speed for the pointer `distance` from the click, in pixels a
+/// second: |d|^2.2 × 0.008, none inside the dead zone.
+fn autoscroll_speed(distance: f32) -> f32 {
+    if distance.abs() <= DEAD_ZONE {
+        0.0
+    } else {
+        distance.signum() * distance.abs().powf(2.2) * 0.008
+    }
+}
+
+impl MessageList {
+    fn start_autoscroll(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        const FRAME: std::time::Duration = std::time::Duration::from_millis(16);
+        let ticks = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(FRAME).await;
+                let going = this.update(cx, |this, cx| {
+                    let Some(scroll) = &this.autoscroll else {
+                        return false;
+                    };
+                    let speed = autoscroll_speed(f32::from(scroll.pointer.y - scroll.origin.y));
+                    if speed != 0.0 {
+                        // In pixels from the top, as the scrollbar works:
+                        // `scroll_by` measures from the list's "at the end"
+                        // marker, past the real bottom, and so never leaves it.
+                        let max = this.list.max_offset_for_scrollbar().y;
+                        let top = (-this.list.scroll_px_offset_for_scrollbar().y).min(max);
+                        let next = (top + px(speed * FRAME.as_secs_f32())).clamp(px(0.), max);
+                        this.list.set_offset_from_scrollbar(point(px(0.), -next));
+                        cx.notify();
+                    }
+                    true
+                });
+                if !matches!(going, Ok(true)) {
+                    break;
+                }
+            }
+        });
+        self.autoscroll = Some(Autoscroll {
+            origin: at,
+            pointer: at,
+            held: false,
+            _ticks: ticks,
+        });
+        cx.notify();
+    }
 }
 
 impl Render for MessageList {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let chat = self.chat.clone();
-        list(self.list.clone(), move |index, window, cx| {
-            chat.update(cx, |chat, cx| chat.render_row(index, window, cx))
-                .unwrap_or_else(|_| div().into_any_element())
-        })
-        .size_full()
-        .pb_2()
+        let scrolling = self.autoscroll.is_some();
+        div()
+            .size_full()
+            .when(scrolling, |s| s.cursor(CursorStyle::ResizeUpDown))
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    if this.autoscroll.take().is_none() {
+                        this.start_autoscroll(event.position, cx);
+                    }
+                    cx.notify();
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Middle,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                    // Let go after moving: it stops. A plain click keeps it on.
+                    if this.autoscroll.as_ref().is_some_and(|s| s.held) {
+                        this.autoscroll = None;
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, _| {
+                if let Some(scroll) = this.autoscroll.as_mut() {
+                    scroll.pointer = event.position;
+                    let moved = scroll.pointer - scroll.origin;
+                    if event.pressed_button == Some(MouseButton::Middle)
+                        && (f32::from(moved.x).abs() > DEAD_ZONE
+                            || f32::from(moved.y).abs() > DEAD_ZONE)
+                    {
+                        scroll.held = true;
+                    }
+                }
+            }))
+            // The click that ends a toggled autoscroll does nothing else:
+            // caught before the messages under it see it.
+            .when(scrolling, |s| {
+                s.capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    if event.button != MouseButton::Middle {
+                        this.autoscroll = None;
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }))
+            })
+            .child(
+                list(self.list.clone(), move |index, window, cx| {
+                    chat.update(cx, |chat, cx| chat.render_row(index, window, cx))
+                        .unwrap_or_else(|_| div().into_any_element())
+                })
+                .size_full()
+                .pb_2(),
+            )
+    }
+}
+
+#[cfg(test)]
+mod autoscroll_tests {
+    use super::autoscroll_speed;
+
+    #[test]
+    fn autoscroll_speed_follows_chromium() {
+        assert_eq!(autoscroll_speed(15.0), 0.0);
+        assert_eq!(autoscroll_speed(-10.0), 0.0);
+        assert!((autoscroll_speed(100.0) - 201.0).abs() < 1.0);
+        assert!(autoscroll_speed(-300.0) < -2000.0);
     }
 }

@@ -114,8 +114,9 @@ pub fn run_player_helper(src: &str, title: &str, width: u32, height: u32) -> ! {
         .with_user_agent(crabcord_api::properties::user_agent())
         .with_incognito(true)
         .with_devtools(false)
-        // The page itself stays put; links the player opens go to the
-        // browser instead.
+        // The handler sees the player's own frame load too, so web pages
+        // are let through; the iframe's sandbox (no top navigation) keeps
+        // the player from replacing the page.
         .with_navigation_handler(|url| is_web(&url) || url == "about:blank")
         .with_new_window_req_handler(|url, _| {
             if is_web(&url) {

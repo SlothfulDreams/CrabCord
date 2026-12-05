@@ -291,7 +291,11 @@ impl ChatView {
         let messages = {
             let chat = cx.weak_entity();
             let list = list.clone();
-            cx.new(|_| MessageList { chat, list })
+            cx.new(|_| MessageList {
+                chat,
+                list,
+                autoscroll: None,
+            })
         };
         let typing = cx.new(|cx| TypingIndicator::new(session.clone(), channel, cx));
         let mut this = Self {

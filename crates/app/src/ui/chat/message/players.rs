@@ -153,7 +153,13 @@ pub fn play_button(id: ElementId, player: Player, title: String) -> Stateful<Div
                 .text_color(white())
                 .child(Icon::new(IconName::Play).size_6()),
         )
-        .on_click(move |_, _, _| play(&player, &title))
+        // Middle and right clicks reach click handlers too; only a plain
+        // click plays.
+        .on_click(move |event, _, _| {
+            if event.standard_click() {
+                play(&player, &title);
+            }
+        })
 }
 
 #[cfg(test)]
