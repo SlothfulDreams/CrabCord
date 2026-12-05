@@ -3,7 +3,7 @@
 use crabcord_api::Permissions;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::Input;
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -273,6 +273,136 @@ impl ServerSettingsView {
                     .text_sm()
                     .text_color(palette.text_faint)
                     .child(format!("Used {uses} times")),
+            )
+            .into_any_element()
+    }
+
+    /// Server Settings → Server Tag: the few letters members can wear beside
+    /// their names, and its badge's colours, with a preview.
+    pub(super) fn render_server_tag(
+        &mut self,
+        page: &Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let palette = palette();
+        let guild = self.guild;
+        if !self.tag_filled {
+            self.tag_filled = true;
+            for (input, key) in self.tag.clone().into_iter().zip([
+                "tag",
+                "badge_color_primary",
+                "badge_color_secondary",
+            ]) {
+                let value = page[key].as_str().unwrap_or_default().to_owned();
+                input.update(cx, |input, cx| input.set_value(value, window, cx));
+            }
+        }
+        let [tag, primary, secondary] = self.tag.clone();
+        let badge = page["badge_hash"]
+            .as_str()
+            .map(|hash| crabcord_api::cdn::clan_badge(guild, hash, 16));
+        let colour = |input: &Entity<InputState>| {
+            let text = input.read(cx).value().trim_start_matches('#').to_owned();
+            u32::from_str_radix(&text, 16).ok().map(crate::theme::hex)
+        };
+        let swatch = |input: &Entity<InputState>| {
+            div()
+                .size_6()
+                .rounded(px(4.))
+                .border_1()
+                .border_color(palette.chip)
+                .bg(colour(input).unwrap_or(palette.input))
+        };
+        let field = |label: &'static str, input: &Entity<InputState>, with_swatch: bool| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(field_label(label))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().w(px(160.)).child(Input::new(input)))
+                        .when(with_swatch, |s| s.child(swatch(input))),
+                )
+        };
+        let preview = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .p_4()
+            .rounded(px(8.))
+            .bg(palette.rail)
+            .child(
+                div()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(palette.strong)
+                    .child(
+                        self.session
+                            .read(cx)
+                            .store
+                            .me
+                            .as_ref()
+                            .map_or_default(|me| me.user.display_name().to_owned()),
+                    ),
+            )
+            .child(
+                div()
+                    .h_4()
+                    .px_1()
+                    .rounded(px(4.))
+                    .bg(palette.chip_strong)
+                    .flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(palette.text)
+                    .children(badge.map(|url| img(url).size(px(14.))))
+                    .child(tag.read(cx).value().to_string()),
+            );
+        div()
+            .flex()
+            .flex_col()
+            .gap_5()
+            .child(div().text_sm().text_color(palette.text_muted).child(
+                "Members can wear your server's tag beside their names everywhere on Discord.",
+            ))
+            .child(field("TAG", &tag, false))
+            .child(
+                div()
+                    .flex()
+                    .gap_6()
+                    .child(field("BADGE COLOUR", &primary, true))
+                    .child(field("SECOND COLOUR", &secondary, true)),
+            )
+            .child(field_label("PREVIEW"))
+            .child(preview)
+            .child(
+                div().child(
+                    Button::new("save-server-tag")
+                        .primary()
+                        .label("Save Changes")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            let [tag, primary, secondary] = this
+                                .tag
+                                .clone()
+                                .map(|i| i.read(cx).value().trim().to_owned());
+                            // Discord's limit on a tag: four characters.
+                            if tag.is_empty() || tag.chars().count() > 4 {
+                                window.push_notification("A tag has one to four characters", cx);
+                                return;
+                            }
+                            this.change(cx, move |client| async move {
+                                client
+                                    .set_guild_tag(guild, &tag, &primary, &secondary)
+                                    .await
+                            });
+                        })),
+                ),
             )
             .into_any_element()
     }

@@ -53,6 +53,7 @@ enum Section {
     Safety,
     Boost,
     Vanity,
+    ServerTag,
 }
 
 impl Section {
@@ -76,6 +77,7 @@ impl Section {
             Self::Safety => "Safety Setup",
             Self::Boost => "Server Boost",
             Self::Vanity => "Vanity URL",
+            Self::ServerTag => "Server Tag",
         }
     }
 
@@ -92,14 +94,14 @@ impl Section {
             Self::Events => Permissions::MANAGE_EVENTS,
             Self::Members => Permissions::KICK_MEMBERS,
             Self::Stickers | Self::Soundboard => Permissions::MANAGE_EXPRESSIONS,
-            Self::Onboarding | Self::Safety | Self::Boost | Self::Vanity => {
+            Self::Onboarding | Self::Safety | Self::Boost | Self::Vanity | Self::ServerTag => {
                 Permissions::MANAGE_GUILD
             }
         }
     }
 }
 
-const SECTIONS: [Section; 18] = [
+const SECTIONS: [Section; 19] = [
     Section::Overview,
     Section::Roles,
     Section::Emoji,
@@ -110,6 +112,7 @@ const SECTIONS: [Section; 18] = [
     Section::Onboarding,
     Section::Boost,
     Section::Vanity,
+    Section::ServerTag,
     Section::WelcomeScreen,
     Section::Integrations,
     Section::Webhooks,
@@ -139,6 +142,10 @@ pub struct ServerSettingsView {
     vanity_code: Entity<InputState>,
     /// Whether the vanity code has been filled in from Discord.
     vanity_filled: bool,
+    /// The server tag's letters and badge colours, filled in from Discord
+    /// once.
+    tag: [Entity<InputState>; 3],
+    tag_filled: bool,
     focus_handle: FocusHandle,
     _session: Subscription,
 }
@@ -180,6 +187,8 @@ impl ServerSettingsView {
             member_search: cx.new(|cx| InputState::new(window, cx).placeholder("Search members")),
             vanity_code: cx.new(|cx| InputState::new(window, cx).placeholder("your-server")),
             vanity_filled: false,
+            tag: [(); 3].map(|()| cx.new(|cx| InputState::new(window, cx))),
+            tag_filled: false,
             focus_handle,
         };
         // Through `open`, so a first page that loads its data (Invites or
@@ -203,6 +212,7 @@ impl ServerSettingsView {
             .filter(|s| match s {
                 Section::Onboarding => has("COMMUNITY"),
                 Section::Vanity => has("VANITY_URL"),
+                Section::ServerTag => has("GUILD_TAGS"),
                 _ => true,
             })
             .collect()
@@ -244,6 +254,7 @@ impl ServerSettingsView {
                     Section::Events => client.scheduled_events(guild).await.map(list),
                     Section::Onboarding => client.onboarding(guild).await,
                     Section::Vanity => client.vanity_url(guild).await,
+                    Section::ServerTag => client.guild_profile(guild).await,
                     _ => client.welcome_screen(guild).await,
                 }
             })
@@ -357,6 +368,7 @@ impl ServerSettingsView {
             Section::Events => pages::events(&page, &self.event_draft, &on_action, cx),
             Section::Onboarding => self.render_onboarding(&page, cx),
             Section::Vanity => self.render_vanity(&page, window, cx),
+            Section::ServerTag => self.render_server_tag(&page, window, cx),
             _ => {
                 if !self.welcome_filled {
                     self.welcome_filled = true;

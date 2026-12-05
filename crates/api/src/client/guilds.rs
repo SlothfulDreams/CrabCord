@@ -155,6 +155,43 @@ impl Client {
         .await
     }
 
+    /// What a server shows to people outside it: name, icon, banner,
+    /// member counts and its tag.
+    pub async fn guild_profile(&self, guild: Snowflake) -> Result<serde_json::Value> {
+        self.get(&format!("/guilds/{guild}/profile")).await
+    }
+
+    /// Changes the server's tag: its letters and its badge's colours
+    /// (`#rrggbb`).
+    pub async fn set_guild_tag(
+        &self,
+        guild: Snowflake,
+        tag: &str,
+        primary: &str,
+        secondary: &str,
+    ) -> Result<()> {
+        self.send_json_discard(
+            Method::PATCH,
+            &format!("/guilds/{guild}/profile"),
+            serde_json::json!({
+                "tag": tag,
+                "badge_color_primary": primary,
+                "badge_color_secondary": secondary,
+            }),
+        )
+        .await
+    }
+
+    /// Wears `guild`'s tag beside your name, or stops wearing one.
+    pub async fn set_guild_identity(&self, guild: Option<Snowflake>, enabled: bool) -> Result<()> {
+        self.send_json_discard(
+            Method::PUT,
+            "/users/@me/clan",
+            serde_json::json!({ "identity_guild_id": guild, "identity_enabled": enabled }),
+        )
+        .await
+    }
+
     /// Joins a server from Discovery.
     pub async fn join_guild(&self, guild: Snowflake) -> Result<()> {
         self.send_json_discard(

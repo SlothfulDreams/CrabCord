@@ -10,6 +10,7 @@ mod dragging;
 mod forum;
 mod friends;
 mod guild_rail;
+pub mod guild_tag;
 mod home_pages;
 pub(crate) mod image_cache;
 mod links;
@@ -122,12 +123,23 @@ fn author_tag(user: &crabcord_api::models::User) -> Option<Div> {
 
 /// The server tag a user wears beside their name: its badge and a few
 /// letters on a grey chip.
-pub fn guild_tag(user: &crabcord_api::models::User) -> Option<Div> {
-    let (tag, badge) = user.primary_guild.as_ref()?.shown()?;
+pub fn guild_tag(user: &crabcord_api::models::User) -> Option<Stateful<Div>> {
+    let primary = user.primary_guild.as_ref()?;
+    let (tag, badge) = primary.shown()?;
+    let guild = primary.identity_guild_id;
     let palette = palette();
     Some(
         div()
+            .id("guild-tag")
             .flex_none()
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                if let Some(guild) = guild {
+                    guild_tag::clicked(guild, window, cx);
+                }
+            })
             .h_4()
             .px_1()
             .flex()

@@ -74,6 +74,11 @@ fn served_size(size: u32) -> u32 {
 }
 
 /// The CDN only serves power-of-two sizes, so `width` is rounded up to one.
+/// The banner a server shows on its profile (its tag's popout).
+pub fn guild_profile_banner(guild: Snowflake, hash: &str, size: u32) -> String {
+    format!("{CDN_BASE}/discovery-splashes/{guild}/{hash}.jpg?size={size}")
+}
+
 pub fn discovery_splash(guild: Snowflake, hash: &str, width: u32) -> String {
     let width = served_size(width);
     format!("{CDN_BASE}/discovery-splashes/{guild}/{hash}.jpg?size={width}")

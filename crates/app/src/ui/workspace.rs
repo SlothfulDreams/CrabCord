@@ -82,6 +82,8 @@ pub struct Workspace {
     dm_profile: Option<(Snowflake, Entity<ProfileCard>, [Subscription; 2])>,
     /// The profile popped out beside a name or avatar, and where.
     profile_popout: Option<(Entity<ProfileCard>, Point<Pixels>, Subscription)>,
+    /// The card for a server tag that was clicked.
+    tag_popout: Option<(Entity<super::guild_tag::GuildTagCard>, Point<Pixels>)>,
     settings: Option<(Entity<SettingsView>, Subscription)>,
     server_settings: Option<(Entity<ServerSettingsView>, Subscription)>,
     chat: Option<Entity<ChatView>>,
@@ -250,6 +252,15 @@ impl Workspace {
             let session = session.clone();
             cx.new(|cx| SidebarView::new(session, handlers, cx))
         };
+        // Server tags beside names anywhere in the window pop out here.
+        let this_tag = cx.weak_entity();
+        cx.set_global(super::guild_tag::TagClick(Rc::new(
+            move |guild, window, cx| {
+                this_tag
+                    .update(cx, |this, cx| this.show_guild_tag(guild, window, cx))
+                    .ok();
+            },
+        )));
         let mut this = Self {
             overview: Overview::default(),
             recent_chats: Vec::new(),
@@ -276,6 +287,7 @@ impl Workspace {
             focus_handle: cx.focus_handle(),
             switcher: None,
             profile_popout: None,
+            tag_popout: None,
             dm_profile: None,
             settings: None,
             server_settings: None,
@@ -484,6 +496,26 @@ impl Workspace {
             pointer.x - px(28. + POPOUT_WIDTH)
         };
         self.profile_popout = Some((card, point(x, pointer.y - px(20.)), subscription));
+        cx.notify();
+    }
+
+    /// Pops out the card for `guild`'s server tag beside the pointer.
+    pub(super) fn show_guild_tag(
+        &mut self,
+        guild: Snowflake,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let session = self.session.clone();
+        let card = cx.new(|cx| super::guild_tag::GuildTagCard::new(session, guild, cx));
+        let pointer = window.mouse_position();
+        let width = px(super::guild_tag::CARD_WIDTH);
+        let x = if pointer.x + px(12.) + width < window.viewport_size().width {
+            pointer.x + px(12.)
+        } else {
+            pointer.x - px(12.) - width
+        };
+        self.tag_popout = Some((card, point(x, pointer.y - px(20.))));
         cx.notify();
     }
 
@@ -990,6 +1022,23 @@ impl Render for Workspace {
                                 .occlude()
                                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                                     this.profile_popout = None;
+                                    cx.notify();
+                                }))
+                                .child(super::image_cache::with_image_cache(card.clone(), cx)),
+                        ),
+                )
+                .with_priority(1)
+            }))
+            .children(self.tag_popout.as_ref().map(|(card, at)| {
+                deferred(
+                    anchored()
+                        .position(*at)
+                        .snap_to_window_with_margin(px(8.))
+                        .child(
+                            div()
+                                .occlude()
+                                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                                    this.tag_popout = None;
                                     cx.notify();
                                 }))
                                 .child(super::image_cache::with_image_cache(card.clone(), cx)),
