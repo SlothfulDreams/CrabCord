@@ -5,8 +5,9 @@ use std::time::{Duration, Instant};
 
 use crabcord_api::models::MessageReference;
 use crabcord_api::{AllowedMentions, CreateMessage, Permissions, Snowflake};
+use crabcord_store::Store;
 use gpui_kit::assets::IconName;
-use gpui_kit::base::input::{self, Position};
+use gpui_kit::base::input::{self, InlineToken};
 use gpui_kit::component::Icon;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
@@ -280,22 +281,28 @@ impl ChatView {
         let Some(suggestion) = completion.suggestions.get(index) else {
             return;
         };
-        let text = self.composer.read(cx).value().to_string();
-        let (Some(before), Some(after)) = (
-            text.get(..completion.range.start),
-            text.get(completion.range.end..),
-        ) else {
-            return;
-        };
-        let inserted = format!("{} ", suggestion.replacement);
-        let new_text = format!("{before}{inserted}{after}");
-        let head = &new_text[..before.len() + inserted.len()];
-        let line = head.matches('\n').count() as u32;
-        let column = head.rsplit('\n').next().map_or(0, |l| l.chars().count()) as u32;
-        self.set_composer(new_text, window, cx);
-        self.composer.update(cx, |state, cx| {
-            state.set_cursor_position(Position::new(line, column), window, cx);
+        let range = completion.range.clone();
+        let replacement = suggestion.replacement.clone();
+        // Mentions stay `<@id>` in the text that's sent but show as Discord's
+        // "@name" pill, as one unit to the cursor and backspace.
+        let token = mention_label(&replacement, &suggestion.label).map(|label| {
+            InlineToken::new(replacement.clone(), replacement.clone()).with_label(label)
         });
+        self.composer.update(cx, |state, cx| {
+            let tokenized = token.is_some_and(|token| {
+                state
+                    .replace_range_with_token(range.clone(), token, window, cx)
+                    .is_ok()
+            });
+            if tokenized {
+                state.insert(" ", window, cx);
+            } else {
+                // Replaced in place, so earlier mentions keep their pills.
+                state.set_selected_range(range, cx);
+                state.replace(format!("{replacement} "), window, cx);
+            }
+        });
+        self.check_spelling(cx);
         self.completion = None;
         cx.notify();
     }
@@ -412,6 +419,11 @@ impl ChatView {
         self.reply_to = None;
         self.editing = Some(message);
         self.set_composer(content, window, cx);
+        // The cursor starts at the end of the text, as in Discord.
+        self.composer.update(cx, |state, cx| {
+            let end = state.value().len();
+            state.set_selected_range(end..end, cx);
+        });
         self.focus_composer(window, cx);
         self.invalidate_rows(cx);
     }
@@ -619,6 +631,21 @@ impl ChatView {
         let textarea = Textarea::new(&self.composer)
             .appearance(false)
             .large()
+            // Mentions drawn as in a sent message.
+            .token(|token, _, _| {
+                let palette = crate::theme::palette();
+                div()
+                    .px(px(2.))
+                    .rounded(px(3.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .bg(if token.is_selected() {
+                        palette.mention_text.opacity(0.5)
+                    } else {
+                        palette.mention_bg
+                    })
+                    .text_color(palette.mention_text)
+                    .child(token.token().label().clone())
+            })
             .context_menu({
                 let this = cx.weak_entity();
                 move |mut menu, _, cx| {
@@ -802,12 +829,13 @@ impl ChatView {
     /// the spellcheck underlines are redone here.
     fn set_composer(
         &mut self,
-        text: impl Into<input::InputContent>,
+        text: impl Into<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let content = mention_tokens(text.into(), self.store(cx), self.guild(cx));
         self.composer
-            .update(cx, |state, cx| state.set_value(text, window, cx));
+            .update(cx, |state, cx| state.set_value(content, window, cx));
         self.check_spelling(cx);
     }
 
@@ -1010,6 +1038,70 @@ impl ChatView {
                 replied_user: false,
             });
         }
+    }
+}
+
+/// `text` with its mentions as pills, as an edited message or a command put
+/// back shows them.
+fn mention_tokens(text: String, store: &Store, guild: Option<Snowflake>) -> input::InputContent {
+    let mut found = Vec::new();
+    let mut from = 0;
+    while let Some(start) = text[from..].find('<').map(|i| from + i) {
+        let Some(end) = text[start..].find('>').map(|i| start + i + 1) else {
+            break;
+        };
+        let inner = &text[start + 1..end - 1];
+        let id = |rest: &str| rest.parse::<u64>().ok().map(Snowflake);
+        let label = if let Some(role) = inner.strip_prefix("@&").and_then(id) {
+            guild
+                .and_then(|g| store.guilds.get(&g))
+                .and_then(|g| g.roles.get(&role))
+                .map(|r| format!("@{}", r.name))
+        } else if let Some(user) = inner
+            .strip_prefix('@')
+            .map(|r| r.trim_start_matches('!'))
+            .and_then(id)
+        {
+            Some(format!("@{}", store.display_name(guild, user)))
+        } else if let Some(channel) = inner.strip_prefix('#').and_then(id) {
+            store
+                .channels
+                .get(&channel)
+                .and_then(|c| c.name.clone())
+                .map(|name| format!("#{name}"))
+        } else {
+            None
+        };
+        if let Some(label) = label {
+            found.push((start..end, label));
+        }
+        from = end;
+    }
+    let mut content = input::InputContent::new(text.clone());
+    for (range, label) in found {
+        let token = InlineToken::new(
+            text[range.clone()].to_owned(),
+            text[range.clone()].to_owned(),
+        )
+        .with_label(label);
+        if let Ok(next) = content.clone().with_token(range, token) {
+            content = next;
+        }
+    }
+    content
+}
+
+/// What a completed mention shows in the composer: "@name" for people and
+/// roles, "#name" for channels. Other completions are plain text.
+fn mention_label(replacement: &str, label: &str) -> Option<String> {
+    if replacement.starts_with("<@&") {
+        Some(label.to_owned())
+    } else if replacement.starts_with("<@") {
+        Some(format!("@{label}"))
+    } else if replacement.starts_with("<#") {
+        Some(format!("#{label}"))
+    } else {
+        None
     }
 }
 
