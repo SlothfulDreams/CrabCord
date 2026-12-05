@@ -265,6 +265,17 @@ impl TtsNotifications {
     }
 }
 
+/// The main window's place and size when not maximized, and whether it
+/// was maximized.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SavedWindow {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub maximized: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
@@ -301,6 +312,9 @@ pub struct AppSettings {
     /// The voice channel you were in when CrabCord last closed, offered
     /// again on start as Discord does.
     pub last_voice_channel: Option<Snowflake>,
+    /// Where the window was when CrabCord last closed, to open there again
+    /// as Discord does.
+    pub window: Option<SavedWindow>,
     /// Shortcuts you've changed: action name to keystroke ("ctrl-shift-m").
     pub keybinds: BTreeMap<String, String>,
     pub streamer_mode: bool,
@@ -445,6 +459,7 @@ impl Default for AppSettings {
             trusted_domains: Vec::new(),
             last_channel: None,
             last_voice_channel: None,
+            window: None,
             keybinds: BTreeMap::new(),
             streamer_mode: false,
             streamer: StreamerOptions::default(),

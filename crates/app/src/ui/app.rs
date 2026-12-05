@@ -322,10 +322,9 @@ pub fn open_main_window(cx: &mut App) {
             .ok();
         return;
     }
-    let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
     // CrabCord draws its own title bar, as Discord does.
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_bounds: Some(saved_bounds(cx)),
         window_min_size: Some(size(px(940.), px(500.))),
         // Matches the desktop entry, which portals look the app up by.
         app_id: Some("io.github.slothfuldreams.crabcord".into()),
@@ -346,12 +345,65 @@ pub fn open_main_window(cx: &mut App) {
     window
         .update(cx, |_, window, cx| {
             set_font_fallbacks(window, cx);
-            window.on_window_should_close(cx, |_, cx| {
+            window.on_window_should_close(cx, |window, cx| {
+                save_bounds(window, cx);
                 closing_main_window(cx);
                 true
             });
         })
         .ok();
+    // Quitting from the tray doesn't close the window first.
+    cx.on_app_quit(move |cx| {
+        window
+            .update(cx, |_, window, cx| save_bounds(window, cx))
+            .ok();
+        async {}
+    })
+    .detach();
+}
+
+/// Where the window opens: where it last was, or centred at Discord's
+/// size. A saved place off every screen (one since unplugged) is centred
+/// instead; Wayland places windows itself and keeps only the size.
+fn saved_bounds(cx: &App) -> WindowBounds {
+    let default = size(px(1280.), px(800.));
+    let Some(saved) = crate::settings::AppSettings::get(cx).window else {
+        return WindowBounds::Windowed(Bounds::centered(None, default, cx));
+    };
+    let saved_size = size(px(saved.width.max(940.)), px(saved.height.max(500.)));
+    let placed = Bounds::new(point(px(saved.x), px(saved.y)), saved_size);
+    let on_screen = cx
+        .displays()
+        .iter()
+        .any(|display| display.bounds().contains(&placed.center()));
+    let bounds = if on_screen {
+        placed
+    } else {
+        Bounds::centered(None, saved_size, cx)
+    };
+    if saved.maximized {
+        WindowBounds::Maximized(bounds)
+    } else {
+        WindowBounds::Windowed(bounds)
+    }
+}
+
+/// Keeps the window's place for the next start.
+fn save_bounds(window: &Window, cx: &mut App) {
+    let (bounds, maximized) = match window.window_bounds() {
+        WindowBounds::Windowed(bounds) => (bounds, false),
+        WindowBounds::Maximized(bounds) | WindowBounds::Fullscreen(bounds) => (bounds, true),
+    };
+    let saved = crate::settings::SavedWindow {
+        x: bounds.origin.x.into(),
+        y: bounds.origin.y.into(),
+        width: bounds.size.width.into(),
+        height: bounds.size.height.into(),
+        maximized,
+    };
+    if crate::settings::AppSettings::get(cx).window != Some(saved) {
+        crate::settings::AppSettings::update(cx, |settings| settings.window = Some(saved));
+    }
 }
 
 /// The main window is closing: into the tray if there is one and that's
