@@ -298,6 +298,9 @@ pub struct AppSettings {
     pub trusted_domains: Vec<String>,
     /// The channel open when CrabCord last closed, reopened on start.
     pub last_channel: Option<Snowflake>,
+    /// The voice channel you were in when CrabCord last closed, offered
+    /// again on start as Discord does.
+    pub last_voice_channel: Option<Snowflake>,
     /// Shortcuts you've changed: action name to keystroke ("ctrl-shift-m").
     pub keybinds: BTreeMap<String, String>,
     pub streamer_mode: bool,
@@ -441,6 +444,7 @@ impl Default for AppSettings {
             play_sounds: true,
             trusted_domains: Vec::new(),
             last_channel: None,
+            last_voice_channel: None,
             keybinds: BTreeMap::new(),
             streamer_mode: false,
             streamer: StreamerOptions::default(),

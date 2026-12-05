@@ -465,6 +465,9 @@ impl Session {
         }
         self.voice = Some(VoiceCall::new(guild, channel));
         self._voice_events = None;
+        if AppSettings::get(cx).last_voice_channel != Some(channel) {
+            AppSettings::update(cx, |s| s.last_voice_channel = Some(channel));
+        }
         self.send_voice_state(cx);
         // Ready for when an activity is to be started.
         self.activity_shelf(cx);
@@ -485,6 +488,9 @@ impl Session {
     }
 
     pub fn leave_voice(&mut self, cx: &mut Context<Self>) {
+        if AppSettings::get(cx).last_voice_channel.is_some() {
+            AppSettings::update(cx, |s| s.last_voice_channel = None);
+        }
         self.leave_activity(cx);
         self.stop_streaming(cx);
         self.stop_watching(cx);

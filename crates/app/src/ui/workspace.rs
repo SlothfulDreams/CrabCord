@@ -69,6 +69,9 @@ pub struct Workspace {
     navigating: bool,
     /// Whether the channel from the last session has been reopened.
     restored: bool,
+    /// The voice channel from last time, offered back in a bar at the top
+    /// until it's rejoined or dismissed.
+    voice_notice: Option<Snowflake>,
     friends: Option<Entity<FriendsView>>,
     _friends_subscription: Option<Subscription>,
     panel: Option<Entity<MessagePanel>>,
@@ -279,6 +282,7 @@ impl Workspace {
             forward: Vec::new(),
             navigating: false,
             restored: false,
+            voice_notice: AppSettings::get(cx).last_voice_channel,
             friends: None,
             _friends_subscription: None,
             panel: None,
@@ -497,6 +501,66 @@ impl Workspace {
         };
         self.profile_popout = Some((card, point(x, pointer.y - px(20.)), subscription));
         cx.notify();
+    }
+
+    /// Discord's bar for a voice channel you were in when you last left:
+    /// Reconnect, or close it.
+    fn render_voice_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let channel = self.voice_notice?;
+        let session = self.session.read(cx);
+        if session.voice.is_some() || !session.store.channels.contains_key(&channel) {
+            return None;
+        }
+        let green = crate::theme::hex(0x248046);
+        Some(
+            div()
+                .flex_none()
+                .h(px(36.))
+                .relative()
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap_3()
+                .bg(green)
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(white())
+                .child(Icon::new(IconName::Volume2).size_4())
+                .child("You were in a voice channel last time you left Discord.")
+                .child(
+                    div()
+                        .id("voice-notice-reconnect")
+                        .h_6()
+                        .px_2()
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(white())
+                        .flex()
+                        .items_center()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(white().opacity(0.1)))
+                        .child("Reconnect")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.voice_notice = None;
+                            this.session.update(cx, |s, cx| s.join_voice(channel, cx));
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    div()
+                        .id("voice-notice-close")
+                        .absolute()
+                        .right_3()
+                        .cursor_pointer()
+                        .child(Icon::new(IconName::X).size_4())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.voice_notice = None;
+                            AppSettings::update(cx, |s| s.last_voice_channel = None);
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
+        )
     }
 
     /// Pops out the card for `guild`'s server tag beside the pointer.
@@ -1046,6 +1110,7 @@ impl Render for Workspace {
             }))
             .children(self.render_incoming_call(cx))
             .child(title_bar)
+            .children(self.render_voice_notice(cx))
             .when(AppSettings::get(cx).streamer_mode, |s| {
                 s.child(
                     div()
