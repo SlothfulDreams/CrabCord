@@ -10,6 +10,7 @@ mod dragging;
 mod forum;
 mod friends;
 mod guild_rail;
+mod home_pages;
 pub(crate) mod image_cache;
 mod links;
 mod login;

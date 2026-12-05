@@ -17,6 +17,7 @@ mod server_top;
 
 use super::avatar::avatar;
 use super::dragging::{self, Dragged};
+use super::home_pages::HomePage;
 use super::menus::MenuFor;
 use crate::session::{Session, SessionEvent};
 use crate::theme::palette;
@@ -27,6 +28,7 @@ pub type SelectChannel = std::rc::Rc<dyn Fn(Snowflake, &mut Window, &mut App)>;
 /// Something a click in the sidebar does.
 pub type OnClick = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
 pub type OnFriends = OnClick;
+pub type OnHomePage = std::rc::Rc<dyn Fn(HomePage, &mut Window, &mut App)>;
 
 /// A channel's icon, with the server's rules channel marked as Discord does.
 pub fn channel_icon_in(store: &Store, channel: &Channel) -> IconName {
@@ -405,6 +407,8 @@ pub struct SidebarSelection {
     pub guild: Option<Snowflake>,
     pub highlighted: Option<Snowflake>,
     pub showing_friends: bool,
+    /// Nitro, Shop or Quests, when one of them is open.
+    pub home_page: Option<HomePage>,
     pub collapsed: HashSet<Snowflake>,
 }
 
@@ -413,6 +417,7 @@ pub struct SidebarHandlers {
     pub on_select: SelectChannel,
     pub on_toggle_category: SelectChannel,
     pub on_friends: OnFriends,
+    pub on_home_page: OnHomePage,
     pub menu: MenuFor,
     pub guild_menu: MenuFor,
 }
@@ -573,8 +578,7 @@ impl Render for SidebarView {
             ),
             None => render_dm_sidebar(
                 store,
-                selection.highlighted,
-                selection.showing_friends,
+                selection,
                 handlers.on_select.clone(),
                 {
                     let session = self.session.clone();
@@ -587,6 +591,7 @@ impl Render for SidebarView {
                     let on_friends = handlers.on_friends.clone();
                     move |window, cx| on_friends(window, cx)
                 },
+                handlers.on_home_page.clone(),
             ),
         }
     }
@@ -812,14 +817,19 @@ pub fn mention_badge(count: u32) -> Div {
 
 pub fn render_dm_sidebar(
     store: &Store,
-    selected: Option<Snowflake>,
-    friends_selected: bool,
+    selection: &SidebarSelection,
     on_select: SelectChannel,
     on_close: SelectChannel,
     menu: MenuFor,
     on_friends: impl Fn(&mut Window, &mut App) + 'static,
+    on_home_page: OnHomePage,
 ) -> Div {
     let palette = palette();
+    let (selected, friends_selected, home_page) = (
+        selection.highlighted,
+        selection.showing_friends,
+        selection.home_page,
+    );
     // Like Discord's "Find or start a conversation": opens the switcher.
     let header = sidebar_header(
         false,
@@ -887,32 +897,19 @@ pub fn render_dm_sidebar(
     .when(pending > 0, |s| s.child(mention_badge(pending)))
     .on_click(move |_, window, cx| on_friends(window, cx));
     let store_rows = [
-        (
-            "nitro-entry",
-            IconName::Gem,
-            "Nitro",
-            "https://discord.com/nitro",
-        ),
-        (
-            "shop-entry",
-            IconName::ShoppingBag,
-            "Shop",
-            "https://discord.com/shop",
-        ),
-        (
-            "quests-entry",
-            IconName::Trophy,
-            "Quests",
-            "https://discord.com/quest-home",
-        ),
+        ("nitro-entry", HomePage::Nitro),
+        ("shop-entry", HomePage::Shop),
+        ("quests-entry", HomePage::Quests),
     ]
-    .map(|(id, icon, label, url)| {
-        nav_row(id, icon, label, false).on_click(move |_, _, cx| cx.open_url(url))
+    .map(|(id, page)| {
+        let on_home_page = on_home_page.clone();
+        nav_row(id, page.icon(), page.title(), home_page == Some(page))
+            .on_click(move |_, window, cx| on_home_page(page, window, cx))
     });
 
     let row = |channel: &Channel| {
         let id = channel.id;
-        let is_selected = !friends_selected && selected == Some(id);
+        let is_selected = !friends_selected && home_page.is_none() && selected == Some(id);
         let unread = store.is_unread(id);
         let mentions = store.mention_count(id);
         let is_group = channel.kind == ChannelType::GroupDm;

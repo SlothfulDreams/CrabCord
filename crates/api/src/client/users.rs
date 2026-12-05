@@ -9,6 +9,27 @@ use crate::error::{Error, Result};
 use crate::models::*;
 
 impl Client {
+    /// The quests on offer to you, with how far you are in each.
+    pub async fn quests(&self) -> Result<serde_json::Value> {
+        self.get("/quests/@me").await
+    }
+
+    /// Accepts a quest, as its Accept Quest button does.
+    pub async fn enroll_quest(&self, quest: Snowflake) -> Result<serde_json::Value> {
+        self.send_json(
+            Method::POST,
+            &format!("/quests/{quest}/enroll"),
+            serde_json::json!({ "location": 11, "is_targeted": false }),
+        )
+        .await
+    }
+
+    /// The Shop's categories and what each sells.
+    pub async fn shop_categories(&self) -> Result<serde_json::Value> {
+        self.get("/collectibles-categories?include_bundles=true&include_unpublished=false")
+            .await
+    }
+
     /// How the profile effect sold as `sku` is drawn.
     pub async fn profile_effect(&self, sku: Snowflake) -> Result<Option<ProfileEffect>> {
         let product: serde_json::Value = self.get(&format!("/collectibles-products/{sku}")).await?;

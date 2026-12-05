@@ -86,6 +86,8 @@ pub struct Workspace {
     server_settings: Option<(Entity<ServerSettingsView>, Subscription)>,
     chat: Option<Entity<ChatView>>,
     forum: Option<Entity<ForumView>>,
+    /// Nitro, Shop or Quests, shown instead of the DM home's chat.
+    home_page: Option<(super::home_pages::HomePage, AnyView)>,
     /// A server's Server Boosts page, shown instead of the chat.
     boosts: Option<Entity<super::server_boosts::ServerBoosts>>,
     _chat_subscription: Option<Subscription>,
@@ -226,6 +228,13 @@ impl Workspace {
                         .ok();
                 }
             });
+            let on_home_page: super::sidebar::OnHomePage = Rc::new({
+                let this = this.clone();
+                move |page, window, cx| {
+                    this.update(cx, |this, cx| this.show_home_page(page, window, cx))
+                        .ok();
+                }
+            });
             let on_friends: OnFriends = Rc::new(move |window, cx| {
                 this.update(cx, |this, cx| this.show_friends(window, cx))
                     .ok();
@@ -234,6 +243,7 @@ impl Workspace {
                 on_select,
                 on_toggle_category,
                 on_friends,
+                on_home_page,
                 menu: channel_menu(session.clone()),
                 guild_menu: guild_header_menu(session.clone()),
             };
@@ -272,6 +282,7 @@ impl Workspace {
             chat: None,
             forum: None,
             boosts: None,
+            home_page: None,
             _chat_subscription: None,
             _subscriptions: subscriptions,
         };
@@ -799,6 +810,12 @@ impl Render for Workspace {
                     .map_or(TitleIcon::None, |url| TitleIcon::Image(url.into())),
             ),
             None if on_friends_page => ("Friends".to_owned(), TitleIcon::Friends),
+            None if self.home_page.is_some() => (
+                self.home_page
+                    .as_ref()
+                    .map_or_default(|(page, _)| page.title().to_owned()),
+                TitleIcon::Logo,
+            ),
             None => ("Direct Messages".to_owned(), TitleIcon::Logo),
         };
         let title_bar = self.render_title_bar(place, cx);
@@ -807,8 +824,15 @@ impl Render for Workspace {
             .boosts
             .clone()
             .filter(|b| Some(b.read(cx).guild()) == self.selected_guild);
+        let home_page = self
+            .home_page
+            .as_ref()
+            .filter(|_| self.selected_guild.is_none())
+            .map(|(_, view)| view.clone());
         let main = if let Some(boosts) = boosts {
             boosts.into_any_element()
+        } else if let Some(page) = home_page {
+            page.into_any_element()
         } else if let Some(friends) = friends {
             friends.into_any_element()
         } else if let Some(chat) = &self.chat {

@@ -236,9 +236,29 @@ impl Workspace {
         }
     }
 
+    /// Opens Nitro, Shop or Quests in the DM home.
+    pub(super) fn show_home_page(
+        &mut self,
+        page: crate::ui::home_pages::HomePage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.leave_preview_for(None, cx);
+        window.focus(&self.focus_handle, cx);
+        self.selected_guild = None;
+        self.showing_friends = false;
+        self.boosts = None;
+        if self.home_page.as_ref().map(|(shown, _)| *shown) != Some(page) {
+            let view = page.view(self.session.clone(), cx);
+            self.home_page = Some((page, view));
+        }
+        cx.notify();
+    }
+
     pub(super) fn show_friends(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.leave_preview_for(None, cx);
         self.boosts = None;
+        self.home_page = None;
         window.focus(&self.focus_handle, cx);
         self.selected_guild = None;
         self.showing_friends = true;
@@ -295,6 +315,7 @@ impl Workspace {
     ) {
         self.showing_friends = false;
         self.boosts = None;
+        self.home_page = None;
         let target = self.session.read(cx).store.channels.get(&channel);
         let is_voice = target.is_some_and(|c| c.kind.is_voice());
         let is_forum = target.is_some_and(|c| is_forum(c.kind));
@@ -495,6 +516,11 @@ impl Workspace {
             guild: self.selected_guild,
             highlighted,
             showing_friends: self.showing_friends,
+            home_page: self
+                .home_page
+                .as_ref()
+                .filter(|_| self.selected_guild.is_none())
+                .map(|(page, _)| *page),
             collapsed: self.collapsed_categories.clone(),
         }
     }
