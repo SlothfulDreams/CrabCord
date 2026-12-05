@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use crabcord_api::models::MessageReference;
-use crabcord_api::{CreateMessage, Permissions, Snowflake};
+use crabcord_api::{AllowedMentions, CreateMessage, Permissions, Snowflake};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::input::{self, Position};
 use gpui_kit::component::Icon;
@@ -133,9 +133,7 @@ impl ChatView {
                 .attach(upload.name, upload.data, upload.spoiler)
                 .described(&upload.description);
         }
-        if let Some(reply) = self.reply_to.take() {
-            request.message_reference = Some(reply_reference(channel, reply));
-        }
+        self.attach_reply(&mut request);
         self.session
             .update(cx, |session, cx| session.send_message(channel, request, cx));
         self.list.scroll_to_end();
@@ -172,10 +170,7 @@ impl ChatView {
                 this.media_picker = None;
                 if let Some(mut request) = request {
                     let channel = this.channel;
-                    request.message_reference = this
-                        .reply_to
-                        .take()
-                        .map(|reply| reply_reference(channel, reply));
+                    this.attach_reply(&mut request);
                     this.session
                         .update(cx, |s, cx| s.send_message(channel, request, cx));
                     this.list.scroll_to_end();
@@ -395,6 +390,7 @@ impl ChatView {
     ) {
         self.editing = None;
         self.reply_to = Some(message);
+        self.reply_mention = true;
         self.focus_composer(window, cx);
         self.invalidate_rows(cx);
     }
@@ -480,15 +476,27 @@ impl ChatView {
     fn render_compose_bar(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
         let palette = palette();
         let store = self.store(cx);
+        // The reply's author, unless it's yours: Discord bolds the name and
+        // offers "@ ON" only for someone else.
+        let mut replying_to = None;
         let label = if self.editing.is_some() {
-            "Editing message".to_owned()
+            div().child("Editing message")
         } else if let Some(at) = self.scheduled_for {
-            format!("Scheduling for {}", schedule::describe(at))
+            div().child(format!("Scheduling for {}", schedule::describe(at)))
         } else {
             let id = self.reply_to?;
             let message = store.messages(self.channel).and_then(|c| c.find(id))?;
-            format!("Replying to {}", store.author_name(message))
+            if message.author.id != store.my_id() {
+                replying_to = Some(());
+            }
+            div().flex().gap_1().child("Replying to").child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(palette.text)
+                    .child(store.author_name(message)),
+            )
         };
+        let mention = self.reply_mention;
         Some(
             div()
                 .h(px(32.))
@@ -503,12 +511,41 @@ impl ChatView {
                 .child(label)
                 .child(
                     div()
-                        .id("cancel-compose-mode")
-                        .cursor_pointer()
-                        .hover(|s| s.text_color(palette.text))
-                        .child(Icon::new(IconName::X).size_4())
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.cancel_compose_mode(window, cx)),
+                        .flex()
+                        .items_center()
+                        .gap_4()
+                        .when(replying_to.is_some(), |s| {
+                            s.child(
+                                div()
+                                    .id("reply-mention")
+                                    .cursor_pointer()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(if mention {
+                                        palette.link
+                                    } else {
+                                        palette.text_muted
+                                    })
+                                    .child(if mention { "@ ON" } else { "@ OFF" })
+                                    .tooltip(tip(if mention {
+                                        "Click to disable pinging the original author."
+                                    } else {
+                                        "Click to enable pinging the original author."
+                                    }))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.reply_mention = !this.reply_mention;
+                                        cx.notify();
+                                    })),
+                            )
+                        })
+                        .child(
+                            div()
+                                .id("cancel-compose-mode")
+                                .cursor_pointer()
+                                .hover(|s| s.text_color(palette.text))
+                                .child(Icon::new(IconName::X).size_4())
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.cancel_compose_mode(window, cx);
+                                })),
                         ),
                 ),
         )
@@ -959,6 +996,23 @@ pub(super) enum PickerTarget {
 }
 
 /// Replies still send if the message they answer was deleted meanwhile.
+impl ChatView {
+    /// Makes `request` the reply being written, if there is one, without
+    /// pinging its author when "@ OFF" is chosen.
+    fn attach_reply(&mut self, request: &mut CreateMessage) {
+        let Some(reply) = self.reply_to.take() else {
+            return;
+        };
+        request.message_reference = Some(reply_reference(self.channel, reply));
+        if !self.reply_mention {
+            request.allowed_mentions = Some(AllowedMentions {
+                parse: ["users", "roles", "everyone"].map(str::to_owned).to_vec(),
+                replied_user: false,
+            });
+        }
+    }
+}
+
 fn reply_reference(channel: Snowflake, message: Snowflake) -> MessageReference {
     MessageReference {
         message_id: Some(message),

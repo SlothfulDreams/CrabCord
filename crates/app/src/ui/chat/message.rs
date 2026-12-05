@@ -156,8 +156,16 @@ impl ChatView {
 
         let reply = match message.referenced_message.as_deref() {
             Some(reply) => Some(
-                self.render_reply_preview(store, guild, reply, cx)
-                    .into_any_element(),
+                // Discord marks the name with "@" only when the reply pinged
+                // its author.
+                self.render_reply_preview(
+                    store,
+                    guild,
+                    reply,
+                    message.mentions.iter().any(|u| u.id == reply.author.id),
+                    cx,
+                )
+                .into_any_element(),
             ),
             None if message.kind == MessageType::Reply => Some(
                 reply_line()
@@ -724,6 +732,9 @@ impl ChatView {
                     .permissions_in(channel)
                     .contains(Permissions::ADD_REACTIONS);
                 let message_id = message.id;
+                // Discord shows it only while the message is hovered, keeping
+                // its place so the row doesn't move.
+                let hovered = self.hovered == Some(message_id);
                 s.child(
                     div()
                         .pt(px(2.))
@@ -740,6 +751,7 @@ impl ChatView {
                                     .h(px(30.))
                                     .px(px(7.))
                                     .rounded(px(8.))
+                                    .when(!hovered, |s| s.invisible())
                                     .flex()
                                     .items_center()
                                     .bg(palette.chip)
@@ -902,6 +914,7 @@ impl ChatView {
         store: &Store,
         guild: Option<Snowflake>,
         reply: &Message,
+        pinged: bool,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let palette = palette();
@@ -934,7 +947,11 @@ impl ChatView {
                     .flex_none()
                     .text_color(name_color.opacity(0.64))
                     .font_weight(FontWeight::MEDIUM)
-                    .child(format!("@{}", store.author_name(reply))),
+                    .child(if pinged {
+                        format!("@{}", store.author_name(reply))
+                    } else {
+                        store.author_name(reply)
+                    }),
             )
             .children(crate::ui::guild_tag(&reply.author).map(|tag| tag.opacity(0.64)))
             .child(

@@ -69,6 +69,8 @@ pub struct ChatView {
     /// list or search results.
     aside: Option<(AnyView, Pixels)>,
     reply_to: Option<Snowflake>,
+    /// Discord's "@ ON": whether a reply pings the person replied to.
+    reply_mention: bool,
     /// When the message being written is to be sent, if it's scheduled.
     scheduled_for: Option<chrono::DateTime<chrono::Local>>,
     editing: Option<Snowflake>,
@@ -304,6 +306,7 @@ impl ChatView {
             shown: true,
             aside: None,
             reply_to: None,
+            reply_mention: true,
             scheduled_for: None,
             editing: None,
             revealed_spoilers: HashSet::new(),
