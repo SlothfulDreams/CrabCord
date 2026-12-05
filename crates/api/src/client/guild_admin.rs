@@ -3,7 +3,7 @@
 
 use wreq::Method;
 
-use super::{Body, Client};
+use super::{Body, Client, encode_path};
 use crate::Snowflake;
 use crate::error::Result;
 use crate::models::*;
@@ -190,6 +190,44 @@ impl Client {
     pub async fn update_guild(&self, guild: Snowflake, fields: serde_json::Value) -> Result<()> {
         self.send_json_discard(Method::PATCH, &format!("/guilds/{guild}"), fields)
             .await
+    }
+
+    /// The server's template, as a list of zero or one.
+    pub async fn guild_templates(&self, guild: Snowflake) -> Result<serde_json::Value> {
+        self.get(&format!("/guilds/{guild}/templates")).await
+    }
+
+    /// Makes a template of the server as it is now.
+    pub async fn create_guild_template(
+        &self,
+        guild: Snowflake,
+        name: &str,
+        description: &str,
+    ) -> Result<()> {
+        self.send_json_discard(
+            Method::POST,
+            &format!("/guilds/{guild}/templates"),
+            serde_json::json!({ "name": name, "description": description }),
+        )
+        .await
+    }
+
+    /// Brings the template up to date with the server.
+    pub async fn sync_guild_template(&self, guild: Snowflake, code: &str) -> Result<()> {
+        self.send_json_discard(
+            Method::PUT,
+            &format!("/guilds/{guild}/templates/{}", encode_path(code)),
+            serde_json::json!({}),
+        )
+        .await
+    }
+
+    pub async fn delete_guild_template(&self, guild: Snowflake, code: &str) -> Result<()> {
+        self.send_empty(
+            Method::DELETE,
+            &format!("/guilds/{guild}/templates/{}", encode_path(code)),
+        )
+        .await
     }
 
     /// Creates a role named "new role" with no colour and no permissions,

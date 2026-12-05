@@ -21,6 +21,7 @@ use crate::theme::palette;
 
 mod community;
 mod expressions;
+mod overview_extras;
 mod pages;
 mod people;
 mod roles;
@@ -54,6 +55,9 @@ enum Section {
     Boost,
     Vanity,
     ServerTag,
+    Template,
+    CommunityOverview,
+    Insights,
 }
 
 impl Section {
@@ -78,6 +82,9 @@ impl Section {
             Self::Boost => "Server Boost",
             Self::Vanity => "Vanity URL",
             Self::ServerTag => "Server Tag",
+            Self::Template => "Server Template",
+            Self::CommunityOverview => "Community Overview",
+            Self::Insights => "Server Insights",
         }
     }
 
@@ -94,14 +101,19 @@ impl Section {
             Self::Events => Permissions::MANAGE_EVENTS,
             Self::Members => Permissions::KICK_MEMBERS,
             Self::Stickers | Self::Soundboard => Permissions::MANAGE_EXPRESSIONS,
-            Self::Onboarding | Self::Safety | Self::Boost | Self::Vanity | Self::ServerTag => {
-                Permissions::MANAGE_GUILD
-            }
+            Self::Onboarding
+            | Self::Safety
+            | Self::Boost
+            | Self::Vanity
+            | Self::ServerTag
+            | Self::Template
+            | Self::CommunityOverview
+            | Self::Insights => Permissions::MANAGE_GUILD,
         }
     }
 }
 
-const SECTIONS: [Section; 19] = [
+const SECTIONS: [Section; 22] = [
     Section::Overview,
     Section::Roles,
     Section::Emoji,
@@ -113,6 +125,9 @@ const SECTIONS: [Section; 19] = [
     Section::Boost,
     Section::Vanity,
     Section::ServerTag,
+    Section::CommunityOverview,
+    Section::Insights,
+    Section::Template,
     Section::WelcomeScreen,
     Section::Integrations,
     Section::Webhooks,
@@ -140,6 +155,8 @@ pub struct ServerSettingsView {
     welcome_filled: bool,
     member_search: Entity<InputState>,
     vanity_code: Entity<InputState>,
+    /// A new template's title and description.
+    template: [Entity<InputState>; 2],
     /// Whether the vanity code has been filled in from Discord.
     vanity_filled: bool,
     /// The server tag's letters and badge colours, filled in from Discord
@@ -188,6 +205,12 @@ impl ServerSettingsView {
             vanity_code: cx.new(|cx| InputState::new(window, cx).placeholder("your-server")),
             vanity_filled: false,
             tag: [(); 3].map(|()| cx.new(|cx| InputState::new(window, cx))),
+            template: [
+                cx.new(|cx| InputState::new(window, cx).placeholder("Who is this for?")),
+                cx.new(|cx| {
+                    InputState::new(window, cx).placeholder("What can people expect from it?")
+                }),
+            ],
             tag_filled: false,
             focus_handle,
         };
@@ -213,6 +236,7 @@ impl ServerSettingsView {
                 Section::Onboarding => has("COMMUNITY"),
                 Section::Vanity => has("VANITY_URL"),
                 Section::ServerTag => has("GUILD_TAGS"),
+                Section::CommunityOverview | Section::Insights => has("COMMUNITY"),
                 _ => true,
             })
             .collect()
@@ -232,7 +256,9 @@ impl ServerSettingsView {
             | Section::Stickers
             | Section::Soundboard
             | Section::Safety
-            | Section::Boost => {}
+            | Section::Boost
+            | Section::CommunityOverview
+            | Section::Insights => {}
             page if !self.pages.contains_key(&page) => self.load_page(page, cx),
             _ => {}
         }
@@ -255,6 +281,7 @@ impl ServerSettingsView {
                     Section::Onboarding => client.onboarding(guild).await,
                     Section::Vanity => client.vanity_url(guild).await,
                     Section::ServerTag => client.guild_profile(guild).await,
+                    Section::Template => client.guild_templates(guild).await,
                     _ => client.welcome_screen(guild).await,
                 }
             })
@@ -369,6 +396,7 @@ impl ServerSettingsView {
             Section::Onboarding => self.render_onboarding(&page, cx),
             Section::Vanity => self.render_vanity(&page, window, cx),
             Section::ServerTag => self.render_server_tag(&page, window, cx),
+            Section::Template => self.render_template(&page, cx),
             _ => {
                 if !self.welcome_filled {
                     self.welcome_filled = true;
@@ -558,6 +586,8 @@ impl Render for ServerSettingsView {
             Section::Soundboard => self.render_soundboard(cx),
             Section::Safety => self.render_safety(cx),
             Section::Boost => self.render_boost(cx),
+            Section::CommunityOverview => self.render_community_overview(cx),
+            Section::Insights => self.render_insights(cx),
             _ => self.render_page(window, cx),
         };
         div()
