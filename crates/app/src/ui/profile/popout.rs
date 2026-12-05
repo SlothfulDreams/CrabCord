@@ -14,7 +14,7 @@ use gpui_kit::*;
 
 use super::{POPOUT_WIDTH, ProfileCard, ProfileEvent};
 use crate::session::RelationshipAction;
-use crate::theme::{hex, palette};
+use crate::theme::palette;
 use crate::ui::avatar::decorated_avatar;
 use crate::ui::markdown::{LinkTarget, MarkdownContext, render_markdown};
 use crate::ui::menus::menu_item;
@@ -110,7 +110,7 @@ impl ProfileCard {
         .filter(|(n, _)| *n > 0)
         .map(|(n, label)| format!("{n} {label}{}", if n == 1 { "" } else { "s" }))
         .collect::<Vec<_>>();
-        let banner_color = user.accent_color.map_or(palette.accent, hex);
+        let banner_color = self.banner_color(&user);
         let banner_url = user
             .banner
             .as_deref()

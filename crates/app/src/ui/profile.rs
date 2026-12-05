@@ -1,6 +1,8 @@
 //! The user profile card shown when clicking a name, avatar or mention.
 
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use crabcord_api::Snowflake;
 use crabcord_api::models::UserProfile;
@@ -69,6 +71,9 @@ pub struct ProfileCard {
     tab: ProfileTab,
     message: Option<Entity<InputState>>,
     _message_events: Option<Subscription>,
+    /// The banner's colour when they have no banner or banner colour.
+    avatar_color: Option<Hsla>,
+    _avatar_color: Task<()>,
     _session_events: Subscription,
     _fetch: Task<()>,
 }
@@ -126,6 +131,20 @@ impl ProfileCard {
             }
         };
         session.update(cx, |session, cx| session.load_note(user, cx));
+        let avatar = session.read(cx).store.user(user).map(|u| u.avatar_url(96));
+        let avatar_color = cx.spawn(async move |this, cx| {
+            let Some(url) = avatar else {
+                return;
+            };
+            let color = on_tokio(async move { avatar_color(url).await }).await;
+            if let Some(color) = color {
+                this.update(cx, |this, cx| {
+                    this.avatar_color = Some(hex(color));
+                    cx.notify();
+                })
+                .ok();
+            }
+        });
         let session_events = cx.subscribe(&session, |_, _, event: &SessionEvent, cx| {
             if matches!(event, SessionEvent::Changed(Change::User)) {
                 cx.notify();
@@ -145,6 +164,8 @@ impl ProfileCard {
             tab: ProfileTab::Activity,
             message: None,
             _message_events: None,
+            avatar_color: None,
+            _avatar_color: avatar_color,
             _session_events: session_events,
             _fetch: fetch,
         };
@@ -253,7 +274,42 @@ impl ProfileCard {
     }
 }
 
+/// The colour Discord fills a missing banner with: the first that
+/// color-thief finds in the avatar drawn at 96px, every 10th pixel.
+async fn avatar_color(url: String) -> Option<u32> {
+    static FOUND: LazyLock<Mutex<HashMap<String, u32>>> = LazyLock::new(Mutex::default);
+    let found = |url: &str| {
+        FOUND
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(url)
+            .copied()
+    };
+    if let Some(color) = found(&url) {
+        return Some(color);
+    }
+    let bytes = crabcord_api::http::fetch_media(&url).await.ok()?;
+    let image = image::load_from_memory(&bytes).ok()?.to_rgba8();
+    let palette =
+        color_thief::get_palette(image.as_raw(), color_thief::ColorFormat::Rgba, 10, 5).ok()?;
+    let first = palette.first()?;
+    let color = u32::from(first.r) << 16 | u32::from(first.g) << 8 | u32::from(first.b);
+    FOUND
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(url, color);
+    Some(color)
+}
+
 impl ProfileCard {
+    /// The banner's colour: theirs, or one taken from their avatar.
+    fn banner_color(&self, user: &crabcord_api::models::User) -> Hsla {
+        user.accent_color
+            .map(hex)
+            .or(self.avatar_color)
+            .unwrap_or(palette().rail)
+    }
+
     /// A Nitro profile theme's two colours, if the profile has one.
     fn theme_colors(&self) -> Option<(Hsla, Hsla)> {
         let profile = self.profile.as_ref()?;
@@ -376,7 +432,7 @@ impl Render for ProfileCard {
             .as_ref()
             .and_then(|p| p.user_profile.as_ref()?.pronouns.clone())
             .filter(|p| !p.is_empty());
-        let banner_color = user.accent_color.map_or(palette.accent, hex);
+        let banner_color = self.banner_color(&user);
         let banner_url = user
             .banner
             .as_deref()

@@ -17,6 +17,8 @@ crabcord-markdown.workspace = true
 crabcord-rpc.workspace = true
 crabcord-store.workspace = true
 crabcord-voice.workspace = true
+# The colour Discord gives a profile without a banner, from the avatar.
+color-thief = "0.2.2"
 dirs = "7.0.0"
 # Checks the downloaded emoji font against the release it was pinned to.
 sha2 = "0.10.9"
