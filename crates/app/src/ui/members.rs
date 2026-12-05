@@ -187,11 +187,11 @@ fn member_row(
                 .into_any_element(),
         });
     let on_user = on_user.clone();
-    div()
+    let row = div()
         .id(ElementId::Name(format!("member-{user}").into()))
+        .w_full()
         .h(px(ROW_HEIGHT))
         .px_2()
-        .mx_2()
         .rounded(px(8.))
         .flex()
         .items_center()
@@ -268,8 +268,10 @@ fn member_row(
         .context_menu({
             let menu = menu.clone();
             move |popup, window, cx| menu(popup, user, window, cx)
-        })
-        .into_any_element()
+        });
+    // The row spans the list, so its hover and nameplate reach the edge
+    // as Discord's do.
+    div().w_full().px_2().child(row).into_any_element()
 }
 
 fn header(label: String) -> AnyElement {

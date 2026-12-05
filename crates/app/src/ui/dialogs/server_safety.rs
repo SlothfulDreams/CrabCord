@@ -164,6 +164,8 @@ impl Render for PrivacySettings {
                     .gap_4()
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .flex()
                             .flex_col()
                             .gap_1()
@@ -324,6 +326,8 @@ impl Render for SecurityActions {
                 .gap_4()
                 .child(
                     div()
+                        .flex_1()
+                        .min_w_0()
                         .flex()
                         .flex_col()
                         .gap_1()
