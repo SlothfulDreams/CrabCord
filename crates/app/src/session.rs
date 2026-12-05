@@ -602,6 +602,7 @@ impl Session {
     /// before have to be asked for again.
     fn on_ready(&mut self, cx: &mut Context<Self>) {
         self.requested_members.clear();
+        self.load_frequent_emoji(cx);
         self.apply_user_volumes(cx);
         // Replies to the old session's interactions won't reach this one.
         let stranded: Vec<String> = self.pending_interactions.keys().cloned().collect();

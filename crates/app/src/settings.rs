@@ -241,7 +241,7 @@ impl AppSettings {
 }
 
 /// How many emoji Frequently Used remembers.
-const FREQUENT_EMOJI: usize = 27;
+pub const FREQUENT_EMOJI: usize = 27;
 
 impl AppSettings {
     /// Puts `emoji` first in Frequently Used.

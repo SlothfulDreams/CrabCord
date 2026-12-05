@@ -127,6 +127,91 @@ impl UserSettings {
     }
 }
 
+/// An emoji you've used, as the frecency settings count it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmojiUse {
+    /// A Unicode emoji's name ("sob") or a custom emoji's id.
+    pub key: String,
+    pub uses: u32,
+    /// When it was last used, in milliseconds since the epoch.
+    pub last_used_ms: u64,
+}
+
+/// The emoji in the frecency settings (sent and reacted with), most used
+/// first, the latest used first among equals.
+pub fn decode_emoji_frecency(encoded: &str) -> Option<Vec<EmojiUse>> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .ok()?;
+    let mut uses: Vec<EmojiUse> = Vec::new();
+    for field in Reader(&bytes) {
+        let field = field?;
+        // 6 is emoji_frecency, 13 emoji_reaction_frecency.
+        let (6 | 13, Value::Bytes(frecency)) = (field.number, field.value) else {
+            continue;
+        };
+        for entry in Reader(frecency) {
+            let entry = entry?;
+            let (1, Value::Bytes(entry)) = (entry.number, entry.value) else {
+                continue;
+            };
+            let mut key = None;
+            let (mut count, mut last) = (0, 0);
+            for part in Reader(entry) {
+                let part = part?;
+                match (part.number, part.value) {
+                    (1, Value::Bytes(name)) => {
+                        key = Some(String::from_utf8_lossy(name).into_owned());
+                    }
+                    (2, Value::Bytes(item)) => (count, last) = decode_frecency_item(item)?,
+                    _ => {}
+                }
+            }
+            let Some(key) = key else {
+                continue;
+            };
+            match uses.iter_mut().find(|u| u.key == key) {
+                Some(known) => {
+                    known.uses += count;
+                    known.last_used_ms = known.last_used_ms.max(last);
+                }
+                None => uses.push(EmojiUse {
+                    key,
+                    uses: count,
+                    last_used_ms: last,
+                }),
+            }
+        }
+    }
+    uses.sort_by(|a, b| {
+        b.uses
+            .cmp(&a.uses)
+            .then(b.last_used_ms.cmp(&a.last_used_ms))
+    });
+    Some(uses)
+}
+
+/// A FrecencyItem's total uses and latest use.
+fn decode_frecency_item(item: &[u8]) -> Option<(u32, u64)> {
+    let (mut total, mut last) = (0, 0);
+    for field in Reader(item) {
+        let field = field?;
+        match (field.number, field.value) {
+            (1, Value::Varint(n)) => total = u32::try_from(n).unwrap_or(u32::MAX),
+            // recent_uses: packed, or one value per field.
+            (2, Value::Bytes(packed)) => {
+                let mut reader = Reader(packed);
+                while !reader.0.is_empty() {
+                    last = last.max(reader.varint()?);
+                }
+            }
+            (2, Value::Varint(at)) => last = last.max(at),
+            _ => {}
+        }
+    }
+    Some((total, last))
+}
+
 /// Encodes a partial settings update that sets the status and, when given,
 /// the custom status. Returns the base64 body for
 /// `PATCH /users/@me/settings-proto/1`.
@@ -616,6 +701,39 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn decodes_emoji_frecency() {
+        let item = |total: u64, at: u64| {
+            let mut recent = Vec::new();
+            varint(at, &mut recent);
+            let mut item = Vec::new();
+            varint(1 << 3, &mut item);
+            varint(total, &mut item);
+            bytes_field(2, &recent, &mut item);
+            item
+        };
+        let entry = |key: &str, item: Vec<u8>| {
+            let mut entry = Vec::new();
+            bytes_field(1, key.as_bytes(), &mut entry);
+            bytes_field(2, &item, &mut entry);
+            entry
+        };
+        let mut emoji = Vec::new();
+        bytes_field(1, &entry("sob", item(2, 500)), &mut emoji);
+        bytes_field(1, &entry("joy", item(5, 100)), &mut emoji);
+        let mut reactions = Vec::new();
+        bytes_field(1, &entry("sob", item(4, 900)), &mut reactions);
+        let mut settings = Vec::new();
+        bytes_field(6, &emoji, &mut settings);
+        bytes_field(13, &reactions, &mut settings);
+        let encoded = base64::engine::general_purpose::STANDARD.encode(settings);
+
+        let uses = decode_emoji_frecency(&encoded).unwrap();
+        assert_eq!(uses[0].key, "sob");
+        assert_eq!((uses[0].uses, uses[0].last_used_ms), (6, 900));
+        assert_eq!(uses[1].key, "joy");
     }
 
     #[test]

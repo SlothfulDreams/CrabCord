@@ -256,6 +256,13 @@ impl Client {
         .await
     }
 
+    /// Your frecency settings (the second settings proto, base64): the
+    /// emoji, stickers and GIFs you use and favourite.
+    pub async fn frecency_settings(&self) -> Result<String> {
+        let body: serde_json::Value = self.get("/users/@me/settings-proto/2").await?;
+        Ok(body["settings"].as_str().unwrap_or_default().to_owned())
+    }
+
     pub async fn logout(&self) -> Result<()> {
         self.send_json_discard(
             Method::POST,

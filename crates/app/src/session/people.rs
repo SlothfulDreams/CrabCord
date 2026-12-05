@@ -4,12 +4,13 @@
 use std::time::{Duration, Instant};
 
 use crabcord_api::Snowflake;
-use crabcord_api::models::UserProfile;
+use crabcord_api::models::{PartialEmoji, UserProfile};
 use crabcord_gateway::Event;
 use crabcord_store::Change;
 use gpui_kit::*;
 
 use super::{RelationshipAction, Session, SessionEvent, on_tokio};
+use crate::settings::AppSettings;
 
 impl Session {
     /// A profile fetched within the last few minutes, so reopening a card
@@ -204,6 +205,71 @@ impl Session {
             }
         })
         .detach();
+    }
+}
+
+impl Session {
+    /// Takes up the emoji the account uses most, as Discord's other clients
+    /// count them, for Frequently Used and the quick reactions.
+    pub(super) fn load_frequent_emoji(&mut self, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        cx.spawn(async move |this, cx| {
+            let Ok(encoded) = on_tokio(async move { client.frecency_settings().await }).await
+            else {
+                return;
+            };
+            let Some(uses) = crabcord_api::proto::decode_emoji_frecency(&encoded) else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                let emoji: Vec<PartialEmoji> = uses
+                    .iter()
+                    .filter_map(|used| this.emoji_for_key(&used.key))
+                    .collect();
+                if emoji.is_empty() {
+                    return;
+                }
+                AppSettings::update(cx, |s| {
+                    // The account's order first, then what was picked here
+                    // that it doesn't know of.
+                    let local = std::mem::take(&mut s.frequent_emoji);
+                    s.frequent_emoji = emoji;
+                    for picked in local.iter().rev() {
+                        if !s
+                            .frequent_emoji
+                            .iter()
+                            .any(|e| e.reaction_key() == picked.reaction_key())
+                        {
+                            s.frequent_emoji.push(picked.clone());
+                        }
+                    }
+                    s.frequent_emoji.truncate(crate::settings::FREQUENT_EMOJI);
+                });
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The emoji a frecency key names: a custom emoji's id, or a Unicode
+    /// emoji's name.
+    fn emoji_for_key(&self, key: &str) -> Option<PartialEmoji> {
+        if let Ok(id) = key.parse::<u64>() {
+            let id = Snowflake(id);
+            let emoji = self
+                .store
+                .guilds
+                .values()
+                .flat_map(|g| g.emojis.iter())
+                .find(|e| e.id == Some(id))?;
+            return Some(PartialEmoji {
+                id: Some(id),
+                name: emoji.name.clone(),
+                animated: emoji.animated,
+            });
+        }
+        let emoji = emojis::get_by_shortcode(key)?;
+        Some(PartialEmoji::unicode(emoji.as_str()))
     }
 }
 
