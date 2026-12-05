@@ -55,12 +55,29 @@ pub fn rail_tip_view(text: impl Into<SharedString>, cx: &mut App) -> AnyView {
 }
 
 /// A tooltip's text, and whether it's the rail's larger kind.
+/// Discord's motion for something that pops up: a quick fade in as it
+/// settles the last few pixels into place. Nothing moves with Reduced Motion
+/// on.
+pub fn pop_in(id: impl Into<ElementId>, child: impl IntoElement) -> AnyElement {
+    let content = div().child(child);
+    if !crate::settings::animate_avatars() {
+        return content.into_any_element();
+    }
+    content
+        .with_animation(
+            id,
+            Animation::new(std::time::Duration::from_millis(160)).with_easing(ease_out_quint()),
+            |content, progress| content.opacity(progress).mt(px(6. * (1. - progress))),
+        )
+        .into_any_element()
+}
+
 struct Tip(SharedString, bool);
 
 impl Render for Tip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let palette = palette();
-        div()
+        let tip = div()
             .max_w(px(190.))
             .px_3()
             .py_2()
@@ -81,7 +98,8 @@ impl Render for Tip {
                 }
             })
             .text_color(palette.text)
-            .child(self.0.clone())
+            .child(self.0.clone());
+        pop_in("tip", tip)
     }
 }
 

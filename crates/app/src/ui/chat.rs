@@ -435,7 +435,7 @@ impl Render for ChatView {
                             .absolute()
                             .right_4()
                             .bottom(px(72.))
-                            .child(picker.clone()),
+                            .child(crate::ui::pop_in("media-picker", picker.clone())),
                     )
                     .with_priority(1),
                 )
@@ -450,7 +450,7 @@ impl Render for ChatView {
                             .absolute()
                             .right_4()
                             .bottom(px(72.))
-                            .child(picker.clone()),
+                            .child(crate::ui::pop_in("emoji-picker", picker.clone())),
                     )
                     .with_priority(1),
                 )

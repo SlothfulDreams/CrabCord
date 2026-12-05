@@ -799,7 +799,7 @@ impl Render for Workspace {
                         .absolute()
                         .top(px(if pins { 81. } else { 36. }))
                         .right(px(if pins { 304. } else { 48. }))
-                        .child(panel.clone()),
+                        .child(super::pop_in("popout-panel", panel.clone())),
                 )
                 .with_priority(1);
                 (Some(popout), None)
@@ -1016,7 +1016,10 @@ impl Render for Workspace {
                                     this.profile_popout = None;
                                     cx.notify();
                                 }))
-                                .child(super::image_cache::with_image_cache(card.clone(), cx)),
+                                .child(super::pop_in(
+                                    "profile-popout",
+                                    super::image_cache::with_image_cache(card.clone(), cx),
+                                )),
                         ),
                 )
                 .with_priority(1)
@@ -1033,7 +1036,10 @@ impl Render for Workspace {
                                     this.tag_popout = None;
                                     cx.notify();
                                 }))
-                                .child(super::image_cache::with_image_cache(card.clone(), cx)),
+                                .child(super::pop_in(
+                                    "tag-popout",
+                                    super::image_cache::with_image_cache(card.clone(), cx),
+                                )),
                         ),
                 )
                 .with_priority(1)
@@ -1132,16 +1138,27 @@ impl Render for Workspace {
             // User settings open as Discord's do: a large dialog over the
             // app, which dims behind it.
             .when_some(self.settings.as_ref(), |s, (settings, _)| {
-                s.child(
-                    div()
-                        .id("settings-backdrop")
-                        .absolute()
-                        .inset_0()
-                        .p(px(40.))
-                        .bg(black().opacity(0.7))
-                        .occlude()
-                        .child(settings.clone()),
-                )
+                let backdrop = div()
+                    .id("settings-backdrop")
+                    .absolute()
+                    .inset_0()
+                    .p(px(40.))
+                    .bg(black().opacity(0.7))
+                    .occlude()
+                    .child(settings.clone());
+                // Fades in as Discord's settings do.
+                s.child(if crate::settings::animate_avatars() {
+                    backdrop
+                        .with_animation(
+                            "settings-open",
+                            Animation::new(std::time::Duration::from_millis(160))
+                                .with_easing(ease_out_quint()),
+                            |s, progress| s.opacity(progress),
+                        )
+                        .into_any_element()
+                } else {
+                    backdrop.into_any_element()
+                })
             })
     }
 }
