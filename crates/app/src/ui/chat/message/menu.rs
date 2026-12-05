@@ -86,8 +86,35 @@ impl ChatView {
                     |view, window, cx, id| {
                         view.open_picker(PickerTarget::SuperReact(id), window, cx);
                     },
-                ))
-                .separator();
+                ));
+            if !message.reactions.is_empty() {
+                menu = menu.item(action(
+                    "View Reactions",
+                    IconName::Users,
+                    |view, window, cx, id| {
+                        let channel = view.channel;
+                        let first = view
+                            .session
+                            .read(cx)
+                            .store
+                            .messages(channel)
+                            .and_then(|m| m.find(id))
+                            .and_then(|m| m.reactions.first())
+                            .map(|r| (r.emoji.clone(), r.count_details.burst == r.count));
+                        if let Some((emoji, burst)) = first {
+                            super::reactions::open_reactors(
+                                view.session.clone(),
+                                (channel, id),
+                                emoji,
+                                burst,
+                                window,
+                                cx,
+                            );
+                        }
+                    },
+                ));
+            }
+            menu = menu.separator();
             if editable {
                 menu = menu.item(action(
                     "Edit Message",
