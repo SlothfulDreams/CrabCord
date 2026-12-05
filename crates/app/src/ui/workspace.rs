@@ -996,14 +996,9 @@ impl Render for Workspace {
                 }
             }))
             .on_action(|_: &OpenHelp, _, cx| cx.open_url("https://support.discord.com"))
-            .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| {
-                if this.settings.is_none() {
-                    this.open_settings(&OpenSettings, window, cx);
-                }
-                if let Some((settings, _)) = &this.settings {
-                    settings.update(cx, |settings, cx| settings.show_keybinds(cx));
-                }
-            }))
+            .on_action(|_: &ShowShortcuts, window, cx| {
+                super::dialogs::shortcuts::open(window, cx);
+            })
             .on_action(|_: &ToggleStreamerMode, _, cx| {
                 AppSettings::update(cx, |s| s.streamer_mode = !s.streamer_mode);
             })

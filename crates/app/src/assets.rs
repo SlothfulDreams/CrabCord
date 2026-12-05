@@ -12,6 +12,7 @@ gpui_kit::assets::icon_assets!(
         Globe,
         Infinity,
         ArrowUp,
+        ArrowDown,
         CircleCheck,
         ListChecks,
         MapPin,

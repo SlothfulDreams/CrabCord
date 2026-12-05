@@ -13,4 +13,5 @@ pub mod invite;
 pub mod moderation;
 pub mod notifications;
 pub mod report;
+pub mod shortcuts;
 pub mod user_actions;

@@ -7,19 +7,13 @@ use gpui_kit::component::kbd::Kbd;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::{Section, SettingsView};
+use super::SettingsView;
 use crate::actions;
 use crate::settings::AppSettings;
 use crate::theme::palette;
 use crate::ui::field_label;
 
 impl SettingsView {
-    /// Switches to the keyboard shortcuts page.
-    pub fn show_keybinds(&mut self, cx: &mut Context<Self>) {
-        self.section = Section::Keybinds;
-        cx.notify();
-    }
-
     /// Waits for the next shortcut pressed and binds `action` to it. Esc
     /// cancels; keys without Ctrl, Alt or Cmd are ignored.
     fn record(&mut self, action: Box<dyn Action>, cx: &mut Context<Self>) {
