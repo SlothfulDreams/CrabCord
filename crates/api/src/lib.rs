@@ -12,6 +12,7 @@ pub mod properties;
 pub mod proto;
 mod ratelimit;
 mod snowflake;
+pub mod spotify;
 pub mod threads;
 pub mod web_font;
 

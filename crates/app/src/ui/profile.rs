@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::{LazyLock, Mutex, PoisonError};
 
 use crabcord_api::Snowflake;
-use crabcord_api::models::UserProfile;
+use crabcord_api::models::{ActivityType, UserProfile};
 use crabcord_store::Change;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Sizable as _;
@@ -21,6 +21,7 @@ use super::markdown::{LinkTarget, MarkdownContext, render_markdown};
 use crate::session::{Session, SessionEvent, on_tokio};
 use crate::theme::{hex, palette};
 
+mod activity;
 mod popout;
 
 /// The full profile's left column, where its effect plays.
@@ -74,6 +75,8 @@ pub struct ProfileCard {
     /// The banner's colour when they have no banner or banner colour.
     avatar_color: Option<Hsla>,
     _avatar_color: Task<()>,
+    /// Redraws the Spotify card's progress each second.
+    _tick: Option<Task<()>>,
     _session_events: Subscription,
     _fetch: Task<()>,
 }
@@ -166,6 +169,7 @@ impl ProfileCard {
             _message_events: None,
             avatar_color: None,
             _avatar_color: avatar_color,
+            _tick: None,
             _session_events: session_events,
             _fetch: fetch,
         };
@@ -399,6 +403,7 @@ impl Render for ProfileCard {
         }
         let note = self.note_field(window, cx);
         let palette = palette();
+        let spotify = self.spotify_card(palette, cx);
         let store = &self.session.read(cx).store;
         // The fetched profile carries fields the cached user lacks (banner).
         let user = self
@@ -513,7 +518,9 @@ impl Render for ProfileCard {
         let activities: Vec<String> = store.presences.get(&self.user).map_or_default(|p| {
             p.activities
                 .iter()
-                .filter(|a| a.kind != crabcord_api::models::ActivityType::Custom)
+                .filter(|a| a.kind != ActivityType::Custom)
+                // Spotify gets its own card.
+                .filter(|a| !(a.kind == ActivityType::Listening && a.name == "Spotify"))
                 .map(super::members::activity_line)
                 .collect()
         });
@@ -802,10 +809,12 @@ impl Render for ProfileCard {
                 .into_any_element()
         };
         let body: Vec<AnyElement> = match self.tab {
-            ProfileTab::Activity if activities.is_empty() => vec![empty("Nothing to see here.")],
-            ProfileTab::Activity => activities
+            ProfileTab::Activity if activities.is_empty() && spotify.is_none() => {
+                vec![empty("Nothing to see here.")]
+            }
+            ProfileTab::Activity => spotify
                 .into_iter()
-                .map(|activity| {
+                .chain(activities.into_iter().map(|activity| {
                     div()
                         .p_4()
                         .rounded(px(8.))
@@ -814,7 +823,7 @@ impl Render for ProfileCard {
                         .text_color(palette.strong)
                         .child(activity)
                         .into_any_element()
-                })
+                }))
                 .collect(),
             ProfileTab::Friends if mutual_friends.is_empty() => {
                 vec![empty("No friends in common.")]

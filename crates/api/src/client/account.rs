@@ -226,6 +226,18 @@ impl Client {
         .await
     }
 
+    /// A short-lived token for your linked Spotify account (its connection
+    /// `id`), to control your playback with.
+    pub async fn spotify_token(&self, id: &str) -> Result<String> {
+        let body: serde_json::Value = self
+            .get(&format!(
+                "/users/@me/connections/spotify/{}/access-token",
+                encode_path(id)
+            ))
+            .await?;
+        Ok(body["access_token"].as_str().unwrap_or_default().to_owned())
+    }
+
     /// The page to link a `kind` account on, which happens in a browser.
     pub async fn connection_authorize_url(&self, kind: &str) -> Result<String> {
         let body: serde_json::Value = self

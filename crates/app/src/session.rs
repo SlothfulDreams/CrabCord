@@ -26,7 +26,10 @@ mod messages;
 mod people;
 mod presence;
 mod sounds;
+mod spotify;
 mod streams;
+
+pub use spotify::{SpotifyLink, spotify_activity};
 
 use calls::{VoiceCall, VoiceSettings};
 pub use calls::{VoiceStatus, to_render_image};
@@ -211,6 +214,10 @@ pub struct Session {
     pub connection: ConnectionState,
     /// Channels with a history request in flight.
     loading: HashSet<Snowflake>,
+    spotify: SpotifyLink,
+    /// Whose Spotify you listen along to, and the track last started.
+    listening_along: Option<Snowflake>,
+    synced_track: Option<String>,
     /// Jumps asked for while the channel's history was already loading.
     queued_jumps: HashMap<Snowflake, Jump>,
     /// Channels whose last history request failed, and when.
@@ -365,6 +372,9 @@ impl Session {
             gateway,
             connection: ConnectionState::Connecting,
             loading: HashSet::new(),
+            spotify: SpotifyLink::Unknown,
+            listening_along: None,
+            synced_track: None,
             failed_loads: HashMap::new(),
             queued_jumps: HashMap::new(),
             pending_acks: HashMap::new(),
@@ -526,9 +536,17 @@ impl Session {
             Event::Ready(_) | Event::GuildCreate(_) | Event::EmbeddedActivityUpdate(_)
         );
         let settings = matches!(event, Event::Ready(_) | Event::UserSettingsProtoUpdate(_));
+        let host_update = matches!(
+            &event,
+            Event::PresenceUpdate(update)
+                if update.user.as_ref().map(|u| u.id) == self.listening_along && self.listening_along.is_some()
+        );
         let change = self.store.apply(event);
         if settings {
             self.follow_account_theme(cx);
+        }
+        if host_update {
+            self.sync_listen_along(cx);
         }
         if activities {
             self.activity_participants_changed();

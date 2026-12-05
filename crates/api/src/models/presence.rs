@@ -119,6 +119,9 @@ pub struct Activity {
     pub buttons: Vec<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flags: Option<u64>,
+    /// Spotify's track id, for listening along.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sync_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

@@ -175,6 +175,7 @@ impl ProfileCard {
         };
         let user_id = self.user;
         let session = self.session.clone();
+        let spotify = self.spotify_card(&palette, cx);
 
         let card = div()
             .id("profile-popout")
@@ -376,7 +377,8 @@ impl ProfileCard {
                                     div().text_sm().text_color(palette.text).child(member_since),
                                 ),
                         )
-                    }),
+                    })
+                    .children(spotify),
             )
             .when(panel, |s| {
                 s.child(div().flex_1()).child(
