@@ -67,10 +67,16 @@ impl Session {
         .detach();
     }
 
-    pub fn set_guild_muted(&mut self, guild: Snowflake, muted: bool, cx: &mut Context<Self>) {
+    /// Mutes `guild` for `mute` (None unmutes it).
+    pub fn set_guild_muted(
+        &mut self,
+        guild: Snowflake,
+        mute: Option<MuteFor>,
+        cx: &mut Context<Self>,
+    ) {
         self.fire(cx, |client| async move {
             client
-                .update_guild_settings(Some(guild), serde_json::json!({ "muted": muted }))
+                .update_guild_settings(Some(guild), mute_body(mute))
                 .await
         });
     }
@@ -172,13 +178,19 @@ impl Session {
         });
     }
 
-    pub fn set_channel_muted(&mut self, channel: Snowflake, muted: bool, cx: &mut Context<Self>) {
+    /// Mutes `channel` for `mute` (None unmutes it).
+    pub fn set_channel_muted(
+        &mut self,
+        channel: Snowflake,
+        mute: Option<MuteFor>,
+        cx: &mut Context<Self>,
+    ) {
         let guild = self.store.channels.get(&channel).and_then(|c| c.guild_id);
         self.fire(cx, |client| async move {
             client
                 .update_guild_settings(
                     guild,
-                    serde_json::json!({ "channel_overrides": { channel.to_string(): { "muted": muted } } }),
+                    serde_json::json!({ "channel_overrides": { channel.to_string(): mute_body(mute) } }),
                 )
                 .await
         });
@@ -514,3 +526,58 @@ impl Session {
 
 /// Waits before each retry of a failed invite lookup.
 const INVITE_RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(30)];
+
+/// How long a mute lasts, as Discord's Mute menus offer it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MuteFor {
+    Minutes(i64),
+    UntilTurnedOff,
+}
+
+impl MuteFor {
+    /// Discord's choices, in its order.
+    pub const CHOICES: [(Self, &'static str); 6] = [
+        (Self::Minutes(15), "For 15 Minutes"),
+        (Self::Minutes(60), "For 1 Hour"),
+        (Self::Minutes(180), "For 3 Hours"),
+        (Self::Minutes(480), "For 8 Hours"),
+        (Self::Minutes(1440), "For 24 Hours"),
+        (Self::UntilTurnedOff, "Until I turn it back on"),
+    ];
+}
+
+/// The settings change for a mute: Discord's `mute_config` holds when it
+/// ends and the length chosen (-1 for none).
+fn mute_body(mute: Option<MuteFor>) -> serde_json::Value {
+    match mute {
+        None => serde_json::json!({ "muted": false }),
+        Some(MuteFor::UntilTurnedOff) => serde_json::json!({
+            "muted": true,
+            "mute_config": { "selected_time_window": -1, "end_time": null },
+        }),
+        Some(MuteFor::Minutes(minutes)) => {
+            let end = Utc::now() + chrono::Duration::minutes(minutes);
+            serde_json::json!({
+                "muted": true,
+                "mute_config": { "selected_time_window": minutes * 60, "end_time": end.to_rfc3339() },
+            })
+        }
+    }
+}
+
+#[cfg(test)]
+mod mute_tests {
+    use super::{MuteFor, mute_body};
+
+    #[test]
+    fn mutes_say_how_long_they_last() {
+        assert_eq!(mute_body(None), serde_json::json!({ "muted": false }));
+        let forever = mute_body(Some(MuteFor::UntilTurnedOff));
+        assert_eq!(forever["mute_config"]["selected_time_window"], -1);
+        assert!(forever["mute_config"]["end_time"].is_null());
+        let hour = mute_body(Some(MuteFor::Minutes(60)));
+        assert_eq!(hour["muted"], true);
+        assert_eq!(hour["mute_config"]["selected_time_window"], 3600);
+        assert!(hour["mute_config"]["end_time"].is_string());
+    }
+}

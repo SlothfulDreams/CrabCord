@@ -11,12 +11,38 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::members::OnUser;
-use crate::session::{RelationshipAction, Session, SessionEvent, VoiceModeration};
+use crate::session::{MuteFor, RelationshipAction, Session, SessionEvent, VoiceModeration};
 use crate::settings::AppSettings;
 use crate::theme::palette;
 
 /// Fills a context menu for the item with the given ID.
-pub type MenuFor = Rc<dyn Fn(PopupMenu, Snowflake, &mut Window, &mut App) -> PopupMenu>;
+pub type MenuFor =
+    Rc<dyn Fn(PopupMenu, Snowflake, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>;
+
+/// Mutes for the length chosen, or unmutes with None.
+pub type OnMute = Rc<dyn Fn(Option<MuteFor>, &mut App)>;
+
+/// Discord's Mute item: Unmute while muted, otherwise a submenu of how
+/// long to mute for, each choice passed to `mute`.
+pub fn mute_item(
+    menu: PopupMenu,
+    muted: bool,
+    (mute_label, unmute_label): (&'static str, &'static str),
+    mute: OnMute,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    if muted {
+        return menu.item(menu_item(unmute_label).on_click(move |_, _, cx| mute(None, cx)));
+    }
+    menu.submenu(mute_label, window, cx, move |mut menu, _, _| {
+        for (length, label) in MuteFor::CHOICES {
+            let mute = mute.clone();
+            menu = menu.item(menu_item(label).on_click(move |_, _, cx| mute(Some(length), cx)));
+        }
+        menu
+    })
+}
 
 /// Discord's right-click menus are this wide at least.
 pub const MENU_WIDTH: Pixels = px(188.);
@@ -123,7 +149,7 @@ pub(super) fn copy_icon_item(label: &'static str, icon: IconName, text: String) 
 }
 
 pub fn channel_menu(session: Entity<Session>) -> MenuFor {
-    Rc::new(move |menu, channel_id, _, cx| {
+    Rc::new(move |menu, channel_id, window, cx| {
         let menu = menu.min_w(MENU_WIDTH);
         let store = &session.read(cx).store;
         let Some(channel) = store.channels.get(&channel_id) else {
@@ -139,24 +165,33 @@ pub fn channel_menu(session: Entity<Session>) -> MenuFor {
 
         let read_session = session.clone();
         let mute_session = session.clone();
-        let mut menu = menu
+        let labels = if channel.kind.is_private() {
+            ("Mute Conversation", "Unmute Conversation")
+        } else {
+            ("Mute Channel", "Unmute Channel")
+        };
+        let menu = menu
             .item(menu_item("Mark As Read").on_click(move |_, _, cx| {
                 read_session.update(cx, |s, cx| s.ack(channel_id, cx));
             }))
-            .separator()
-            .item(
-                menu_item(match (muted, channel.kind.is_private()) {
-                    (true, true) => "Unmute Conversation",
-                    (false, true) => "Mute Conversation",
-                    (true, false) => "Unmute Channel",
-                    (false, false) => "Mute Channel",
-                })
-                .on_click(move |_, _, cx| {
-                    mute_session.update(cx, |s, cx| s.set_channel_muted(channel_id, !muted, cx));
-                }),
-            )
-            .separator()
-            .item(copy_item("Copy Link", link));
+            .separator();
+        let mut menu = mute_item(
+            menu,
+            muted,
+            labels,
+            Rc::new(move |mute, cx| {
+                mute_session.update(cx, |s, cx| s.set_channel_muted(channel_id, mute, cx));
+            }),
+            window,
+            cx,
+        )
+        .separator()
+        .item(copy_item("Copy Link", link));
+        // The submenu needed the context; read the store again.
+        let store = &session.read(cx).store;
+        let Some(channel) = store.channels.get(&channel_id) else {
+            return menu;
+        };
         if let Some(guild) = guild.filter(|_| !channel.kind.is_thread()) {
             let session = session.clone();
             menu = menu.item(
@@ -477,7 +512,7 @@ pub fn guild_header_menu(session: Entity<Session>) -> MenuFor {
 }
 
 pub fn guild_menu(session: Entity<Session>) -> MenuFor {
-    Rc::new(move |menu, guild_id, _, cx| {
+    Rc::new(move |menu, guild_id, window, cx| {
         let menu = menu.min_w(MENU_WIDTH);
         let store = &session.read(cx).store;
         let Some(guild) = store.guilds.get(&guild_id) else {
@@ -491,32 +526,37 @@ pub fn guild_menu(session: Entity<Session>) -> MenuFor {
         let read_session = session.clone();
         let mute_session = session.clone();
         let leave_session = session.clone();
-        let mut menu = menu
+        let menu = menu
             .item(menu_item("Mark As Read").on_click(move |_, _, cx| {
                 read_session.update(cx, |s, cx| s.mark_guild_read(guild_id, cx));
             }))
-            .separator()
-            .item(
-                menu_item(if muted {
-                    "Unmute Server"
-                } else {
-                    "Mute Server"
-                })
-                .on_click(move |_, _, cx| {
-                    mute_session.update(cx, |s, cx| s.set_guild_muted(guild_id, !muted, cx));
-                }),
-            )
-            .item({
-                let session = session.clone();
-                menu_item("Notification Settings").on_click(move |_, window, cx| {
-                    super::dialogs::notifications::open_notification_settings(
-                        session.clone(),
-                        super::dialogs::notifications::Notifying::Server(guild_id),
-                        window,
-                        cx,
-                    );
-                })
-            });
+            .separator();
+        let mut menu = mute_item(
+            menu,
+            muted,
+            ("Mute Server", "Unmute Server"),
+            Rc::new(move |mute, cx| {
+                mute_session.update(cx, |s, cx| s.set_guild_muted(guild_id, mute, cx));
+            }),
+            window,
+            cx,
+        )
+        .item({
+            let session = session.clone();
+            menu_item("Notification Settings").on_click(move |_, window, cx| {
+                super::dialogs::notifications::open_notification_settings(
+                    session.clone(),
+                    super::dialogs::notifications::Notifying::Server(guild_id),
+                    window,
+                    cx,
+                );
+            })
+        });
+        // The submenu needed the context; read the store again.
+        let store = &session.read(cx).store;
+        let Some(guild) = store.guilds.get(&guild_id) else {
+            return menu;
+        };
         let permissions = store.guild_permissions(guild_id);
         if permissions.contains(Permissions::CHANGE_NICKNAME) {
             let me = store.my_id();

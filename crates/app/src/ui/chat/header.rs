@@ -237,22 +237,22 @@ impl ChatView {
                         cx,
                     )
                     .tooltip("Notification Settings")
-                    .dropdown_menu(move |menu, _, _| {
+                    .dropdown_menu(move |menu, window, cx| {
                         let (mute_session, session) = (session.clone(), session.clone());
-                        menu.item(
-                            menu_item(if muted {
-                                "Unmute Channel"
-                            } else {
-                                "Mute Channel"
-                            })
-                            .on_click(move |_, _, cx| {
+                        crate::ui::menus::mute_item(
+                            menu,
+                            muted,
+                            ("Mute Channel", "Unmute Channel"),
+                            std::rc::Rc::new(move |mute, cx| {
                                 mute_session.update(cx, |s, cx| {
-                                    s.set_channel_muted(channel, !muted, cx);
+                                    s.set_channel_muted(channel, mute, cx);
                                 });
                             }),
+                            window,
+                            cx,
                         )
-                        .item(
-                            menu_item("Notification Settings").on_click(move |_, window, cx| {
+                        .item(menu_item("Notification Settings").on_click(
+                            move |_, window, cx| {
                                 let Some(guild) = session
                                     .read(cx)
                                     .store
@@ -271,8 +271,8 @@ impl ChatView {
                                     window,
                                     cx,
                                 );
-                            }),
-                        )
+                            },
+                        ))
                     })
                 })
             })

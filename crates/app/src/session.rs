@@ -33,6 +33,7 @@ pub use spotify::{SpotifyLink, spotify_activity};
 
 use calls::{VoiceCall, VoiceSettings};
 pub use calls::{VoiceStatus, to_render_image};
+pub use guilds::MuteFor;
 use interactions::PendingInteraction;
 use messages::{Jump, PollVotes};
 use presence::AssetCache;
