@@ -254,6 +254,7 @@ impl ChatView {
             | MessageType::GuildBoostTier1
             | MessageType::GuildBoostTier2
             | MessageType::GuildBoostTier3 => (IconName::Rocket, crate::theme::hex(0xff73fa)),
+            MessageType::Call if missed_call(store, message) => (IconName::Phone, palette.danger),
             MessageType::Call => (IconName::Phone, palette.online),
             MessageType::ChannelNameChange | MessageType::ChannelIconChange => {
                 (IconName::Pencil, palette.text_muted)
@@ -268,9 +269,11 @@ impl ChatView {
             .map_or(palette.strong, crate::theme::hex);
         let name = store.author_name(message);
         let full = system_text(store, message);
-        // The action, with the name it starts with taken off to be drawn
-        // apart.
-        let action = full.strip_prefix(name.as_str()).unwrap_or(&full).to_owned();
+        // The text around the name, which is drawn apart.
+        let (before, action) = match full.find(name.as_str()) {
+            Some(at) => (full[..at].to_owned(), full[at + name.len()..].to_owned()),
+            None => (String::new(), full.clone()),
+        };
         let thread = message
             .thread
             .as_deref()
@@ -295,6 +298,7 @@ impl ChatView {
                     .flex_wrap()
                     .items_baseline()
                     .text_color(palette.text_muted)
+                    .when(!before.is_empty(), |s| s.child(before))
                     .child(
                         div()
                             .id(ElementId::Name(
@@ -633,7 +637,14 @@ impl ChatView {
                             .flex_wrap()
                             .items_baseline()
                             .gap_x_1()
-                            .child(render_markdown(&message.content, &markdown, cx))
+                            .child(
+                                // Shrinks to the row, so long text wraps.
+                                div().min_w_0().max_w_full().child(render_markdown(
+                                    &message.content,
+                                    &markdown,
+                                    cx,
+                                )),
+                            )
                             .when_some(message.edited_timestamp, |s, _| {
                                 s.child(
                                     div()
@@ -1213,6 +1224,33 @@ fn render_reaction(reaction: &Reaction, burst: bool, count: u32) -> Div {
         )
 }
 
+/// A call someone else started that ended without you in it.
+fn missed_call(store: &Store, message: &Message) -> bool {
+    let me = store.my_id();
+    message.author.id != me
+        && message
+            .call
+            .as_ref()
+            .is_some_and(|c| c.ended_timestamp.is_some() && !c.participants.contains(&me))
+}
+
+/// How long a call lasted, in the words Discord uses (moment's
+/// `humanize`).
+fn call_duration(seconds: i64) -> String {
+    let minutes = (seconds as f64 / 60.).round() as i64;
+    let hours = (seconds as f64 / 3600.).round() as i64;
+    let days = (seconds as f64 / 86400.).round() as i64;
+    match seconds {
+        ..45 => "a few seconds".to_owned(),
+        45..90 => "a minute".to_owned(),
+        90..2700 => format!("{minutes} minutes"),
+        2700..5400 => "an hour".to_owned(),
+        5400..79200 => format!("{hours} hours"),
+        79200..129600 => "a day".to_owned(),
+        _ => format!("{days} days"),
+    }
+}
+
 fn system_text(store: &Store, message: &Message) -> String {
     let author = store.author_name(message);
     match message.kind {
@@ -1226,12 +1264,41 @@ fn system_text(store: &Store, message: &Message) -> String {
         }
         MessageType::RecipientAdd => format!("{author} added someone to the group."),
         MessageType::RecipientRemove => format!("{author} removed someone from the group."),
-        MessageType::Call => format!("{author} started a call."),
+        MessageType::Call => {
+            let lasted = message.call.as_ref().and_then(|call| {
+                call.ended_timestamp
+                    .map(|end| call_duration((end - message.timestamp).num_seconds()))
+            });
+            match (missed_call(store, message), lasted) {
+                (true, Some(lasted)) => {
+                    format!("You missed a call from {author} that lasted {lasted}.")
+                }
+                (true, None) => format!("You missed a call from {author}."),
+                (false, Some(lasted)) => format!("{author} started a call that lasted {lasted}."),
+                (false, None) => format!("{author} started a call."),
+            }
+        }
         MessageType::ChannelNameChange => {
             format!("{author} changed the channel name: {}", message.content)
         }
         MessageType::ChannelIconChange => format!("{author} changed the channel icon."),
         MessageType::ThreadCreated => format!("{author} started a thread: {}.", message.content),
         _ => message.content.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::call_duration;
+
+    #[test]
+    fn call_durations_read_as_discord_writes_them() {
+        assert_eq!(call_duration(10), "a few seconds");
+        assert_eq!(call_duration(60), "a minute");
+        assert_eq!(call_duration(150), "3 minutes");
+        assert_eq!(call_duration(3600), "an hour");
+        assert_eq!(call_duration(3 * 3600), "3 hours");
+        assert_eq!(call_duration(86400), "a day");
+        assert_eq!(call_duration(3 * 86400), "3 days");
     }
 }
