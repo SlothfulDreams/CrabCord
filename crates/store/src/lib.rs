@@ -423,6 +423,14 @@ impl Store {
                 Change::User
             }
             Event::CallCreate(call) | Event::CallUpdate(call) => {
+                for state in call.voice_states {
+                    // DM calls' states can arrive without their channel.
+                    let channel_id = state.channel_id.or(Some(call.channel_id));
+                    self.insert_voice_state(VoiceState {
+                        channel_id,
+                        ..state
+                    });
+                }
                 self.ringing.insert(call.channel_id, call.ringing);
                 Change::VoiceStates(None)
             }

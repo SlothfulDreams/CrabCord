@@ -258,6 +258,9 @@ pub struct UserNote {
 pub struct Call {
     pub channel_id: Snowflake,
     pub ringing: Vec<Snowflake>,
+    /// Who is in the call already; sent with CALL_CREATE, including for
+    /// calls under way when the session starts.
+    pub voice_states: Vec<VoiceState>,
 }
 
 /// CALL_DELETE: a DM call ended.

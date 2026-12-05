@@ -227,6 +227,21 @@ async fn expect(socket: &mut Socket, wanted: u8, dave: &mut Dave) -> Result<Valu
                 let replies = dave.handle_json(op, &data);
                 send_outgoing(socket, replies).await?;
             }
+            // Joining a call already under way, the people in it are listed
+            // before the session is up. DAVE rejects keys from anyone it
+            // hasn't been told about, so missing this loses their audio.
+            Incoming::Json { op, data, .. } if op == op::CLIENTS_CONNECT => {
+                for user in data["user_ids"].as_array().into_iter().flatten() {
+                    if let Some(user) = user_id(user) {
+                        dave.connected.insert(user);
+                    }
+                }
+            }
+            Incoming::Json { op, data, .. } if op == op::CLIENT_DISCONNECT => {
+                if let Some(user) = user_id(&data["user_id"]) {
+                    dave.connected.remove(&user);
+                }
+            }
             Incoming::Binary { op, payload, .. } => {
                 let replies = dave.handle_binary(op, &payload);
                 send_outgoing(socket, replies).await?;
