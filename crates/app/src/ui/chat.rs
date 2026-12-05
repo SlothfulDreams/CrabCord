@@ -507,11 +507,20 @@ impl Render for ChatView {
                             .h_full()
                             .border_l_1()
                             .border_color(palette.divider)
-                            .child(
-                                aside
-                                    .0
-                                    .cached(StyleRefinement::default().w(aside.1).h_full()),
-                            )
+                            // The DM profile is cheap and its pictures arrive
+                            // after it's drawn; only the member list is kept
+                            // from frame to frame.
+                            .map(|s| {
+                                if aside.1 == px(crate::ui::profile::PANEL_WIDTH) {
+                                    s.w(aside.1).h_full().child(aside.0)
+                                } else {
+                                    s.child(
+                                        aside
+                                            .0
+                                            .cached(StyleRefinement::default().w(aside.1).h_full()),
+                                    )
+                                }
+                            })
                     })),
             )
     }

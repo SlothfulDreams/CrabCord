@@ -358,18 +358,67 @@ fn new_messages_divider() -> impl IntoElement {
         )
 }
 
-fn history_start(store: &Store, channel: Snowflake, more: bool) -> impl IntoElement {
+/// Discord's grey stand-ins for messages not loaded yet: an avatar, a name
+/// and a few lines each, one with a picture.
+fn placeholder_messages() -> Div {
+    // (name width, line widths, a picture)
+    const GROUPS: [(f32, &[f32], bool); 4] = [
+        (104., &[306.], false),
+        (103., &[142.], true),
+        (90., &[149., 278., 222.], false),
+        (92., &[188., 120.], false),
+    ];
+    let palette = palette();
+    let bar = |width: f32, alpha: f32| {
+        div()
+            .w(px(width))
+            .h(px(16.))
+            .rounded_full()
+            .bg(palette.strong.opacity(alpha))
+    };
+    div()
+        .w_full()
+        .pt_4()
+        .flex()
+        .flex_col()
+        .gap_6()
+        .children(GROUPS.iter().map(|(name, lines, picture)| {
+            div()
+                .pl(px(16.))
+                .flex()
+                .gap_4()
+                .child(
+                    div()
+                        .flex_none()
+                        .size(px(40.))
+                        .rounded_full()
+                        .bg(palette.strong.opacity(0.06)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1p5()
+                        .child(bar(*name, 0.12))
+                        .children(lines.iter().map(|w| bar(*w, 0.06)))
+                        .when(*picture, |s| {
+                            s.child(
+                                div()
+                                    .mt_1()
+                                    .w(px(276.))
+                                    .h(px(162.))
+                                    .rounded(px(4.))
+                                    .bg(palette.strong.opacity(0.035)),
+                            )
+                        }),
+                )
+        }))
+}
+
+fn history_start(store: &Store, channel: Snowflake, more: bool) -> AnyElement {
     let palette = palette();
     if more {
-        return div()
-            .w_full()
-            .h(px(48.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_xs()
-            .text_color(palette.text_faint)
-            .child("Loading…");
+        return placeholder_messages().into_any_element();
     }
     let target = store.channels.get(&channel);
     let dm_avatar = target
@@ -430,6 +479,7 @@ fn history_start(store: &Store, channel: Snowflake, more: bool) -> impl IntoElem
                 .child(title),
         )
         .child(div().text_color(palette.text_muted).child(subtitle))
+        .into_any_element()
 }
 
 /// The message rows as their own cached view, so redraws of the header,

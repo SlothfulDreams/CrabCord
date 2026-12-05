@@ -79,7 +79,7 @@ pub struct Workspace {
     focus_handle: FocusHandle,
     switcher: Option<(Entity<QuickSwitcher>, Subscription)>,
     /// The profile beside a one-to-one DM: whose, and the card.
-    dm_profile: Option<(Snowflake, Entity<ProfileCard>, [Subscription; 2])>,
+    dm_profile: Option<(Snowflake, Entity<ProfileCard>, Subscription)>,
     /// The profile popped out beside a name or avatar, and where.
     profile_popout: Option<(Entity<ProfileCard>, Point<Pixels>, Subscription)>,
     /// The card for a server tag that was clicked.
@@ -546,10 +546,7 @@ impl Workspace {
                     }
                 },
             );
-        // The card is drawn cached inside the chat; a change in it (the
-        // profile or avatar arriving) has to reach the window from here.
-        let redraw = cx.observe(&card, |_, _, cx| cx.notify());
-        self.dm_profile = Some((user, card.clone(), [subscription, redraw]));
+        self.dm_profile = Some((user, card.clone(), subscription));
         card
     }
 
