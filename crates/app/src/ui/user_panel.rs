@@ -796,9 +796,13 @@ fn video_sources(mut menu: PopupMenu, session: &Entity<Session>) -> PopupMenu {
     }
     for (label, source) in sources {
         let session = session.clone();
-        menu = menu.item(menu_item(label).on_click(move |_, _, cx| {
-            let source = source.clone();
-            session.update(cx, |s, cx| s.set_video(Some(source), cx));
+        menu = menu.item(menu_item(label).on_click(move |_, window, cx| {
+            crate::ui::dialogs::camera_preview::turn_on(
+                session.clone(),
+                source.clone(),
+                window,
+                cx,
+            );
         }));
     }
     menu

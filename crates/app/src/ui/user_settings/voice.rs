@@ -382,6 +382,21 @@ impl Render for VoiceSettingsView {
                                     }),
                             ),
                     )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(div().text_sm().child("Always preview video"))
+                            .child(
+                                Switch::new("always-preview-video")
+                                    .checked(settings.always_preview_video)
+                                    .on_click(|value, _, cx| {
+                                        let value = *value;
+                                        AppSettings::update(cx, move |s| s.always_preview_video = value);
+                                    }),
+                            ),
+                    )
             })
             .child(
                 div()

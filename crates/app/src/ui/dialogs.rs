@@ -3,6 +3,7 @@
 pub mod add_server;
 pub(super) mod app_directory;
 pub mod app_modal;
+pub mod camera_preview;
 pub mod channel;
 mod channel_permissions;
 pub mod community;

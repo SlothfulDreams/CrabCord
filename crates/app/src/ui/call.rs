@@ -110,11 +110,17 @@ fn controls(session: &Entity<Session>, channel: Snowflake, cx: &App) -> AnyEleme
                     } else {
                         "Turn On Camera"
                     }))
-                    .on_click(move |_, _, cx| {
-                        camera.update(cx, |s, cx| {
-                            let source = (!video).then_some(crabcord_voice::VideoSource::Camera(0));
-                            s.set_video(source, cx);
-                        });
+                    .on_click(move |_, window, cx| {
+                        if video {
+                            camera.update(cx, |s, cx| s.set_video(None, cx));
+                        } else {
+                            super::dialogs::camera_preview::turn_on(
+                                camera.clone(),
+                                crabcord_voice::VideoSource::Camera(0),
+                                window,
+                                cx,
+                            );
+                        }
                     }),
                 )
                 .child(super::user_panel::video_sources_button(

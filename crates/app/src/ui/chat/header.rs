@@ -287,12 +287,15 @@ impl ChatView {
                     .child(
                         header_button("video-call", IconName::Video)
                             .tooltip(tip("Start Video Call"))
-                            .on_click(cx.listener(|this, _, _, cx| {
+                            .on_click(cx.listener(|this, _, window, cx| {
                                 let channel = this.channel;
-                                this.session.update(cx, |s, cx| {
-                                    s.start_call(channel, cx);
-                                    s.set_video(Some(crabcord_voice::VideoSource::Camera(0)), cx);
-                                });
+                                this.session.update(cx, |s, cx| s.start_call(channel, cx));
+                                crate::ui::dialogs::camera_preview::turn_on(
+                                    this.session.clone(),
+                                    crabcord_voice::VideoSource::Camera(0),
+                                    window,
+                                    cx,
+                                );
                             })),
                     )
                 },

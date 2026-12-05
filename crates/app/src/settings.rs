@@ -303,6 +303,8 @@ pub struct AppSettings {
     pub noise_suppression: bool,
     pub echo_cancellation: bool,
     pub automatic_gain_control: bool,
+    /// Shows your camera before it's turned on in a call.
+    pub always_preview_video: bool,
     /// Whether to play interface sounds: messages, calls, mute and so on.
     pub play_sounds: bool,
     /// Sites whose masked links open without asking.
@@ -455,6 +457,7 @@ impl Default for AppSettings {
             noise_suppression: true,
             echo_cancellation: true,
             automatic_gain_control: true,
+            always_preview_video: true,
             play_sounds: true,
             trusted_domains: Vec::new(),
             last_channel: None,
