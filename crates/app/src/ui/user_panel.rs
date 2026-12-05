@@ -209,18 +209,23 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
                                 .line_height(px(13.))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(palette.text_subtle)
-                                .truncate()
+                                .relative()
+                                // Swapped by visibility, not display: GPUI can see
+                                // the hover change between prepaint and paint, and
+                                // painting a child it skipped in prepaint panics.
                                 .child(
                                     div()
                                         .truncate()
-                                        .group_hover("user-panel-name", |s| s.hidden())
+                                        .group_hover("user-panel-name", |s| s.invisible())
                                         .child(subtext),
                                 )
                                 .child(
                                     div()
+                                        .absolute()
+                                        .inset_0()
                                         .truncate()
-                                        .hidden()
-                                        .group_hover("user-panel-name", |s| s.block())
+                                        .invisible()
+                                        .group_hover("user-panel-name", |s| s.visible())
                                         .child(user.tag()),
                                 ),
                         ),
