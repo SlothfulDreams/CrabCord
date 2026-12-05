@@ -623,13 +623,35 @@ fn render_voice_panel(session: &Entity<Session>, cx: &App) -> Option<impl IntoEl
     };
     let privacy = call.privacy_code.clone();
     let leave = session.clone();
-    Some(
+    // Discord's second row: one equal-width button per action.
+    let action = |button: AnyElement| {
         div()
-            .px_2()
-            .py_2()
-            .border_b_1()
-            .border_color(palette.divider)
-            .bg(palette.rail.opacity(0.6))
+            .flex_1()
+            .h_8()
+            .rounded(px(8.))
+            .bg(palette.chip.opacity(0.5))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(button)
+    };
+    let actions = div()
+        .flex()
+        .gap_2()
+        .child(action(
+            video_button(session, call.video_source.is_some()).into_any_element(),
+        ))
+        .when(can_stream, |s| {
+            s.child(action(go_live_button(session, state.streaming.is_some())))
+        })
+        .when(can_start_activity, |s| {
+            s.child(action(activities_button(session).into_any_element()))
+        })
+        .when(can_use_soundboard, |s| {
+            s.child(action(soundboard_button(session).into_any_element()))
+        });
+    let status_row =
+        div()
             .flex()
             .items_center()
             .gap_2()
@@ -670,12 +692,6 @@ fn render_voice_panel(session: &Entity<Session>, cx: &App) -> Option<impl IntoEl
                             .child(location),
                     ),
             )
-            .when(can_start_activity, |s| s.child(activities_button(session)))
-            .when(can_use_soundboard, |s| s.child(soundboard_button(session)))
-            .when(can_stream, |s| {
-                s.child(go_live_button(session, state.streaming.is_some()))
-            })
-            .child(video_button(session, call.video_source.is_some()))
             .child(
                 icon_button(
                     "leave-voice",
@@ -685,7 +701,19 @@ fn render_voice_panel(session: &Entity<Session>, cx: &App) -> Option<impl IntoEl
                 )
                 .tooltip(tip("Disconnect"))
                 .on_click(move |_, _, cx| leave.update(cx, |s, cx| s.leave_voice(cx))),
-            ),
+            );
+    Some(
+        div()
+            .px_2()
+            .py_2()
+            .border_b_1()
+            .border_color(palette.divider)
+            .bg(palette.rail.opacity(0.6))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(status_row)
+            .child(actions),
     )
 }
 

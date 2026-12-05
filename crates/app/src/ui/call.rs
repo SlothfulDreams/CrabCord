@@ -142,6 +142,16 @@ pub fn render_call_stage(
     if !participants.contains(&me) {
         participants.insert(0, me);
     }
+    // Discord shows whoever a DM call is ringing, faded, until they answer.
+    let ringing: Vec<Snowflake> = store
+        .ringing
+        .get(&channel)
+        .into_iter()
+        .flatten()
+        .copied()
+        .filter(|user| !participants.contains(user))
+        .collect();
+    participants.extend(ringing.iter().copied());
     // People with video first, then everyone else.
     participants.sort_by_key(|user| (!call.videos.contains_key(user), *user != me));
 
@@ -152,6 +162,7 @@ pub fn render_call_stage(
 
     let tiles = participants.into_iter().map(|user| {
         let speaking = call.speaking.contains(&user);
+        let rung = ringing.contains(&user);
         let name = store.display_name(call.guild_id, user);
         let content: AnyElement = match call.videos.get(&user) {
             Some(frame) => img(frame.clone())
@@ -168,11 +179,11 @@ pub fn render_call_stage(
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(avatar(
+                .child(div().when(rung, |s| s.opacity(0.5)).child(avatar(
                     store.user(user).map_or_default(|u| u.avatar_url(160)),
                     px(80.),
                     None,
-                ))
+                )))
                 .into_any_element(),
         };
         let state = members.iter().find(|s| s.user_id == user);
@@ -216,6 +227,9 @@ pub fn render_call_stage(
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(white())
                     .child(name)
+                    .when(rung, |s| {
+                        s.child(div().text_color(white().opacity(0.6)).child("Calling…"))
+                    })
                     .when(muted, |s| {
                         s.child(
                             Icon::new(IconName::MicOff)
