@@ -37,7 +37,7 @@ pub use guilds::MuteFor;
 use interactions::PendingInteraction;
 use messages::{Jump, PollVotes};
 use presence::AssetCache;
-use streams::GoLive;
+pub use streams::GoLive;
 
 /// Messages per history request.
 pub const PAGE_SIZE: u8 = 50;
@@ -275,9 +275,11 @@ pub struct Session {
     recording_turn: u64,
     /// Your Go Live stream, and the stream you're watching.
     pub streaming: Option<GoLive>,
-    pub watching: Option<GoLive>,
+    /// The streams you're watching; Discord lets you watch several.
+    pub watching: Vec<GoLive>,
     _stream_events: Option<Task<()>>,
-    _watch_events: Option<Task<()>>,
+    /// Each watched stream's media, by stream key.
+    _watch_events: HashMap<String, Task<()>>,
     /// Apps whose names have been asked for, to label their activities.
     requested_app_names: HashSet<Snowflake>,
     /// Discord's built-in sounds, once fetched.
@@ -406,9 +408,9 @@ impl Session {
             _recording_tick: None,
             recording_turn: 0,
             streaming: None,
-            watching: None,
+            watching: Vec::new(),
             _stream_events: None,
-            _watch_events: None,
+            _watch_events: HashMap::new(),
             requested_app_names: HashSet::new(),
             default_sounds: None,
             guild_sounds: HashMap::new(),

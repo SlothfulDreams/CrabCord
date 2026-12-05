@@ -169,6 +169,7 @@ pub fn render_call_stage(
 ) -> Option<AnyElement> {
     let palette = palette();
     let state = session.read(cx);
+    let session_state = state;
     let call = state.voice.as_ref().filter(|c| c.channel_id == channel)?;
     let store = &state.store;
     let me = store.my_id();
@@ -198,7 +199,9 @@ pub fn render_call_stage(
     // People with video first, then everyone else.
     participants.sort_by_key(|user| (!call.videos.contains_key(user), *user != me));
 
-    let any_video = !call.videos.is_empty();
+    // Tiles once anyone sends video or goes live, so a stream can be
+    // watched from its owner's tile.
+    let any_video = !call.videos.is_empty() || members.iter().any(|s| s.self_stream);
     // Discord's 16:9 tiles, once anyone sends video.
     let (tile_width, tile_height) = (px(320.), px(180.));
 
@@ -285,6 +288,7 @@ pub fn render_call_stage(
             };
             let state = members.iter().find(|s| s.user_id == user);
             let is_live = state.is_some_and(|s| s.self_stream);
+            let watched = session_state.watching.iter().any(|w| w.owner == user);
             let muted = state.is_some_and(|s| s.self_mute || s.mute);
             let watch = session.clone();
             let has_video = call.videos.contains_key(&user);
@@ -369,7 +373,7 @@ pub fn render_call_stage(
                             }),
                     )
                 })
-                .when(is_live && user != me, |s| {
+                .when(is_live && user != me && !watched, |s| {
                     s.child(
                         div().absolute().bottom_2().right_2().child(
                             Button::new(SharedString::from(format!("watch-{user}")))
@@ -383,88 +387,92 @@ pub fn render_call_stage(
                     )
                 })
         });
-    // The stream being watched, or your own while live, large above.
-    let feature = state
-        .watching
-        .as_ref()
-        .map(|w| (w, false))
-        .or_else(|| state.streaming.as_ref().map(|s| (s, true)))
-        .map(|(stream, mine)| {
-            let stop = session.clone();
-            let popout = session.clone();
-            let title = if mine {
-                "Your stream".to_owned()
-            } else {
-                format!(
-                    "{}'s stream",
-                    store.display_name(call.guild_id, stream.owner)
-                )
-            };
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .w(px(720.))
-                        .h(px(405.))
-                        .rounded_lg()
-                        .overflow_hidden()
-                        .bg(black())
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(match stream.frame.clone() {
-                            Some(frame) => img(frame)
-                                .size_full()
-                                .object_fit(ObjectFit::Contain)
-                                .into_any_element(),
-                            None => div()
-                                .text_sm()
-                                .text_color(white().opacity(0.6))
-                                .child("Connecting to the stream…")
-                                .into_any_element(),
-                        }),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .child(div().text_sm().text_color(white()).child(title))
-                        .child(
-                            Button::new("pop-out-stream")
-                                .small()
-                                .secondary()
-                                .icon(IconName::ExternalLink)
-                                .label("Pop Out")
-                                .on_click(move |_, _, cx| {
-                                    popout::open(popout.clone(), popout::Shown::Stream, cx);
-                                }),
-                        )
-                        .child(
-                            Button::new("stop-stream-view")
-                                .small()
-                                .secondary()
-                                .label(if mine {
-                                    "Stop Streaming"
-                                } else {
-                                    "Stop Watching"
-                                })
-                                .on_click(move |_, _, cx| {
-                                    stop.update(cx, |s, cx| {
-                                        if mine {
-                                            s.stop_streaming(cx);
-                                        } else {
-                                            s.stop_watching(cx);
-                                        }
-                                    });
-                                }),
-                        ),
-                )
-        });
+    // Your own stream and those you watch, large above; smaller side by
+    // side when there are several.
+    let features: Vec<(&crate::session::GoLive, bool)> = state
+        .streaming
+        .iter()
+        .map(|s| (s, true))
+        .chain(state.watching.iter().map(|w| (w, false)))
+        .collect();
+    let (feature_width, feature_height) = if features.len() > 1 {
+        (px(480.), px(270.))
+    } else {
+        (px(720.), px(405.))
+    };
+    let features = features.into_iter().map(|(stream, mine)| {
+        let stop = session.clone();
+        let popout = session.clone();
+        let owner = stream.owner;
+        let title = if mine {
+            "Your stream".to_owned()
+        } else {
+            format!("{}'s stream", store.display_name(call.guild_id, owner))
+        };
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .w(feature_width)
+                    .h(feature_height)
+                    .rounded_lg()
+                    .overflow_hidden()
+                    .bg(black())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(match stream.frame.clone() {
+                        Some(frame) => img(frame)
+                            .size_full()
+                            .object_fit(ObjectFit::Contain)
+                            .into_any_element(),
+                        None => div()
+                            .text_sm()
+                            .text_color(white().opacity(0.6))
+                            .child("Connecting to the stream…")
+                            .into_any_element(),
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(div().text_sm().text_color(white()).child(title))
+                    .child(
+                        Button::new(SharedString::from(format!("pop-out-stream-{owner}")))
+                            .small()
+                            .secondary()
+                            .icon(IconName::ExternalLink)
+                            .label("Pop Out")
+                            .on_click(move |_, _, cx| {
+                                popout::open(popout.clone(), popout::Shown::Stream(owner), cx);
+                            }),
+                    )
+                    .child(
+                        Button::new(SharedString::from(format!("stop-stream-view-{owner}")))
+                            .small()
+                            .secondary()
+                            .label(if mine {
+                                "Stop Streaming"
+                            } else {
+                                "Stop Watching"
+                            })
+                            .on_click(move |_, _, cx| {
+                                stop.update(cx, |s, cx| {
+                                    if mine {
+                                        s.stop_streaming(cx);
+                                    } else {
+                                        s.stop_watching(owner, cx);
+                                    }
+                                });
+                            }),
+                    ),
+            )
+    });
 
     Some(
         div()
@@ -477,7 +485,14 @@ pub fn render_call_stage(
             .flex_col()
             .items_center()
             .gap_3()
-            .children(feature)
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .justify_center()
+                    .gap_3()
+                    .children(features),
+            )
             .child(
                 div()
                     .flex()

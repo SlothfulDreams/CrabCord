@@ -81,35 +81,49 @@ impl Session {
         }
     }
 
-    /// Starts watching `owner`'s stream in your call.
+    /// Starts watching `owner`'s stream in your call, beside any others
+    /// you watch.
     pub fn watch_stream(&mut self, owner: Snowflake, cx: &mut Context<Self>) {
         let Some(call) = self.voice.as_ref() else {
             return;
         };
         let key = stream_key(call.guild_id, call.channel_id, owner);
-        self.stop_watching(cx);
+        if self.watching.iter().any(|s| s.key == key) {
+            return;
+        }
         self.gateway.send(Command::WatchStream(key.clone()));
-        self.watching = Some(GoLive::new(key, owner, None));
+        self.watching.push(GoLive::new(key, owner, None));
         cx.notify();
     }
 
-    pub fn stop_watching(&mut self, cx: &mut Context<Self>) {
-        if let Some(mut stream) = self.watching.take() {
-            self.gateway.send(Command::DeleteStream(stream.key.clone()));
-            release_stream(&mut stream, cx);
-            self._watch_events = None;
-            cx.notify();
+    /// Stops watching `owner`'s stream.
+    pub fn stop_watching(&mut self, owner: Snowflake, cx: &mut Context<Self>) {
+        let Some(index) = self.watching.iter().position(|s| s.owner == owner) else {
+            return;
+        };
+        let mut stream = self.watching.remove(index);
+        self.gateway.send(Command::DeleteStream(stream.key.clone()));
+        release_stream(&mut stream, cx);
+        self._watch_events.remove(&stream.key);
+        cx.notify();
+    }
+
+    /// Stops watching every stream, as leaving the call does.
+    pub fn stop_watching_all(&mut self, cx: &mut Context<Self>) {
+        let owners: Vec<Snowflake> = self.watching.iter().map(|s| s.owner).collect();
+        for owner in owners {
+            self.stop_watching(owner, cx);
         }
     }
 
-    /// The stream (yours or the one you watch) with this key.
+    /// The stream (yours or one you watch) with this key.
     fn stream_mut(&mut self, key: &str) -> Option<(&mut GoLive, bool)> {
         if let Some(stream) = self.streaming.as_mut().filter(|s| s.key == key) {
             return Some((stream, true));
         }
         self.watching
-            .as_mut()
-            .filter(|s| s.key == key)
+            .iter_mut()
+            .find(|s| s.key == key)
             .map(|s| (s, false))
     }
 
@@ -169,7 +183,7 @@ impl Session {
         if sending {
             self._stream_events = None;
         } else {
-            self._watch_events = None;
+            self._watch_events.remove(key);
         }
         let Some((stream, _)) = self.stream_mut(key) else {
             return;
@@ -196,6 +210,7 @@ impl Session {
             connection.set_video(Some(source));
         }
         stream.connection = Some(connection);
+        let key_for_task = key.to_owned();
         let key = key.to_owned();
         let task = cx.spawn(async move |this, cx| {
             while let Some(event) = events.recv().await {
@@ -210,7 +225,7 @@ impl Session {
         if sending {
             self._stream_events = Some(task);
         } else {
-            self._watch_events = Some(task);
+            self._watch_events.insert(key_for_task, task);
         }
         cx.notify();
     }
@@ -243,7 +258,8 @@ impl Session {
                 if sending {
                     self.stop_streaming(cx);
                 } else {
-                    self.stop_watching(cx);
+                    let owner = stream.owner;
+                    self.stop_watching(owner, cx);
                 }
                 false
             }
@@ -257,9 +273,10 @@ impl Session {
             release_stream(&mut stream, cx);
             self._stream_events = None;
         }
-        if let Some(mut stream) = self.watching.take_if(|s| s.key == key) {
+        if let Some(index) = self.watching.iter().position(|s| s.key == key) {
+            let mut stream = self.watching.remove(index);
             release_stream(&mut stream, cx);
-            self._watch_events = None;
+            self._watch_events.remove(key);
         }
         cx.notify();
     }

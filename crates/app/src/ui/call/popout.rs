@@ -14,8 +14,8 @@ use crate::theme::palette;
 /// Which video the window shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shown {
-    /// The stream you're watching, or your own while you're live.
-    Stream,
+    /// `owner`'s stream: one you watch, or your own while you're live.
+    Stream(Snowflake),
     /// Someone's camera, yours included.
     Camera(Snowflake),
 }
@@ -55,12 +55,17 @@ impl VideoPopout {
         let store = &session.store;
         let guild = session.voice.as_ref().and_then(|c| c.guild_id);
         match self.shown {
-            Shown::Stream => {
-                let mine = session.watching.is_none();
-                match session.watching.as_ref().or(session.streaming.as_ref()) {
+            Shown::Stream(owner) => {
+                let mine = owner == store.my_id();
+                let stream = if mine {
+                    session.streaming.as_ref()
+                } else {
+                    session.watching.iter().find(|s| s.owner == owner)
+                };
+                match stream {
                     Some(stream) if mine => ("Your stream".into(), stream.frame.clone()),
                     Some(stream) => (
-                        format!("{}'s stream", store.display_name(guild, stream.owner)),
+                        format!("{}'s stream", store.display_name(guild, owner)),
                         stream.frame.clone(),
                     ),
                     None => ("Stream ended".into(), None),
@@ -83,7 +88,7 @@ impl Render for VideoPopout {
         let (title, frame) = self.showing(cx);
         window.set_window_title(&title);
         let ended = match self.shown {
-            Shown::Stream => "The stream has ended.",
+            Shown::Stream(_) => "The stream has ended.",
             Shown::Camera(_) => "Their camera is off.",
         };
         div()

@@ -459,7 +459,7 @@ impl Session {
         }
         // Streams belong to the call being left.
         self.stop_streaming(cx);
-        self.stop_watching(cx);
+        self.stop_watching_all(cx);
         if let Some(mut previous) = self.voice.take() {
             release_video(&mut previous, cx);
         }
@@ -493,7 +493,7 @@ impl Session {
         }
         self.leave_activity(cx);
         self.stop_streaming(cx);
-        self.stop_watching(cx);
+        self.stop_watching_all(cx);
         let Some(mut call) = self.voice.take() else {
             return;
         };
@@ -580,13 +580,13 @@ impl Session {
                     call.channel_id = channel;
                     call.set_session_id(state.session_id.clone());
                     self.stop_streaming(cx);
-                    self.stop_watching(cx);
+                    self.stop_watching_all(cx);
                     return;
                 }
                 None => {
                     // Disconnected elsewhere.
                     self.stop_streaming(cx);
-                    self.stop_watching(cx);
+                    self.stop_watching_all(cx);
                     if let Some(mut call) = self.voice.take() {
                         release_video(&mut call, cx);
                     }
