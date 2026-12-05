@@ -1,7 +1,6 @@
 //! CrabCord's own palette, layered over the gpui-kit theme.
 
-use std::sync::LazyLock;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{LazyLock, PoisonError, RwLock};
 
 use crate::settings::ThemeChoice;
 
@@ -115,6 +114,13 @@ pub struct Palette {
     pub sidebar: Hsla,
     /// The chat area.
     pub chat: Hsla,
+    /// Behind the window's frame: title bar, server rail and channel list.
+    /// [`Self::rail`] but under a Nitro colour theme, which shows its
+    /// gradient there.
+    pub frame: Hsla,
+    /// Behind the chat, member list and other main panes: [`Self::chat`] but
+    /// under a Nitro colour theme.
+    pub chat_bg: Hsla,
     /// The floating user panel and other raised cards.
     pub panel: Hsla,
     /// Cards inside popouts, like pinned messages.
@@ -168,6 +174,8 @@ impl Palette {
         rail: hex(0x2c2d32),
         sidebar: hex(0x2c2d32),
         chat: hex(0x323339),
+        frame: hex(0x2c2d32),
+        chat_bg: hex(0x323339),
         panel: hex(0x36373e),
         card: hex(0x3c3d45),
         input: hex(0x393a41),
@@ -205,6 +213,8 @@ impl Palette {
         rail: hex(0x121214),
         sidebar: hex(0x121214),
         chat: hex(0x1a1a1e),
+        frame: hex(0x121214),
+        chat_bg: hex(0x1a1a1e),
         panel: hex(0x202024),
         card: hex(0x28282d),
         input: hex(0x242429),
@@ -229,6 +239,8 @@ impl Palette {
         rail: hex(0x000000),
         sidebar: hex(0x000000),
         chat: hex(0x000000),
+        frame: hex(0x000000),
+        chat_bg: hex(0x000000),
         panel: hex(0x000000),
         card: hex(0x121214),
         input: hex(0x0a0a0c),
@@ -255,6 +267,8 @@ impl Palette {
         rail: hex(0xf3f3f4),
         sidebar: hex(0xf3f3f4),
         chat: hex(0xfbfbfb),
+        frame: hex(0xf3f3f4),
+        chat_bg: hex(0xfbfbfb),
         panel: hex(0xffffff),
         card: hex(0xfbfbfb),
         input: hex(0xffffff),
@@ -330,25 +344,36 @@ pub const fn hexa(value: u32, alpha: f32) -> Hsla {
     color
 }
 
-const PALETTES: [&Palette; 4] = [
-    &Palette::DARK,
-    &Palette::LIGHT,
-    &Palette::DARKER,
-    &Palette::MIDNIGHT,
-];
+pub mod client;
 
-static CURRENT: AtomicUsize = AtomicUsize::new(0);
+static CURRENT: RwLock<(&Palette, Option<&client::Preset>)> = RwLock::new((&Palette::DARK, None));
 
-pub fn set_theme(theme: ThemeChoice) {
-    let index = match theme {
-        ThemeChoice::Dark => 0,
-        ThemeChoice::Light => 1,
-        ThemeChoice::Darker => 2,
-        ThemeChoice::Midnight => 3,
+/// Switches the palette to `theme`'s, or to a Nitro colour theme's over the
+/// light theme or Ash.
+pub fn set_theme(theme: ThemeChoice, client: Option<&'static client::Preset>) {
+    let palette: &'static Palette = match (client, theme) {
+        // Rare enough that keeping each tinted palette costs nothing.
+        (Some(preset), _) => Box::leak(Box::new(client::tint(
+            if preset.light {
+                &Palette::LIGHT
+            } else {
+                &Palette::DARK
+            },
+            preset,
+        ))),
+        (None, ThemeChoice::Dark) => &Palette::DARK,
+        (None, ThemeChoice::Light) => &Palette::LIGHT,
+        (None, ThemeChoice::Darker) => &Palette::DARKER,
+        (None, ThemeChoice::Midnight) => &Palette::MIDNIGHT,
     };
-    CURRENT.store(index, Ordering::Relaxed);
+    *CURRENT.write().unwrap_or_else(PoisonError::into_inner) = (palette, client);
 }
 
 pub fn palette() -> &'static Palette {
-    PALETTES[CURRENT.load(Ordering::Relaxed)]
+    CURRENT.read().unwrap_or_else(PoisonError::into_inner).0
+}
+
+/// The Nitro colour theme in use, if any.
+pub fn client_theme() -> Option<&'static client::Preset> {
+    CURRENT.read().unwrap_or_else(PoisonError::into_inner).1
 }

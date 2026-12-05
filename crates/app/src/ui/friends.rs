@@ -600,7 +600,7 @@ impl Render for FriendsView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(palette.chat)
+            .bg(palette.chat_bg)
             .child(header)
             .child(
                 div()

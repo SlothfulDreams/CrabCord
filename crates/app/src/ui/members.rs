@@ -415,7 +415,7 @@ impl Render for MemberListView {
             .flex_none()
             .w(MEMBER_LIST_WIDTH)
             .h_full()
-            .bg(palette.chat)
+            .bg(palette.chat_bg)
             .child(list)
     }
 }

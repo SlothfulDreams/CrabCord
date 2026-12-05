@@ -502,6 +502,9 @@ impl Store {
         if settings.locale.is_some() {
             self.settings.locale = settings.locale;
         }
+        if settings.appearance.is_some() {
+            self.settings.appearance = settings.appearance;
+        }
         self.settings.privacy.merge(settings.privacy);
     }
 

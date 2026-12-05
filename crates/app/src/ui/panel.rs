@@ -656,7 +656,7 @@ impl Render for MessagePanel {
             .h_full()
             .flex()
             .flex_col()
-            .bg(palette.chat)
+            .bg(palette.chat_bg)
             .child(
                 div()
                     .flex_none()

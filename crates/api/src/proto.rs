@@ -20,7 +20,26 @@ pub struct UserSettings {
     /// The language Discord speaks to you in: emails, Discovery and app
     /// commands.
     pub locale: Option<String>,
+    pub appearance: Option<Appearance>,
 }
+
+/// The theme your account uses, which every client follows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Appearance {
+    /// [`THEME_DARK`], [`THEME_LIGHT`], [`THEME_DARKER`] or
+    /// [`THEME_MIDNIGHT`]; 0 if unset.
+    pub theme: u32,
+    /// A Nitro colour theme drawn instead, by its preset id.
+    pub gradient_preset: Option<u32>,
+}
+
+/// Ash, in Discord's settings.
+pub const THEME_DARK: u32 = 1;
+pub const THEME_LIGHT: u32 = 2;
+/// Dark, in Discord's settings.
+pub const THEME_DARKER: u32 = 3;
+/// Onyx, in Discord's settings.
+pub const THEME_MIDNIGHT: u32 = 4;
 
 /// The Privacy & Safety choices kept in the settings protobuf. Each is
 /// None until Discord sends it, which means Discord's default.
@@ -96,6 +115,9 @@ impl UserSettings {
                                 (1, Value::Bytes(wrapper)) => wrapped_string(wrapper),
                                 _ => None,
                             });
+                }
+                (13, Value::Bytes(appearance)) => {
+                    settings.appearance = Some(decode_appearance(appearance)?);
                 }
                 (14, Value::Bytes(folders)) => settings.guild_folders = decode_folders(folders)?,
                 _ => {}
@@ -209,6 +231,27 @@ pub fn encode_privacy_update(privacy: &Privacy) -> String {
         write_bytes(8, &private, &mut settings);
     }
     base64::engine::general_purpose::STANDARD.encode(settings)
+}
+
+fn decode_appearance(bytes: &[u8]) -> Option<Appearance> {
+    let mut appearance = Appearance::default();
+    for field in Reader(bytes) {
+        let field = field?;
+        match (field.number, field.value) {
+            (1, Value::Varint(theme)) => appearance.theme = u32::try_from(theme).ok()?,
+            (3, Value::Bytes(client_theme)) => {
+                for field in Reader(client_theme) {
+                    let field = field?;
+                    if let (2, Value::Bytes(wrapper)) = (field.number, field.value) {
+                        appearance.gradient_preset =
+                            wrapped_varint(wrapper).and_then(|id| u32::try_from(id).ok());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(appearance)
 }
 
 fn decode_privacy(bytes: &[u8], privacy: &mut Privacy) -> Option<()> {
@@ -572,6 +615,33 @@ mod tests {
                     ..Default::default()
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn decodes_the_theme_and_colour_theme() {
+        let mut preset = Vec::new();
+        varint(1 << 3, &mut preset);
+        varint(8, &mut preset);
+        let mut client_theme = Vec::new();
+        bytes_field(2, &preset, &mut client_theme);
+        let mut appearance = Vec::new();
+        varint(1 << 3, &mut appearance);
+        varint(u64::from(THEME_DARKER), &mut appearance);
+        // Developer mode, which isn't read.
+        varint(2 << 3, &mut appearance);
+        varint(1, &mut appearance);
+        bytes_field(3, &client_theme, &mut appearance);
+        let mut settings = Vec::new();
+        bytes_field(13, &appearance, &mut settings);
+
+        let decoded = UserSettings::decode(&settings).unwrap();
+        assert_eq!(
+            decoded.appearance,
+            Some(Appearance {
+                theme: THEME_DARKER,
+                gradient_preset: Some(8),
+            })
         );
     }
 

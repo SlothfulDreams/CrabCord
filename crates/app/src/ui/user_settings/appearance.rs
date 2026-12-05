@@ -140,89 +140,120 @@ impl SettingsView {
 
     pub(super) fn render_appearance(&self, cx: &Context<Self>) -> AnyElement {
         let palette = palette();
-        let theme = AppSettings::get(cx).theme;
-        let option = |id: &'static str, label: &'static str, choice: ThemeChoice, swatch: Hsla| {
-            let selected = theme == choice;
-            // Discord's round theme swatches, ringed and ticked when chosen.
+        let settings = AppSettings::get(cx);
+        let (theme, client) = (settings.theme, settings.client_theme);
+        // Discord's square theme swatches, ringed and ticked when chosen.
+        let swatch = |id: ElementId, label: &'static str, selected: bool, fill: AnyElement| {
             div()
                 .id(id)
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap_2()
+                .relative()
+                .size(px(48.))
+                .rounded(px(8.))
                 .cursor_pointer()
                 .child(
                     div()
-                        .relative()
-                        .size(px(60.))
-                        .rounded_full()
-                        .bg(swatch)
+                        .size_full()
+                        .rounded(px(8.))
+                        .overflow_hidden()
                         .border_1()
                         .border_color(palette.divider)
                         .when(selected, |s| s.border_2().border_color(palette.accent))
-                        .when(selected, |s| {
-                            s.child(
-                                div()
-                                    .absolute()
-                                    .top(-px(2.))
-                                    .right(-px(2.))
-                                    .size(px(20.))
-                                    .rounded_full()
-                                    .bg(palette.accent)
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_color(white())
-                                    .child(Icon::new(IconName::Check).size_3()),
-                            )
-                        }),
+                        .child(fill),
                 )
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(if selected {
-                            palette.text
-                        } else {
-                            palette.text_muted
-                        })
-                        .child(label),
+                .when(selected, |s| {
+                    s.child(
+                        div()
+                            .absolute()
+                            .top(-px(6.))
+                            .right(-px(6.))
+                            .size(px(20.))
+                            .rounded_full()
+                            .bg(palette.accent)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_color(white())
+                            .child(Icon::new(IconName::Check).size_3()),
+                    )
+                })
+                .tooltip(move |_, cx| crate::ui::tip_view(label, cx))
+        };
+        let default = |id: &'static str, label: &'static str, choice: ThemeChoice, colour: Hsla| {
+            swatch(
+                id.into(),
+                label,
+                client.is_none() && theme == choice,
+                div().size_full().bg(colour).into_any_element(),
+            )
+            .on_click(move |_, _, cx| {
+                AppSettings::update(cx, |s| {
+                    s.theme = choice;
+                    s.client_theme = None;
+                });
+            })
+        };
+        let colour_themes = crate::theme::client::PRESETS
+            .iter()
+            .filter(|p| p.id != crate::theme::client::HIDDEN)
+            .map(|preset| {
+                let id = preset.id;
+                swatch(
+                    ElementId::Name(format!("client-theme-{id}").into()),
+                    preset.name,
+                    client == Some(id),
+                    img(crate::theme::client::swatch(preset))
+                        .size_full()
+                        .object_fit(ObjectFit::Fill)
+                        .into_any_element(),
                 )
-                .on_click(move |_, _, cx| AppSettings::update(cx, |s| s.theme = choice))
+                .on_click(move |_, _, cx| {
+                    AppSettings::update(cx, |s| s.client_theme = Some(id));
+                })
+            });
+        let label = |text: &'static str| {
+            div()
+                .pt_6()
+                .pb_3()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(palette.strong)
+                .child(text)
         };
         div()
             .flex()
             .flex_col()
-            .gap_4()
             .child(section_title("Theme"))
+            .child(label("Default Themes"))
             .child(
                 div()
                     .flex()
-                    .gap_4()
-                    .child(option(
+                    .gap_2()
+                    .child(default(
                         "theme-light",
                         "Light",
                         ThemeChoice::Light,
                         crate::theme::Palette::LIGHT.chat,
                     ))
-                    .child(option(
+                    .child(default(
                         "theme-ash",
                         "Ash",
                         ThemeChoice::Dark,
                         crate::theme::Palette::DARK.chat,
                     ))
-                    .child(option(
+                    .child(default(
                         "theme-dark",
                         "Dark",
                         ThemeChoice::Darker,
                         crate::theme::Palette::DARKER.chat,
                     ))
-                    .child(option(
+                    .child(default(
                         "theme-onyx",
                         "Onyx",
                         ThemeChoice::Midnight,
                         crate::theme::Palette::MIDNIGHT.chat,
                     )),
             )
+            .child(label("Color Themes"))
+            .child(div().flex().flex_wrap().gap_2().children(colour_themes))
             .child(self.toggle_row(
                 "member-list-default",
                 "Show member list",

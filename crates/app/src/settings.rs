@@ -23,19 +23,21 @@ pub enum ThemeChoice {
 }
 
 impl ThemeChoice {
-    /// Switches both CrabCord's palette and gpui-kit's component theme.
-    pub fn apply(self, cx: &mut App) {
-        crate::theme::set_theme(self);
-        let mode = match self {
-            Self::Dark | Self::Darker | Self::Midnight => gpui_kit::component::ThemeMode::Dark,
-            Self::Light => gpui_kit::component::ThemeMode::Light,
+    /// Switches both CrabCord's palette and gpui-kit's component theme, to
+    /// this theme or the Nitro colour theme `client`, which takes its place.
+    pub fn apply(self, client: Option<u32>, cx: &mut App) {
+        let preset = client.and_then(crate::theme::client::find);
+        crate::theme::set_theme(self, preset);
+        let light = preset.map_or(self == Self::Light, |p| p.light);
+        let mode = if light {
+            gpui_kit::component::ThemeMode::Light
+        } else {
+            gpui_kit::component::ThemeMode::Dark
         };
         gpui_kit::component::Theme::change(mode, None, cx);
-        match self {
-            Self::Dark | Self::Darker | Self::Midnight => {
-                gpui_kit::component::Theme::update(cx, discord_dark);
-            }
-            Self::Light => {
+        match light {
+            false => gpui_kit::component::Theme::update(cx, discord_dark),
+            true => {
                 // Primary buttons, switches and sliders take the accent.
                 let accent = crate::theme::palette().accent;
                 gpui_kit::component::Theme::update(cx, |theme| {
@@ -267,6 +269,11 @@ impl TtsNotifications {
 #[serde(default)]
 pub struct AppSettings {
     pub theme: ThemeChoice,
+    /// A Nitro colour theme's preset id, drawn instead of `theme`.
+    pub client_theme: Option<u32>,
+    /// The account's theme and colour theme when last seen, so a change
+    /// made in another client is followed but a choice made here is kept.
+    pub account_theme: Option<(u32, Option<u32>)>,
     pub desktop_notifications: bool,
     pub developer_mode: bool,
     pub show_member_list: bool,
@@ -415,6 +422,8 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             theme: ThemeChoice::Dark,
+            client_theme: None,
+            account_theme: None,
             desktop_notifications: true,
             developer_mode: false,
             show_member_list: true,
@@ -529,7 +538,7 @@ impl AppSettings {
         for (flag, on) in display {
             flag.store(on, Ordering::Relaxed);
         }
-        self.theme.apply(cx);
+        self.theme.apply(self.client_theme, cx);
         crate::web_font::apply(cx);
         // Everything is sized in rems, which follow the theme's font size.
         let zoom = self.zoom.clamp(0.5, 2.0);

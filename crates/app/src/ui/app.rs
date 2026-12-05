@@ -1,6 +1,8 @@
 //! The main window: the login screen until there's a session, then the
 //! workspace. Closing it into the tray keeps the session running.
 
+use std::sync::Arc;
+
 use crabcord_api::{Client, ClientProperties, Snowflake};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -24,6 +26,9 @@ pub struct CrabCordApp {
     current: Option<(Entity<Session>, Snowflake)>,
     /// Every image in the window loads through this bounded cache.
     images: Entity<super::image_cache::LruImageCache>,
+    /// A Nitro colour theme's gradient, drawn for the window's shape:
+    /// (preset id, rounded size, image).
+    gradient: Option<(u32, (i32, i32), Arc<RenderImage>)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -37,6 +42,7 @@ impl CrabCordApp {
                 cx.set_global(super::image_cache::SharedImageCache(images.clone()));
                 images
             },
+            gradient: None,
             _subscriptions: Vec::new(),
         };
         if cx.has_global::<Backgrounded>() {
@@ -379,10 +385,49 @@ impl Render for CrabCordApp {
             Screen::Login(login) => login.clone().into_any_element(),
             Screen::Main(workspace) => workspace.clone().into_any_element(),
         };
+        let gradient = crate::theme::client_theme().map(|preset| {
+            let image = {
+                let size = window.viewport_size();
+                // Redrawn only when the window's shape changes noticeably.
+                let key = (
+                    (f32::from(size.width) / 32.) as i32,
+                    (f32::from(size.height) / 32.) as i32,
+                );
+                match &self.gradient {
+                    Some((id, at, image)) if *id == preset.id && *at == key => image.clone(),
+                    _ => {
+                        let image = crate::theme::client::gradient(
+                            preset,
+                            size.width.into(),
+                            size.height.into(),
+                        );
+                        self.gradient = Some((preset.id, key, image.clone()));
+                        image
+                    }
+                }
+            };
+            (preset, image)
+        });
         image_cache(self.images.clone())
+            .relative()
             .size_full()
-            .bg(palette.rail)
+            .bg(palette.frame)
             .text_color(palette.text)
+            .when_some(gradient, |s, (preset, image)| {
+                s.child(
+                    img(image)
+                        .absolute()
+                        .inset_0()
+                        .size_full()
+                        .object_fit(ObjectFit::Fill),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .bg(crate::theme::client::frame_wash(preset)),
+                )
+            })
             .child(content)
     }
 }

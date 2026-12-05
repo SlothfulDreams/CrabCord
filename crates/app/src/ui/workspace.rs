@@ -562,8 +562,8 @@ impl Workspace {
         };
         TitleBar::new()
             .h(px(32.))
-            .bg(palette.rail)
-            .border_color(palette.rail)
+            .bg(palette.frame)
+            .border_color(palette.frame)
             .on_close_window(|_, window, cx| {
                 super::closing_main_window(cx);
                 window.remove_window();
@@ -809,7 +809,7 @@ impl Render for Workspace {
         } else {
             div()
                 .size_full()
-                .bg(palette.chat)
+                .bg(palette.chat_bg)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -1015,7 +1015,7 @@ impl Render for Workspace {
                         .flex_1()
                         .min_h_0()
                         .flex()
-                        .bg(palette.rail)
+                        .bg(palette.frame)
                         .child(
                             div()
                                 .flex_none()
@@ -1028,7 +1028,7 @@ impl Render for Workspace {
                                             .flex_none()
                                             .w(super::sidebar::SIDEBAR_WIDTH)
                                             .h_full()
-                                            .bg(palette.sidebar)
+                                            .bg(palette.frame)
                                             .border_t_1()
                                             .border_l_1()
                                             .border_color(palette.divider)

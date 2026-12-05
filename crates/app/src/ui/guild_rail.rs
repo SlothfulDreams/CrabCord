@@ -557,7 +557,7 @@ impl RailView {
             .flex_none()
             .w(px(72.))
             .h_full()
-            .bg(palette.rail)
+            .bg(palette.frame)
             .overflow_y_scroll()
             .pb_3()
             .flex()

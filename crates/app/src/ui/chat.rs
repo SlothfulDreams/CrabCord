@@ -422,7 +422,7 @@ impl Render for ChatView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(palette.chat)
+            .bg(palette.chat_bg)
             .relative()
             .children(self.expanded_video(window, cx))
             .when_some(self.media_picker.as_ref(), |s, (picker, _)| {

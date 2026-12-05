@@ -16,7 +16,7 @@ use crabcord_store::{Change, Store};
 use crabcord_voice::sounds::Sound;
 use gpui_kit::*;
 
-use crate::settings::{AppSettings, TtsNotifications};
+use crate::settings::{AppSettings, ThemeChoice, TtsNotifications};
 
 mod activity;
 mod calls;
@@ -523,7 +523,11 @@ impl Session {
             event,
             Event::Ready(_) | Event::GuildCreate(_) | Event::EmbeddedActivityUpdate(_)
         );
+        let settings = matches!(event, Event::Ready(_) | Event::UserSettingsProtoUpdate(_));
         let change = self.store.apply(event);
+        if settings {
+            self.follow_account_theme(cx);
+        }
         if activities {
             self.activity_participants_changed();
         }
@@ -548,6 +552,29 @@ impl Session {
         if let Some(guild) = previewed {
             cx.emit(SessionEvent::ShowPreview(guild));
         }
+    }
+
+    /// Takes up the theme chosen for the account in another client.
+    fn follow_account_theme(&self, cx: &mut Context<Self>) {
+        use crabcord_api::proto::{THEME_DARKER, THEME_LIGHT, THEME_MIDNIGHT};
+        let Some(appearance) = self.store.settings.appearance else {
+            return;
+        };
+        let seen = (appearance.theme, appearance.gradient_preset);
+        if AppSettings::get(cx).account_theme == Some(seen) {
+            return;
+        }
+        let theme = match appearance.theme {
+            THEME_LIGHT => ThemeChoice::Light,
+            THEME_DARKER => ThemeChoice::Darker,
+            THEME_MIDNIGHT => ThemeChoice::Midnight,
+            _ => ThemeChoice::Dark,
+        };
+        AppSettings::update(cx, |s| {
+            s.account_theme = Some(seen);
+            s.theme = theme;
+            s.client_theme = appearance.gradient_preset;
+        });
     }
 
     /// Restores what a fresh gateway session forgets: guild subscriptions
