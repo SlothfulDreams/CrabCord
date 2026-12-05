@@ -244,6 +244,21 @@ pub fn channel_menu(session: Entity<Session>) -> MenuFor {
                     session.update(cx, |s, cx| s.close_dm(channel_id, cx));
                 }));
         }
+        if channel.kind == ChannelType::GroupDm {
+            let session = session.clone();
+            menu = menu
+                .separator()
+                .item(
+                    danger_menu_item("Leave Group", None).on_click(move |_, window, cx| {
+                        super::dialogs::group_dm::open_leave(
+                            session.clone(),
+                            channel_id,
+                            window,
+                            cx,
+                        );
+                    }),
+                );
+        }
         menu
     })
 }

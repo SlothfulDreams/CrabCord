@@ -9,6 +9,8 @@ use crabcord_gateway::Event;
 use crabcord_store::Change;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, Icon, WindowExt as _};
 use gpui_kit::prelude::*;
@@ -17,6 +19,71 @@ use gpui_kit::*;
 use crate::session::{Session, SessionEvent, on_tokio};
 use crate::theme::palette;
 use crate::ui::avatar::avatar;
+
+/// Discord's "Leave 'name'" dialog for a group DM, with its choice to
+/// leave without the "left the group" message.
+pub fn open_leave(session: Entity<Session>, channel: Snowflake, window: &mut Window, cx: &mut App) {
+    let name = session
+        .read(cx)
+        .store
+        .channels
+        .get(&channel)
+        .map_or_default(|c| session.read(cx).store.private_channel_name(c));
+    let silent = std::rc::Rc::new(std::cell::Cell::new(false));
+    window.open_dialog(cx, move |dialog, _, _| {
+        let (session, silent, name) = (session.clone(), silent.clone(), name.clone());
+        dialog
+            .w(px(440.))
+            .title(format!("Leave '{name}'"))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .child(
+                        div()
+                            .child("Are you sure you want to leave ")
+                            .child(div().font_weight(FontWeight::BOLD).child(name))
+                            .child(
+                                "? You won't be able to rejoin this group unless you are re-invited.",
+                            )
+                            .flex()
+                            .flex_wrap(),
+                    )
+                    .child(
+                        Checkbox::new("leave-silently")
+                            .label("Leave without notifying other members")
+                            .checked(silent.get())
+                            .on_click({
+                                let silent = silent.clone();
+                                move |checked, window, _| {
+                                    silent.set(*checked);
+                                    window.refresh();
+                                }
+                            }),
+                    ),
+            )
+            .footer(
+                DialogFooter::new()
+                    .child(
+                        Button::new("leave-group-cancel")
+                            .ghost()
+                            .label("Cancel")
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        Button::new("leave-group")
+                            .danger()
+                            .label("Leave Group")
+                            .on_click(move |_, window, cx| {
+                                let silent = silent.get();
+                                session.update(cx, |s, cx| s.leave_group_dm(channel, silent, cx));
+                                window.close_dialog(cx);
+                            }),
+                    ),
+            )
+    });
+}
 
 /// Discord's limit on a group DM, you included.
 const GROUP_LIMIT: usize = 10;

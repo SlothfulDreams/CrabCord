@@ -202,7 +202,15 @@ impl Client {
     /// server channel the same request deletes it, so callers must only
     /// pass DMs.
     pub async fn close_dm(&self, channel: Snowflake) -> Result<()> {
-        self.send_empty(Method::DELETE, &format!("/channels/{channel}?silent=false"))
-            .await
+        self.leave_group_dm(channel, false).await
+    }
+
+    /// Leaves a group DM; `silent` posts no "left the group" message.
+    pub async fn leave_group_dm(&self, channel: Snowflake, silent: bool) -> Result<()> {
+        self.send_empty(
+            Method::DELETE,
+            &format!("/channels/{channel}?silent={silent}"),
+        )
+        .await
     }
 }

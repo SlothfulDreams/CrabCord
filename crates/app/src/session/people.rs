@@ -46,6 +46,22 @@ impl Session {
         self.fire(cx, |client| async move { client.close_dm(channel).await });
     }
 
+    /// Leaves the group DM `channel`, without telling the others if
+    /// `silent`.
+    pub fn leave_group_dm(&mut self, channel: Snowflake, silent: bool, cx: &mut Context<Self>) {
+        let is_group = self
+            .store
+            .channels
+            .get(&channel)
+            .is_some_and(|c| c.kind == crabcord_api::models::ChannelType::GroupDm);
+        if !is_group {
+            return;
+        }
+        self.fire(cx, move |client| async move {
+            client.leave_group_dm(channel, silent).await
+        });
+    }
+
     /// Accepts a message request; it becomes an ordinary DM.
     pub fn accept_message_request(&mut self, channel: Snowflake, cx: &mut Context<Self>) {
         if let Some(c) = self.store.channels.get_mut(&channel) {

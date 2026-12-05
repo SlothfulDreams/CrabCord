@@ -582,8 +582,24 @@ impl Render for SidebarView {
                 handlers.on_select.clone(),
                 {
                     let session = self.session.clone();
-                    std::rc::Rc::new(move |channel, _: &mut Window, cx: &mut App| {
-                        session.update(cx, |s, cx| s.close_dm(channel, cx));
+                    // A group's X leaves it, so Discord asks first.
+                    std::rc::Rc::new(move |channel, window: &mut Window, cx: &mut App| {
+                        let group = session
+                            .read(cx)
+                            .store
+                            .channels
+                            .get(&channel)
+                            .is_some_and(|c| c.kind == ChannelType::GroupDm);
+                        if group {
+                            crate::ui::dialogs::group_dm::open_leave(
+                                session.clone(),
+                                channel,
+                                window,
+                                cx,
+                            );
+                        } else {
+                            session.update(cx, |s, cx| s.close_dm(channel, cx));
+                        }
                     }) as SelectChannel
                 },
                 handlers.menu.clone(),
