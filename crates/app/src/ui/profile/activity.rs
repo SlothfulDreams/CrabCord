@@ -169,6 +169,7 @@ impl ProfileCard {
                                 .child(
                                     div()
                                         .truncate()
+                                        .text_sm()
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(palette.strong)
                                         .child(activity.details.clone().unwrap_or_default()),
@@ -176,7 +177,7 @@ impl ProfileCard {
                                 .child(
                                     div()
                                         .truncate()
-                                        .text_sm()
+                                        .text_xs()
                                         .text_color(palette.text)
                                         .child(activity.state.unwrap_or_default()),
                                 )

@@ -64,6 +64,7 @@ impl ProfileCard {
             .unwrap_or_default();
         let display_name = store.display_name(self.guild, self.user);
         let status = store.status(self.user);
+        let custom_status = crate::ui::members::custom_status(store, self.user);
         let friend = store
             .relationships
             .values()
@@ -82,11 +83,19 @@ impl ProfileCard {
         let badges = super::badges::badge_row(self.badges(), display_name.clone(), true);
         let mutual_guilds = self.profile.as_ref().and_then(|p| p.mutual_guilds.as_ref());
         let mutual_servers = mutual_guilds.map_or(0, Vec::len);
-        // The first mutual server's icon leads the line, as in Discord.
-        let mutual_icon = mutual_guilds
-            .and_then(|guilds| guilds.first())
-            .and_then(|g| store.guilds.get(&g.id))
-            .and_then(|g| g.properties.icon_url(32));
+        // A mutual friend's avatar leads the line, or else the first mutual
+        // server's icon, as in Discord.
+        let friend_icon = self
+            .profile
+            .as_ref()
+            .and_then(|p| p.mutual_friends.as_ref()?.first())
+            .map(|friend| friend.avatar_url(32));
+        let mutual_icon = friend_icon.clone().or_else(|| {
+            mutual_guilds
+                .and_then(|guilds| guilds.first())
+                .and_then(|g| store.guilds.get(&g.id))
+                .and_then(|g| g.properties.icon_url(32))
+        });
         let mutual_friends = self
             .profile
             .as_ref()
@@ -166,6 +175,18 @@ impl ProfileCard {
         let user_id = self.user;
         let session = self.session.clone();
         let spotify = self.spotify_card(&palette, cx);
+        // Beside a DM a frame takes the panel's padding, so the card
+        // narrows until the frame's overhang fits.
+        let card_width = match (&self.frame, panel) {
+            (_, false) => POPOUT_WIDTH,
+            (Some(frame), true) => {
+                (super::PANEL_WIDTH - 4.)
+                    / (1. + 2. * frame.overflow_horizontal / frame.inner_width)
+            }
+            (None, true) => super::PANEL_WIDTH - 16.,
+        };
+        let effect = self.render_effect(card_width);
+        let frame = self.render_frame(card_width);
 
         let card = div()
             .id("profile-popout")
@@ -190,6 +211,7 @@ impl ProfileCard {
             .child(
                 div()
                     .relative()
+                    .flex_none()
                     .h(px(140.))
                     .child(
                         div()
@@ -224,6 +246,34 @@ impl ProfileCard {
                             ))
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(ProfileEvent::OpenFull))),
                     )
+                    // Discord's status bubble, beside the avatar over the
+                    // banner's edge.
+                    .when_some(custom_status, |s, status| {
+                        s.child(
+                            div()
+                                .absolute()
+                                .top(px(BANNER_HEIGHT - 4.))
+                                .left(px(104.))
+                                .right_2()
+                                .flex()
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .px_2()
+                                        .py_1()
+                                        .rounded(px(12.))
+                                        .bg(palette.input)
+                                        .border_1()
+                                        .border_color(palette.chip.opacity(0.5))
+                                        .shadow_md()
+                                        .text_size(px(13.))
+                                        .line_height(px(18.))
+                                        .text_color(palette.text)
+                                        .truncate()
+                                        .child(status),
+                                ),
+                        )
+                    })
                     .child(
                         div()
                             .absolute()
@@ -272,6 +322,10 @@ impl ProfileCard {
             )
             .child(
                 div()
+                    .id("popout-body")
+                    // Beside a DM the card is the column's height: what
+                    // doesn't fit scrolls under the banner.
+                    .when(panel, |s| s.flex_shrink(1.).min_h_0().overflow_y_scroll())
                     .pt_1()
                     .pl_4()
                     .pr_2()
@@ -324,10 +378,14 @@ impl ProfileCard {
                                 .text_sm()
                                 .line_height(px(18.))
                                 .text_color(palette.text_subtle)
-                                .children(
-                                    mutual_icon
-                                        .map(|url| img(url).size_4().rounded(px(4.)).flex_none()),
-                                )
+                                .children(mutual_icon.map(|url| {
+                                    // Friends are round, servers rounded squares.
+                                    img(url)
+                                        .size_4()
+                                        .flex_none()
+                                        .when(friend_icon.is_some(), |s| s.rounded_full())
+                                        .when(friend_icon.is_none(), |s| s.rounded(px(4.)))
+                                }))
                                 .child(mutuals.join(" • ")),
                         )
                     })
@@ -383,16 +441,41 @@ impl ProfileCard {
                     ),
                 )
             });
+        let card = card.children(effect);
+        // The frame's back pictures go under the card, the front ones over
+        // it.
+        let (room, back, front) = frame
+            .map_or((None, Vec::new(), Vec::new()), |(room, back, front)| {
+                (Some(room), back, front)
+            });
+        let framed = div()
+            .relative()
+            .map(|s| {
+                if panel {
+                    s.size_full()
+                } else {
+                    s.w(px(POPOUT_WIDTH))
+                }
+            })
+            .children(back)
+            .child(card)
+            .children(front);
         // Beside a DM it's a card in the column, as in Discord.
         if panel {
             div()
                 .size_full()
-                .p_2()
                 .bg(crate::theme::palette().panel)
-                .child(card)
+                .map(|s| match room {
+                    Some(room) => s
+                        .pt(room.top)
+                        .pb(room.bottom)
+                        .px(px((super::PANEL_WIDTH - card_width) / 2.)),
+                    None => s.p_2(),
+                })
+                .child(framed)
                 .into_any_element()
         } else {
-            card.into_any_element()
+            framed.into_any_element()
         }
     }
 }

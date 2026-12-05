@@ -926,6 +926,8 @@ pub fn render_dm_sidebar(
             recipient.and_then(|u| super::members::activity_text(store, u.id))
         };
         let tags = recipient.map_or_default(|u| (super::guild_tag(u), super::author_tag(u)));
+        let nameplate = recipient.and_then(|u| super::nameplate(u, is_selected, px(42.)));
+        let decoration = recipient.and_then(|u| u.avatar_decoration_data.as_ref());
         let on_select = on_select.clone();
         let on_close = on_close.clone();
         let group = SharedString::from(format!("dm-{id}"));
@@ -951,7 +953,18 @@ pub fn render_dm_sidebar(
             .when(!is_selected, |s| {
                 s.hover(|s| s.bg(palette.hover).text_color(palette.text))
             })
-            .child(avatar(url, px(32.), status))
+            .children(nameplate)
+            .child(super::avatar::decorated_avatar(
+                url,
+                px(32.),
+                status,
+                if is_selected {
+                    palette.selected
+                } else {
+                    palette.sidebar
+                },
+                decoration,
+            ))
             .child(
                 div()
                     .flex_1()

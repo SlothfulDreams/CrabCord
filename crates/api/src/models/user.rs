@@ -18,6 +18,36 @@ pub struct User {
     pub system: bool,
     pub public_flags: u64,
     pub primary_guild: Option<PrimaryGuild>,
+    pub collectibles: Option<UserCollectibles>,
+}
+
+/// Collectibles shown wherever the user is listed.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UserCollectibles {
+    pub nameplate: Option<Nameplate>,
+}
+
+/// The picture behind the user's name in DM and member lists.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Nameplate {
+    /// A folder of the CDN's assets, such as
+    /// `nameplates/nameplates_v2/starfall_tides/`.
+    pub asset: String,
+    pub sku_id: Option<Snowflake>,
+    pub label: Option<String>,
+    pub palette: Option<String>,
+}
+
+impl Nameplate {
+    /// Its still picture; Discord plays the video only on hover.
+    pub fn static_url(&self) -> String {
+        format!(
+            "https://cdn.discordapp.com/assets/collectibles/{}static.png",
+            self.asset
+        )
+    }
 }
 
 impl User {
@@ -164,6 +194,14 @@ pub struct ProfileMetadata {
 }
 
 impl ProfileMetadata {
+    /// The SKU of the profile frame the user has on, if any.
+    pub fn profile_frame_sku(&self) -> Option<Snowflake> {
+        self.collectibles
+            .iter()
+            .find(|c| c.kind == 3 || c.kind == "profile_frame")
+            .map(|c| c.sku_id)
+    }
+
     /// The SKU of the profile effect the user has on, if any.
     pub fn profile_effect_sku(&self) -> Option<Snowflake> {
         self.collectibles
@@ -217,6 +255,10 @@ pub struct EffectLayer {
     pub z_index: i32,
     /// How long it rests between plays, in milliseconds.
     pub loop_delay: u32,
+    /// Whether it plays again; an opening layer plays once. Missing means
+    /// it loops.
+    #[serde(rename = "loop")]
+    pub looping: Option<bool>,
     /// Pictures to pick from instead of `src`, for variety.
     pub randomized_sources: Vec<EffectSource>,
 }
@@ -232,6 +274,50 @@ pub struct EffectPosition {
 #[serde(default)]
 pub struct EffectSource {
     pub src: String,
+}
+
+/// A profile frame: pictures around the profile card, measured against a
+/// card `inner_width` wide that they overhang by the `overflow_*` amounts.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProfileFrame {
+    pub sku_id: Snowflake,
+    pub label: Option<String>,
+    pub layers: Vec<FrameLayer>,
+    pub inner_width: f32,
+    pub overflow_top: f32,
+    pub overflow_bottom: f32,
+    pub overflow_horizontal: f32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FrameLayer {
+    pub id: Snowflake,
+    /// "front" over the card or "back" behind it.
+    pub order: String,
+    /// "top" or "bottom": the card edge it's fixed to.
+    pub anchor: String,
+}
+
+impl ProfileFrame {
+    /// The layer's still picture.
+    pub fn layer_url(&self, layer: &FrameLayer) -> String {
+        format!(
+            "https://cdn.discordapp.com/media/v1/collectibles-shop/{}/{}/static",
+            self.sku_id, layer.id
+        )
+    }
+}
+
+/// The profile frame among a collectibles product's items.
+pub fn profile_frame_in(product: &serde_json::Value) -> Option<ProfileFrame> {
+    product["items"]
+        .as_array()?
+        .iter()
+        .find(|item| item["layers"].is_array() && item["inner_width"].is_number())
+        .and_then(|item| ProfileFrame::deserialize(item).ok())
+        .filter(|frame| frame.inner_width > 0.)
 }
 
 /// The profile effect among a collectibles product's items.
@@ -315,12 +401,36 @@ mod effect_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::CurrentUser;
+    use super::{CurrentUser, profile_frame_in};
 
     #[test]
     fn texted_codes_are_one_of_the_two_factor_methods() {
         let parse = |json: &str| serde_json::from_str::<CurrentUser>(json).unwrap();
         assert!(parse(r#"{"id": "1", "username": "a", "authenticator_types": [2, 3]}"#).sms_mfa());
         assert!(!parse(r#"{"id": "1", "username": "a"}"#).sms_mfa());
+    }
+
+    #[test]
+    fn reads_a_profile_frames_layers_and_overhang() {
+        let product = serde_json::json!({ "items": [{
+            "type": 3,
+            "sku_id": "7",
+            "layers": [
+                { "id": "8", "type": "staple", "order": "front", "anchor": "top" },
+                { "id": "9", "type": "staple", "order": "back", "anchor": "bottom" }
+            ],
+            "inner_width": 1200,
+            "overflow_top": 301,
+            "overflow_bottom": 147,
+            "overflow_horizontal": 54
+        }]});
+        let frame = profile_frame_in(&product).unwrap();
+        assert_eq!(frame.layers.len(), 2);
+        assert_eq!(frame.overflow_top, 301.);
+        assert_eq!(
+            frame.layer_url(&frame.layers[0]),
+            "https://cdn.discordapp.com/media/v1/collectibles-shop/7/8/static"
+        );
+        assert!(profile_frame_in(&serde_json::json!({ "items": [{ "effects": [] }] })).is_none());
     }
 }

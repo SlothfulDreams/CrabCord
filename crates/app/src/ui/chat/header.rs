@@ -141,6 +141,23 @@ impl ChatView {
                         )
                     }),
             )
+            // A DM shows the other person's custom status after their name.
+            .when_some(
+                dm_recipient
+                    .filter(|_| !in_call)
+                    .and_then(|user| crate::ui::members::custom_status(store, user)),
+                |s, status| {
+                    s.child(
+                        div()
+                            .ml_2()
+                            .min_w_0()
+                            .truncate()
+                            .text_sm()
+                            .text_color(palette.text_muted)
+                            .child(status),
+                    )
+                },
+            )
             .when(in_call, |s| {
                 s.child(
                     div()

@@ -38,6 +38,30 @@ use crate::theme::palette;
 pub use app::{apply_font_fallbacks, closing_main_window, open_main_window};
 
 /// A tooltip builder for `.tooltip()`, naming an icon-only button.
+/// The user's nameplate behind a list row: its picture at the row's
+/// height on the right, faded as Discord fades it (less on the selected
+/// row). The row must be `relative` and `height` tall.
+pub fn nameplate(user: &crabcord_api::models::User, selected: bool, height: Pixels) -> Option<Div> {
+    let plate = user.collectibles.as_ref()?.nameplate.as_ref()?;
+    Some(
+        div()
+            .absolute()
+            .inset_0()
+            .rounded(px(8.))
+            .overflow_hidden()
+            .flex()
+            .justify_end()
+            // Nameplates are 448 by 84, drawn at the row's height.
+            .child(
+                img(plate.static_url())
+                    .flex_none()
+                    .h(height)
+                    .w(height * (448. / 84.))
+                    .opacity(if selected { 0.9 } else { 0.6 }),
+            ),
+    )
+}
+
 pub fn tip(text: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     move |_, cx| tip_view(text, cx)
 }

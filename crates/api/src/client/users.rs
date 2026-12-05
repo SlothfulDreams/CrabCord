@@ -36,6 +36,12 @@ impl Client {
         Ok(profile_effect_in(&product))
     }
 
+    /// How the profile frame sold as `sku` is drawn.
+    pub async fn profile_frame(&self, sku: Snowflake) -> Result<Option<ProfileFrame>> {
+        let product: serde_json::Value = self.get(&format!("/collectibles-products/{sku}")).await?;
+        Ok(profile_frame_in(&product))
+    }
+
     pub async fn user_profile(
         &self,
         user: Snowflake,

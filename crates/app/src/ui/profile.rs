@@ -62,6 +62,8 @@ pub struct ProfileCard {
     profile: Option<UserProfile>,
     /// The profile effect drawn over the card, once loaded.
     effect: Option<crabcord_api::models::ProfileEffect>,
+    /// The profile frame drawn around the card, once loaded.
+    frame: Option<crabcord_api::models::ProfileFrame>,
     _effect: Option<Task<()>>,
     /// Your note on the user, once it has loaded.
     note: Option<Entity<InputState>>,
@@ -164,6 +166,7 @@ impl ProfileCard {
             guild,
             profile: cached,
             effect: None,
+            frame: None,
             _effect: None,
             note: None,
             _note_events: None,
@@ -185,21 +188,36 @@ impl ProfileCard {
         this
     }
 
-    /// Fetches how the user's profile effect is drawn, if they have one.
+    /// Fetches how the user's profile effect and frame are drawn, if they
+    /// have them on.
     fn load_effect(&mut self, cx: &mut Context<Self>) {
-        let Some(sku) = self
-            .profile
-            .as_ref()
-            .and_then(|p| p.user_profile.as_ref()?.profile_effect_sku())
-        else {
+        let meta = self.profile.as_ref().and_then(|p| p.user_profile.as_ref());
+        let (effect, frame) = (
+            meta.and_then(|m| m.profile_effect_sku()),
+            meta.and_then(|m| m.profile_frame_sku()),
+        );
+        if effect.is_none() && frame.is_none() {
             return;
-        };
+        }
         let client = self.session.read(cx).client.clone();
         self._effect = Some(cx.spawn(async move |this, cx| {
-            match on_tokio(async move { client.profile_effect(sku).await }).await {
-                Ok(effect) => {
+            let fetched = on_tokio(async move {
+                let effect = match effect {
+                    Some(sku) => client.profile_effect(sku).await?,
+                    None => None,
+                };
+                let frame = match frame {
+                    Some(sku) => client.profile_frame(sku).await?,
+                    None => None,
+                };
+                Ok::<_, crabcord_api::Error>((effect, frame))
+            })
+            .await;
+            match fetched {
+                Ok((effect, frame)) => {
                     this.update(cx, |this, cx| {
                         this.effect = effect;
+                        this.frame = frame;
                         cx.notify();
                     })
                     .ok();
@@ -209,11 +227,11 @@ impl ProfileCard {
         }));
     }
 
-    /// The profile effect's layers, scaled to the card.
-    fn render_effect(&self) -> Option<AnyElement> {
+    /// The profile effect's layers, scaled to a card `width` wide.
+    fn render_effect(&self, width: f32) -> Option<AnyElement> {
         let effect = self.effect.as_ref()?;
         let widest = effect.effects.iter().map(|l| l.width).max()?;
-        let scale = CARD_WIDTH / widest.max(1) as f32;
+        let scale = width / widest.max(1) as f32;
         let mut layers: Vec<_> = effect.effects.iter().collect();
         layers.sort_by_key(|l| l.z_index);
         Some(
@@ -233,7 +251,13 @@ impl ProfileCard {
                     };
                     let (width, height) = (layer.width as f32 * scale, layer.height as f32 * scale);
                     let size = (width.round() as u32, height.round() as u32);
-                    super::media::apng(src, size, layer.loop_delay)
+                    // An opening layer plays once: its rest outlasts any visit.
+                    let rest = if layer.looping.unwrap_or(true) {
+                        layer.loop_delay
+                    } else {
+                        u32::MAX
+                    };
+                    super::media::apng(src, size, rest)
                         .absolute()
                         .left(px(layer.position.x as f32 * scale))
                         .top(px(layer.position.y as f32 * scale))
@@ -242,6 +266,43 @@ impl ProfileCard {
                 }))
                 .into_any_element(),
         )
+    }
+
+    /// The profile frame around a card `width` wide: the space it needs
+    /// past each edge (top, sides, bottom), the layers behind the card and
+    /// those in front, positioned from the card's corner.
+    fn render_frame(
+        &self,
+        width: f32,
+    ) -> Option<(Edges<Pixels>, Vec<AnyElement>, Vec<AnyElement>)> {
+        let frame = self.frame.as_ref()?;
+        let scale = width / frame.inner_width;
+        let side = frame.overflow_horizontal * scale;
+        let room = Edges {
+            top: px(frame.overflow_top * scale),
+            right: px(side),
+            bottom: px(frame.overflow_bottom * scale),
+            left: px(side),
+        };
+        let (mut back, mut front) = (Vec::new(), Vec::new());
+        for layer in &frame.layers {
+            // Only the width is given: the picture keeps its proportions.
+            let picture = img(frame.layer_url(layer))
+                .absolute()
+                .left(-room.left)
+                .w(px(width + 2. * side));
+            let picture = if layer.anchor == "bottom" {
+                picture.bottom(-room.bottom)
+            } else {
+                picture.top(-room.top)
+            };
+            if layer.order == "back" {
+                back.push(picture.into_any_element());
+            } else {
+                front.push(picture.into_any_element());
+            }
+        }
+        Some((room, back, front))
     }
 
     /// The note field, made once the note has loaded. It saves when you
@@ -523,7 +584,7 @@ impl Render for ProfileCard {
                 .collect()
         });
 
-        let effect = self.render_effect();
+        let effect = self.render_effect(CARD_WIDTH);
         let label = |text: &'static str| {
             div()
                 .text_xs()

@@ -17,20 +17,27 @@ use crate::theme::{hex, palette};
 
 pub type OnUser = Rc<dyn Fn(Snowflake, &mut Window, &mut App)>;
 
-/// A one-line summary of what the user is doing.
-pub fn activity_text(store: &Store, user: Snowflake) -> Option<String> {
-    let presence = store.presences.get(&user)?;
-    let custom = presence
+/// The user's custom status text, on one line as Discord shows it even
+/// when it has several.
+pub fn custom_status(store: &Store, user: Snowflake) -> Option<String> {
+    store
+        .presences
+        .get(&user)?
         .activities
         .iter()
         .find(|a| a.kind == ActivityType::Custom)
         .and_then(|a| a.state.as_deref())
-        // Shown on one line, like Discord, even when it has several.
-        .map(|state| state.split_whitespace().collect::<Vec<_>>().join(" "));
-    if custom.is_some() {
-        return custom;
+        .map(|state| state.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// A one-line summary of what the user is doing.
+pub fn activity_text(store: &Store, user: Snowflake) -> Option<String> {
+    if let Some(custom) = custom_status(store, user) {
+        return Some(custom);
     }
-    presence
+    store
+        .presences
+        .get(&user)?
         .activities
         .iter()
         .find(|a| a.kind != ActivityType::Custom)
@@ -136,8 +143,14 @@ fn member_row(
         .items_center()
         .gap_3()
         .cursor_pointer()
+        .relative()
         .when(offline, |s| s.opacity(0.3))
         .hover(|s| s.bg(palette.hover).opacity(1.))
+        .children(
+            store
+                .user(user)
+                .and_then(|u| super::nameplate(u, false, px(ROW_HEIGHT))),
+        )
         .child(decorated_avatar(
             url,
             px(32.),
