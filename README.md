@@ -15,8 +15,11 @@ in yet; they're where the project is headed.
   unread and mention counts.
 - Discord's markdown, embeds, invites, polls, stickers, custom and animated
   emoji, reactions and super reactions, and who reacted.
+- Emoji drawn as Twemoji, as in Discord, and Frequently Used shared with
+  your other Discord clients.
 - Reply, edit, delete, pin, forward and save messages; start a thread or a
-  forum post from one.
+  forum post from one, or a thread from the message box. Schedule a message
+  to send later.
 - Upload files by picking, dropping or pasting them, with alt text for
   pictures. Record and play voice messages.
 - Videos (H.264, HEVC, VP8, VP9, AV1) and audio files play in chat, with
@@ -30,7 +33,7 @@ in yet; they're where the project is headed.
 - Compact mode, font size, zoom, a 24-hour clock, and switches for embeds,
   inline media, animated emoji and reduced motion.
 - A quick switcher and keyboard shortcuts for moving between channels and
-  servers.
+  servers, listed in Discord's Keyboard Combos (Ctrl + /).
 
 ### Voice, video and streaming
 
@@ -47,19 +50,26 @@ in yet; they're where the project is headed.
 - Optional GPU video encoding (VAAPI, NVENC, Quick Sync, VideoToolbox, AMF,
   Media Foundation) through FFmpeg.
 - Stage channels, the soundboard, and activities.
+- A bar offering to rejoin the voice channel you were in when you last
+  left.
 - Server mute, deafen, move and disconnect, for those allowed to.
 
 ### Servers
 
 - Create a server, look up invites, and browse Server Discovery with a
   preview before joining.
+- Invite friends from a list of the people you talk to, or copy the link.
+- Server banners, badges, the event under way, the Boost Goal bar and the
+  Server Boosts page above the channels.
+- Server tags: see a tag's server, adopt it, or join it.
 - Drag servers, folders, channels and categories to reorder them.
 - Notification settings per server and channel; hide muted channels.
 - Nicknames and per-server profiles.
 - Events, Channels & Roles, Browse Channels and the Server Guide.
 - Server Settings: roles, channel permissions, emoji, stickers, the
   soundboard, members, invites, bans, the audit log, AutoMod, webhooks and
-  integrations, scheduled events, the welcome screen, onboarding and safety.
+  integrations, scheduled events, the welcome screen, onboarding, safety,
+  the server tag, the server template, Community Overview and Insights.
 - The App Directory: add apps to a server or to your account.
 - Publish announcements and follow announcement channels.
 
@@ -67,7 +77,10 @@ in yet; they're where the project is headed.
 
 - Friends list with Active Now, friend nicknames, notes and message
   requests.
-- Profiles with banners, avatar decorations and profile effects.
+- Profiles with banners, profile themes, avatar decorations and profile
+  effects, and badges with their tiers and progress.
+- What friends play on Spotify, with Play on Spotify and Listen Along.
+- Start a group DM from a DM, or add friends to one.
 - Edit your own: display name, avatar, banner, bio and pronouns.
 - Block, report users and messages, and moderate from the user menu.
 
@@ -79,7 +92,10 @@ in yet; they're where the project is headed.
   and SMS for two-factor sign-in.
 - Devices, Authorized Apps, Connections, Privacy & Safety and Activity
   Privacy.
-- Light and dark themes, streamer mode, and keybinds you can change.
+- Discord's Light, Ash, Dark and Onyx themes and its Nitro colour themes,
+  following the theme your account uses; streamer mode, and keybinds you
+  can change.
+- Nitro, the Shop and Quests, with the quests on offer and their rewards.
 
 ### Desktop
 
@@ -152,3 +168,6 @@ MIT — see [LICENSE](LICENSE). CrabCord is not affiliated with or endorsed by
 Discord Inc. Release builds include FFmpeg under the LGPL — see
 [packaging/NOTICE](packaging/NOTICE). The bundled symbols font is a subset of Noto fonts under the SIL
 Open Font License — see [crates/app/fonts/OFL.txt](crates/app/fonts/OFL.txt).
+Emoji are [Twemoji](https://github.com/jdecked/twemoji) (CC-BY 4.0), as a
+font built by [twemoji-colr-font](https://github.com/Nerixyz/twemoji-colr-font)
+and downloaded the first time CrabCord starts.
