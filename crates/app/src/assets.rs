@@ -13,6 +13,8 @@ gpui_kit::assets::icon_assets!(
         Infinity,
         ArrowUp,
         ArrowDown,
+        ArrowDownUp,
+        ChevronUp,
         FileUp,
         Gift,
         CircleCheck,
