@@ -11,6 +11,7 @@ mod forum;
 mod friends;
 mod guild_rail;
 pub mod guild_tag;
+mod highlight;
 mod home_pages;
 pub(crate) mod image_cache;
 mod links;

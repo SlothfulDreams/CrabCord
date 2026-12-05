@@ -244,17 +244,23 @@ fn render_block(
                 ),
             )
             .into_any_element(),
-        Block::CodeBlock { code, .. } => div()
-            .w_full()
-            .p_2()
-            .rounded_md()
-            .bg(palette.rail)
-            .border_1()
-            .border_color(palette.divider)
-            .font_family(app.theme().mono_font_family.clone())
-            .text_sm()
-            .child(code.clone())
-            .into_any_element(),
+        Block::CodeBlock { code, language } => {
+            let colors = crate::theme::code_colors();
+            let highlights =
+                super::highlight::highlights(language.as_deref().unwrap_or_default(), code, colors);
+            div()
+                .w_full()
+                .p_2()
+                .rounded_md()
+                .bg(palette.rail)
+                .border_1()
+                .border_color(palette.divider)
+                .font_family(app.theme().mono_font_family.clone())
+                .text_sm()
+                .text_color(colors.text)
+                .child(StyledText::new(code.clone()).with_highlights(highlights))
+                .into_any_element()
+        }
         Block::List {
             ordered,
             start,

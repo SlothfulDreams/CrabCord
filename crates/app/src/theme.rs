@@ -345,8 +345,12 @@ pub const fn hexa(value: u32, alpha: f32) -> Hsla {
 }
 
 pub mod client;
+mod code;
+
+pub use code::CodeColors;
 
 static CURRENT: RwLock<(&Palette, Option<&client::Preset>)> = RwLock::new((&Palette::DARK, None));
+static CODE: RwLock<&CodeColors> = RwLock::new(&CodeColors::DARK);
 
 /// Switches the palette to `theme`'s, or to a Nitro colour theme's over the
 /// light theme or Ash.
@@ -367,6 +371,20 @@ pub fn set_theme(theme: ThemeChoice, client: Option<&'static client::Preset>) {
         (None, ThemeChoice::Midnight) => &Palette::MIDNIGHT,
     };
     *CURRENT.write().unwrap_or_else(PoisonError::into_inner) = (palette, client);
+    // A colour theme keeps the code colours of the theme it's drawn over.
+    let code = match (client, theme) {
+        (Some(preset), _) if preset.light => &CodeColors::LIGHT,
+        (Some(_), _) | (None, ThemeChoice::Dark) => &CodeColors::DARK,
+        (None, ThemeChoice::Light) => &CodeColors::LIGHT,
+        (None, ThemeChoice::Darker) => &CodeColors::DARKER,
+        (None, ThemeChoice::Midnight) => &CodeColors::MIDNIGHT,
+    };
+    *CODE.write().unwrap_or_else(PoisonError::into_inner) = code;
+}
+
+/// The current theme's code block colours.
+pub fn code_colors() -> &'static CodeColors {
+    *CODE.read().unwrap_or_else(PoisonError::into_inner)
 }
 
 pub fn palette() -> &'static Palette {
