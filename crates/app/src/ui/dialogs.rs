@@ -8,6 +8,7 @@ mod channel_permissions;
 pub mod community;
 pub mod discovery;
 pub mod events;
+pub mod invite;
 pub mod moderation;
 pub mod notifications;
 pub mod report;

@@ -458,8 +458,8 @@ impl Render for SidebarView {
                     },
                     on_invite: super::menus::invite_channel(store, guild).map(|channel| {
                         let session = self.session.clone();
-                        std::rc::Rc::new(move |_: &mut Window, cx: &mut App| {
-                            session.update(cx, |s, cx| s.invite_people(channel, cx));
+                        std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
+                            super::dialogs::invite::open(session.clone(), channel, window, cx);
                         }) as OnClick
                     }),
                     arrange: store

@@ -12,7 +12,6 @@ use super::{
     InvitePreview, ModerationAction, NotificationChange, OPT_IN_CHANNELS_ON, OPT_IN_ENABLED,
     Session, SessionEvent, on_tokio,
 };
-use crate::settings::AppSettings;
 
 impl Session {
     /// What [`Self::fetch_invite`] has found out about an invite so far.
@@ -358,29 +357,6 @@ impl Session {
                         cx.emit(SessionEvent::Notice("Invite sent".into()));
                     });
                 });
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    /// Creates a week-long invite to `channel` and copies its link.
-    pub fn invite_people(&mut self, channel: Snowflake, cx: &mut Context<Self>) {
-        let client = self.client.clone();
-        cx.spawn(async move |this, cx| {
-            let invite = on_tokio(async move { client.create_invite(channel).await }).await;
-            this.update(cx, |_, cx| match invite {
-                Ok(invite) => {
-                    let link = format!("https://discord.gg/{}", invite.code);
-                    cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
-                    let notice = if AppSettings::get(cx).hide_invite_links() {
-                        "Invite link copied".to_owned()
-                    } else {
-                        format!("Invite link copied: {link}")
-                    };
-                    cx.emit(SessionEvent::Notice(notice.into()));
-                }
-                Err(err) => cx.emit(SessionEvent::Error(err.to_string().into())),
             })
             .ok();
         })

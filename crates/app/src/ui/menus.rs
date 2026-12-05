@@ -179,11 +179,11 @@ pub fn channel_menu(session: Entity<Session>) -> MenuFor {
         let permissions = store.permissions_in(channel_id);
         if guild.is_some() && permissions.contains(Permissions::CREATE_INSTANT_INVITE) {
             let session = session.clone();
-            menu = menu
-                .separator()
-                .item(menu_item("Invite People").on_click(move |_, _, cx| {
-                    session.update(cx, |s, cx| s.invite_people(channel_id, cx));
-                }));
+            menu =
+                menu.separator()
+                    .item(menu_item("Invite People").on_click(move |_, window, cx| {
+                        super::dialogs::invite::open(session.clone(), channel_id, window, cx);
+                    }));
         }
         if channel.kind == ChannelType::GuildAnnouncement {
             let session = session.clone();
@@ -291,15 +291,20 @@ fn thread_items(
 /// Where a server's invites go: the first channel you can invite people
 /// into, if any.
 pub fn invite_channel(store: &crabcord_store::Store, guild: Snowflake) -> Option<Snowflake> {
-    store
-        .channel_groups(guild)
-        .iter()
-        .flat_map(|group| group.channels.iter())
-        .find(|c| {
-            store
-                .permissions_in(c.id)
-                .contains(Permissions::CREATE_INSTANT_INVITE)
-        })
+    let groups = store.channel_groups(guild);
+    let mut channels = groups.iter().flat_map(|group| group.channels.iter());
+    let permitted = channels.clone().find(|c| {
+        store
+            .permissions_in(c.id)
+            .contains(Permissions::CREATE_INSTANT_INVITE)
+    });
+    // Anyone can hand out a server's vanity link.
+    let vanity = store
+        .guilds
+        .get(&guild)
+        .is_some_and(|g| g.properties.vanity_url_code.is_some());
+    permitted
+        .or_else(|| vanity.then(|| channels.next()).flatten())
         .map(|c| c.id)
 }
 
@@ -330,15 +335,18 @@ pub fn guild_header_menu(session: Entity<Session>) -> MenuFor {
             }
         };
 
-        let mut menu = menu;
-        if let Some(channel) = invite_channel(store, guild_id) {
-            let session = session.clone();
-            menu = menu.item(
-                icon_menu_item("Invite to Server", IconName::UserPlus).on_click(move |_, _, cx| {
-                    session.update(cx, |s, cx| s.invite_people(channel, cx));
-                }),
-            );
-        }
+        let invite = invite_channel(store, guild_id);
+        let invite_session = session.clone();
+        let mut menu = menu.item(
+            icon_menu_item("Invite to Server", IconName::UserPlus).on_click(
+                move |_, window, cx| match invite {
+                    Some(channel) => {
+                        super::dialogs::invite::open(invite_session.clone(), channel, window, cx);
+                    }
+                    None => super::dialogs::invite::open_denied(window, cx),
+                },
+            ),
+        );
         let apps = session.clone();
         menu = menu
             .item(
@@ -531,11 +539,11 @@ pub fn guild_menu(session: Entity<Session>) -> MenuFor {
         }
         if let Some(channel) = invite_channel(store, guild_id) {
             let session = session.clone();
-            menu = menu
-                .separator()
-                .item(menu_item("Invite People").on_click(move |_, _, cx| {
-                    session.update(cx, |s, cx| s.invite_people(channel, cx));
-                }));
+            menu =
+                menu.separator()
+                    .item(menu_item("Invite People").on_click(move |_, window, cx| {
+                        super::dialogs::invite::open(session.clone(), channel, window, cx);
+                    }));
         }
         if permissions.intersects(
             Permissions::MANAGE_GUILD
