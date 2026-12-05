@@ -21,9 +21,9 @@ use crate::theme::palette;
 
 mod popout;
 
-/// Discord's controls under the call: microphone, camera, screen and
-/// leaving.
-fn controls(session: &Entity<Session>, cx: &App) -> AnyElement {
+/// Discord's controls under a call: the microphone and camera, each with
+/// its menu; screen sharing, activities and the soundboard; then leaving.
+fn controls(session: &Entity<Session>, channel: Snowflake, cx: &App) -> AnyElement {
     let palette = palette();
     let state = session.read(cx);
     let (muted, video, live) = (
@@ -34,75 +34,111 @@ fn controls(session: &Entity<Session>, cx: &App) -> AnyElement {
             .is_some_and(|c| c.video_source.is_some()),
         state.streaming.is_some(),
     );
-    let button = |id: &'static str, icon: IconName, off: bool| {
+    let permissions = state.store.permissions_in(channel);
+    // Discord's button sections: a faint fill and border, 12px corners.
+    let section = || {
+        div()
+            .p_1()
+            .flex()
+            .items_center()
+            .gap_1()
+            .rounded(px(12.))
+            .bg(white().opacity(0.05))
+            .border_1()
+            .border_color(white().opacity(0.08))
+    };
+    let button = |id: &'static str, icon: IconName, color: Hsla| {
         div()
             .id(id)
-            .h_12()
-            .w(px(56.))
-            .rounded(px(12.))
-            .bg(if off {
-                palette.danger.opacity(0.2)
-            } else {
-                palette.input
-            })
-            .text_color(if off { palette.danger } else { white() })
-            .hover(|s| s.bg(palette.card))
-            .cursor_pointer()
+            .size_12()
+            .rounded(px(8.))
             .flex()
             .items_center()
             .justify_center()
+            .cursor_pointer()
+            .text_color(color)
+            .hover(|s| s.bg(white().opacity(0.08)))
             .child(Icon::new(icon).size_6())
+    };
+    // The kit's menu buttons, centred in a button's square.
+    let slot = |element: AnyElement| {
+        div()
+            .size_12()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(element)
     };
     let (mic, camera, leave) = (session.clone(), session.clone(), session.clone());
     div()
-        .w_full()
-        .pt_2()
         .flex()
-        .justify_center()
-        .gap_2()
+        .items_center()
+        .gap_3()
         .child(
-            button(
-                "call-mic",
-                if muted {
-                    IconName::MicOff
-                } else {
-                    IconName::Mic
-                },
-                muted,
-            )
-            .tooltip(super::tip(if muted { "Unmute" } else { "Mute" }))
-            .on_click(move |_, _, cx| mic.update(cx, |s, cx| s.toggle_mute(cx))),
+            section()
+                .child(
+                    button(
+                        "call-mic",
+                        if muted {
+                            IconName::MicOff
+                        } else {
+                            IconName::Mic
+                        },
+                        if muted { palette.danger } else { white() },
+                    )
+                    .tooltip(super::tip(if muted { "Unmute" } else { "Mute" }))
+                    .on_click(move |_, _, cx| mic.update(cx, |s, cx| s.toggle_mute(cx))),
+                )
+                .child(super::user_panel::device_menu(
+                    "call-mic-device",
+                    false,
+                    muted,
+                ))
+                .child(
+                    button(
+                        "call-camera",
+                        if video {
+                            IconName::Video
+                        } else {
+                            IconName::VideoOff
+                        },
+                        white(),
+                    )
+                    .tooltip(super::tip(if video {
+                        "Turn Off Camera"
+                    } else {
+                        "Turn On Camera"
+                    }))
+                    .on_click(move |_, _, cx| {
+                        camera.update(cx, |s, cx| {
+                            let source = (!video).then_some(crabcord_voice::VideoSource::Camera(0));
+                            s.set_video(source, cx);
+                        });
+                    }),
+                )
+                .child(super::user_panel::video_sources_button(
+                    "call-camera-source",
+                    session,
+                )),
         )
         .child(
-            button("call-camera", IconName::Video, false)
-                .tooltip(super::tip(if video {
-                    "Turn Off Camera"
-                } else {
-                    "Turn On Camera"
-                }))
-                .on_click(move |_, _, cx| {
-                    camera.update(cx, |s, cx| {
-                        let source = (!video).then_some(crabcord_voice::VideoSource::Camera(0));
-                        s.set_video(source, cx);
-                    });
+            section()
+                .when(permissions.contains(Permissions::STREAM), |s| {
+                    s.child(slot(super::user_panel::go_live_button(session, live)))
+                })
+                .when(
+                    permissions.contains(Permissions::USE_EMBEDDED_ACTIVITIES),
+                    |s| s.child(slot(super::user_panel::activities_button(session))),
+                )
+                .when(permissions.contains(Permissions::USE_SOUNDBOARD), |s| {
+                    s.child(slot(super::user_panel::soundboard_button(session)))
                 }),
         )
         .child(
             div()
-                .h_12()
-                .w(px(56.))
-                .rounded(px(12.))
-                .bg(palette.input)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(super::user_panel::go_live_button(session, live)),
-        )
-        .child(
-            div()
                 .id("call-leave")
-                .h_12()
-                .w(px(72.))
+                .h(px(58.))
+                .w(px(76.))
                 .rounded(px(12.))
                 .bg(palette.danger)
                 .hover(|s| s.bg(palette.danger.opacity(0.85)))
@@ -156,136 +192,190 @@ pub fn render_call_stage(
     participants.sort_by_key(|user| (!call.videos.contains_key(user), *user != me));
 
     let any_video = !call.videos.is_empty();
-    // Discord's 16:9 tiles.
-    let tile_width = if any_video { px(320.) } else { px(256.) };
-    let tile_height = if any_video { px(180.) } else { px(144.) };
+    // Discord's 16:9 tiles, once anyone sends video.
+    let (tile_width, tile_height) = (px(320.), px(180.));
 
-    let tiles = participants.into_iter().map(|user| {
-        let speaking = call.speaking.contains(&user);
-        let rung = ringing.contains(&user);
-        let name = store.display_name(call.guild_id, user);
-        let content: AnyElement = match call.videos.get(&user) {
-            Some(frame) => img(frame.clone())
-                .size_full()
-                .object_fit(ObjectFit::Contain)
-                .into_any_element(),
-            // Their avatar on their profile colour, as Discord's tiles are.
-            None => div()
-                .size_full()
-                .bg(store
-                    .user(user)
-                    .and_then(|u| u.accent_color)
-                    .map_or(palette.card, crate::theme::hex))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(div().when(rung, |s| s.opacity(0.5)).child(avatar(
-                    store.user(user).map_or_default(|u| u.avatar_url(160)),
-                    px(80.),
-                    None,
-                )))
-                .into_any_element(),
-        };
-        let state = members.iter().find(|s| s.user_id == user);
-        let is_live = state.is_some_and(|s| s.self_stream);
-        let muted = state.is_some_and(|s| s.self_mute || s.mute);
-        let watch = session.clone();
-        let has_video = call.videos.contains_key(&user);
-        let popout = session.clone();
-        div()
-            .relative()
-            .w(tile_width)
-            .h(tile_height)
-            .rounded(px(8.))
-            .overflow_hidden()
-            .bg(palette.rail)
-            .child(content)
-            // Discord rings whoever is talking in green.
-            .when(speaking, |s| {
-                s.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .rounded(px(8.))
-                        .border_2()
-                        .border_color(palette.online),
+    // Without video, each person is a round avatar side by side, ringed
+    // green while they talk; the name shows on hover.
+    let avatars = participants
+        .iter()
+        .copied()
+        .filter(|_| !any_video)
+        .map(|user| {
+            let speaking = call.speaking.contains(&user);
+            let muted = members
+                .iter()
+                .any(|s| s.user_id == user && (s.self_mute || s.mute));
+            let name = store.display_name(call.guild_id, user);
+            div()
+                .id(SharedString::from(format!("call-avatar-{user}")))
+                .relative()
+                .p(px(3.))
+                .rounded_full()
+                .border_3()
+                .border_color(if speaking {
+                    palette.online
+                } else {
+                    transparent_black()
+                })
+                .when(ringing.contains(&user), |s| s.opacity(0.5))
+                // Nothing behind it: a transparent avatar shows the stage.
+                .child(
+                    super::media::media(store.user(user).map_or_default(|u| u.avatar_url(160)))
+                        .size(px(88.))
+                        .rounded_full()
+                        .object_fit(ObjectFit::Cover),
                 )
-            })
-            .child(
-                div()
-                    .absolute()
-                    .left_2()
-                    .bottom_2()
-                    .h_6()
-                    .px_2()
-                    .rounded(px(6.))
-                    .bg(black().opacity(0.6))
+                .when(muted, |s| {
+                    s.child(
+                        div()
+                            .absolute()
+                            .right_0()
+                            .bottom_0()
+                            .size_7()
+                            .rounded_full()
+                            .border_3()
+                            .border_color(black())
+                            .bg(palette.danger)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(Icon::new(IconName::MicOff).size_3().text_color(white())),
+                    )
+                })
+                .tooltip(move |_, cx| super::tip_view(name.clone(), cx))
+        });
+
+    let tiles = participants
+        .iter()
+        .copied()
+        .filter(|_| any_video)
+        .map(|user| {
+            let speaking = call.speaking.contains(&user);
+            let rung = ringing.contains(&user);
+            let name = store.display_name(call.guild_id, user);
+            let content: AnyElement = match call.videos.get(&user) {
+                Some(frame) => img(frame.clone())
+                    .size_full()
+                    .object_fit(ObjectFit::Contain)
+                    .into_any_element(),
+                // Their avatar on their profile colour, as Discord's tiles are.
+                None => div()
+                    .size_full()
+                    .bg(store
+                        .user(user)
+                        .and_then(|u| u.accent_color)
+                        .map_or(palette.card, crate::theme::hex))
                     .flex()
                     .items_center()
-                    .gap_1()
-                    .text_sm()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(white())
-                    .child(name)
-                    .when(rung, |s| {
-                        s.child(div().text_color(white().opacity(0.6)).child("Calling…"))
-                    })
-                    .when(muted, |s| {
-                        s.child(
-                            Icon::new(IconName::MicOff)
-                                .size_4()
-                                .text_color(palette.danger),
-                        )
-                    }),
-            )
-            .when(is_live, |s| {
-                s.child(
+                    .justify_center()
+                    .child(div().when(rung, |s| s.opacity(0.5)).child(avatar(
+                        store.user(user).map_or_default(|u| u.avatar_url(160)),
+                        px(80.),
+                        None,
+                    )))
+                    .into_any_element(),
+            };
+            let state = members.iter().find(|s| s.user_id == user);
+            let is_live = state.is_some_and(|s| s.self_stream);
+            let muted = state.is_some_and(|s| s.self_mute || s.mute);
+            let watch = session.clone();
+            let has_video = call.videos.contains_key(&user);
+            let popout = session.clone();
+            div()
+                .relative()
+                .w(tile_width)
+                .h(tile_height)
+                .rounded(px(8.))
+                .overflow_hidden()
+                .bg(palette.rail)
+                .child(content)
+                // Discord rings whoever is talking in green.
+                .when(speaking, |s| {
+                    s.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded(px(8.))
+                            .border_2()
+                            .border_color(palette.online),
+                    )
+                })
+                .child(
                     div()
                         .absolute()
-                        .top_2()
-                        .right_2()
-                        .px_1p5()
-                        .rounded_sm()
-                        .bg(palette.danger)
-                        .text_xs()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(white())
-                        .child("LIVE"),
-                )
-            })
-            .when(has_video, |s| {
-                s.child(
-                    div()
-                        .id(SharedString::from(format!("pop-out-{user}")))
-                        .absolute()
-                        .top_2()
                         .left_2()
-                        .p_1()
-                        .rounded_md()
+                        .bottom_2()
+                        .h_6()
+                        .px_2()
+                        .rounded(px(6.))
                         .bg(black().opacity(0.6))
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(white())
-                        .cursor_pointer()
-                        .tooltip(super::tip("Pop Out"))
-                        .child(Icon::new(IconName::ExternalLink).size_4())
-                        .on_click(move |_, _, cx| {
-                            popout::open(popout.clone(), popout::Shown::Camera(user), cx);
+                        .child(name)
+                        .when(rung, |s| {
+                            s.child(div().text_color(white().opacity(0.6)).child("Calling…"))
+                        })
+                        .when(muted, |s| {
+                            s.child(
+                                Icon::new(IconName::MicOff)
+                                    .size_4()
+                                    .text_color(palette.danger),
+                            )
                         }),
                 )
-            })
-            .when(is_live && user != me, |s| {
-                s.child(
-                    div().absolute().bottom_2().right_2().child(
-                        Button::new(SharedString::from(format!("watch-{user}")))
-                            .small()
-                            .primary()
-                            .label("Watch Stream")
+                .when(is_live, |s| {
+                    s.child(
+                        div()
+                            .absolute()
+                            .top_2()
+                            .right_2()
+                            .px_1p5()
+                            .rounded_sm()
+                            .bg(palette.danger)
+                            .text_xs()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(white())
+                            .child("LIVE"),
+                    )
+                })
+                .when(has_video, |s| {
+                    s.child(
+                        div()
+                            .id(SharedString::from(format!("pop-out-{user}")))
+                            .absolute()
+                            .top_2()
+                            .left_2()
+                            .p_1()
+                            .rounded_md()
+                            .bg(black().opacity(0.6))
+                            .text_color(white())
+                            .cursor_pointer()
+                            .tooltip(super::tip("Pop Out"))
+                            .child(Icon::new(IconName::ExternalLink).size_4())
                             .on_click(move |_, _, cx| {
-                                watch.update(cx, |s, cx| s.watch_stream(user, cx));
+                                popout::open(popout.clone(), popout::Shown::Camera(user), cx);
                             }),
-                    ),
-                )
-            })
-    });
+                    )
+                })
+                .when(is_live && user != me, |s| {
+                    s.child(
+                        div().absolute().bottom_2().right_2().child(
+                            Button::new(SharedString::from(format!("watch-{user}")))
+                                .small()
+                                .primary()
+                                .label("Watch Stream")
+                                .on_click(move |_, _, cx| {
+                                    watch.update(cx, |s, cx| s.watch_stream(user, cx));
+                                }),
+                        ),
+                    )
+                })
+        });
     // The stream being watched, or your own while live, large above.
     let feature = state
         .watching
@@ -372,15 +462,25 @@ pub fn render_call_stage(
     Some(
         div()
             .flex_none()
-            .p_4()
+            .pt_6()
+            .pb_4()
+            .px_4()
             .bg(black())
             .flex()
-            .flex_wrap()
-            .justify_center()
+            .flex_col()
+            .items_center()
             .gap_3()
             .children(feature)
-            .children(tiles)
-            .child(controls(session, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .justify_center()
+                    .gap_3()
+                    .children(avatars)
+                    .children(tiles),
+            )
+            .child(controls(session, channel, cx))
             .children(
                 store
                     .activities

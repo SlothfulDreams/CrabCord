@@ -64,7 +64,7 @@ fn audio_devices() -> (Vec<String>, Vec<String>) {
 }
 
 /// The chevron beside mute or deafen: picks the input or output device.
-fn device_menu(id: &'static str, output: bool, active: bool) -> impl IntoElement {
+pub(crate) fn device_menu(id: &'static str, output: bool, active: bool) -> impl IntoElement {
     let palette = palette();
     // The text variant has no padding, which would squeeze the chevron out
     // of a button this narrow.
@@ -490,7 +490,7 @@ fn sound_choices(mut menu: PopupMenu, session: &Entity<Session>, cx: &App) -> Po
 }
 
 /// A menu of the activities that can be started in the call.
-fn activities_button(session: &Entity<Session>) -> AnyElement {
+pub(crate) fn activities_button(session: &Entity<Session>) -> AnyElement {
     let session = session.clone();
     Button::new("activities")
         .ghost()
@@ -517,7 +517,7 @@ fn activities_button(session: &Entity<Session>) -> AnyElement {
 }
 
 /// The soundboard: sounds to play to the call, grouped by server.
-fn soundboard_button(session: &Entity<Session>) -> AnyElement {
+pub(crate) fn soundboard_button(session: &Entity<Session>) -> AnyElement {
     let session = session.clone();
     Button::new("soundboard")
         .ghost()
@@ -570,29 +570,47 @@ fn video_button(session: &Entity<Session>, sending: bool) -> AnyElement {
     Button::new("start-video")
         .ghost()
         .icon(Icon::new(IconName::Video))
-        .dropdown_menu_with_anchor(Anchor::BottomRight, move |mut menu, _, _| {
-            let sources: Vec<_> = crabcord_voice::capture::cameras()
-                .into_iter()
-                .map(|s| (format!("Camera: {}", s.name), s.source))
-                .chain(
-                    crabcord_voice::capture::screens()
-                        .into_iter()
-                        .map(|s| (format!("Share screen: {}", s.name), s.source)),
-                )
-                .collect();
-            if sources.is_empty() {
-                return menu.item(menu_item("No cameras or screens found").disabled(true));
-            }
-            for (label, source) in sources {
-                let session = session.clone();
-                menu = menu.item(menu_item(label).on_click(move |_, _, cx| {
-                    let source = source.clone();
-                    session.update(cx, |s, cx| s.set_video(Some(source), cx));
-                }));
-            }
-            menu
+        .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
+            video_sources(menu, &session)
         })
         .into_any_element()
+}
+
+/// The call screen's camera arrow: the cameras and screens to send.
+pub(crate) fn video_sources_button(id: &'static str, session: &Entity<Session>) -> AnyElement {
+    let session = session.clone();
+    Button::new(id)
+        .text()
+        .w_6()
+        .h_12()
+        .child(Icon::new(IconName::ChevronDown).size_4())
+        .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
+            video_sources(menu, &session)
+        })
+        .into_any_element()
+}
+
+fn video_sources(mut menu: PopupMenu, session: &Entity<Session>) -> PopupMenu {
+    let sources: Vec<_> = crabcord_voice::capture::cameras()
+        .into_iter()
+        .map(|s| (format!("Camera: {}", s.name), s.source))
+        .chain(
+            crabcord_voice::capture::screens()
+                .into_iter()
+                .map(|s| (format!("Share screen: {}", s.name), s.source)),
+        )
+        .collect();
+    if sources.is_empty() {
+        return menu.item(menu_item("No cameras or screens found").disabled(true));
+    }
+    for (label, source) in sources {
+        let session = session.clone();
+        menu = menu.item(menu_item(label).on_click(move |_, _, cx| {
+            let source = source.clone();
+            session.update(cx, |s, cx| s.set_video(Some(source), cx));
+        }));
+    }
+    menu
 }
 
 /// "Voice Connected" box shown while in a call.

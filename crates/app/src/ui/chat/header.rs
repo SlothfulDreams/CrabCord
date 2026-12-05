@@ -69,6 +69,15 @@ impl ChatView {
             .as_ref()
             .is_some_and(|(_, width)| *width == px(crate::ui::profile::PANEL_WIDTH));
         let one_to_one = channel.is_some_and(|c| c.kind == ChannelType::Dm);
+        // In a DM call, the header joins the call's black stage and says so,
+        // in place of the buttons that start one.
+        let in_call = channel.is_some_and(|c| c.kind.is_private())
+            && self
+                .session
+                .read(cx)
+                .voice
+                .as_ref()
+                .is_some_and(|call| call.channel_id == self.channel);
         div()
             .flex_none()
             .h(px(49.))
@@ -78,7 +87,8 @@ impl ChatView {
             .items_center()
             .gap_2()
             .border_b_1()
-            .border_color(palette.divider)
+            .border_color(if in_call { black() } else { palette.divider })
+            .when(in_call, |s| s.bg(black()))
             .when_some(icon, |s, icon| {
                 s.child(Icon::new(icon).size_5().text_color(palette.text_faint))
             })
@@ -131,6 +141,23 @@ impl ChatView {
                         )
                     }),
             )
+            .when(in_call, |s| {
+                s.child(
+                    div()
+                        .ml_2()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(palette.text)
+                        .child(
+                            Icon::new(IconName::PhoneCall)
+                                .size_4()
+                                .text_color(palette.online),
+                        )
+                        .child("In a call"),
+                )
+            })
             .when_some(topic, |s, topic| {
                 let first_line = topic.lines().next().unwrap_or_default().to_owned();
                 let session = self.session.clone();
@@ -232,24 +259,27 @@ impl ChatView {
                     })
                 })
             })
-            .when(channel.is_some_and(|c| c.kind.is_private()), |s| {
-                s.child(
-                    header_button("call", IconName::Phone)
-                        .tooltip(tip("Start Voice Call"))
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::StartCall))),
-                )
-                .child(
-                    header_button("video-call", IconName::Video)
-                        .tooltip(tip("Start Video Call"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let channel = this.channel;
-                            this.session.update(cx, |s, cx| {
-                                s.start_call(channel, cx);
-                                s.set_video(Some(crabcord_voice::VideoSource::Camera(0)), cx);
-                            });
-                        })),
-                )
-            })
+            .when(
+                channel.is_some_and(|c| c.kind.is_private()) && !in_call,
+                |s| {
+                    s.child(
+                        header_button("call", IconName::Phone)
+                            .tooltip(tip("Start Voice Call"))
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::StartCall))),
+                    )
+                    .child(
+                        header_button("video-call", IconName::Video)
+                            .tooltip(tip("Start Video Call"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let channel = this.channel;
+                                this.session.update(cx, |s, cx| {
+                                    s.start_call(channel, cx);
+                                    s.set_video(Some(crabcord_voice::VideoSource::Camera(0)), cx);
+                                });
+                            })),
+                    )
+                },
+            )
             .child(
                 header_button("pins", IconName::Pin)
                     .tooltip(tip("Pinned Messages"))
