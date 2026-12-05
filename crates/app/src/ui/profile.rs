@@ -39,7 +39,7 @@ enum ProfileTab {
 pub const POPOUT_WIDTH: f32 = 300.;
 
 /// How wide the profile beside a DM is.
-pub const PANEL_WIDTH: f32 = 340.;
+pub const PANEL_WIDTH: f32 = 320.;
 
 /// What the profile popout asks of whoever shows it.
 pub enum ProfileEvent {
@@ -251,6 +251,72 @@ impl ProfileCard {
                 .into_any_element(),
         )
     }
+}
+
+impl ProfileCard {
+    /// A Nitro profile theme's two colours, if the profile has one.
+    fn theme_colors(&self) -> Option<(Hsla, Hsla)> {
+        let profile = self.profile.as_ref()?;
+        let colors = [&profile.guild_member_profile, &profile.user_profile]
+            .into_iter()
+            .find_map(|meta| meta.as_ref()?.theme_colors.as_ref())?;
+        match colors[..] {
+            [primary, accent] => Some((hex(primary), hex(accent))),
+            _ => None,
+        }
+    }
+}
+
+/// How much of a profile theme's colour shows through its wash, in the
+/// dark themes; the light theme washes it white instead.
+const THEME_WASH: f32 = 0.6;
+
+/// The card's colours on a profile theme: light text on the darkened
+/// gradient, and rings that match the gradient under the avatar.
+fn themed_palette(primary: Hsla) -> crate::theme::Palette {
+    let base = *palette();
+    let light = base.chat.l > 0.5;
+    let (wash, text) = if light {
+        (white(), black())
+    } else {
+        (black(), white())
+    };
+    let ring = primary.blend(wash.opacity(THEME_WASH));
+    crate::theme::Palette {
+        chat: transparent_black(),
+        input: ring,
+        text: text.opacity(0.96),
+        strong: text,
+        text_muted: text.opacity(0.76),
+        text_subtle: text.opacity(0.84),
+        text_faint: text.opacity(0.7),
+        chip: text.opacity(0.08),
+        chip_strong: text.opacity(0.14),
+        divider: text.opacity(0.12),
+        ..base
+    }
+}
+
+/// The theme's gradient, from under the banner to above the bottom edge,
+/// as Discord lays it out.
+fn theme_gradient(primary: Hsla, accent: Hsla, panel: bool) -> Background {
+    let (from, to) = if panel { (0.15, 0.9) } else { (0.22, 0.85) };
+    linear_gradient(
+        180.,
+        linear_color_stop(primary, from),
+        linear_color_stop(accent, to),
+    )
+}
+
+/// The wash over a profile theme's gradient, inside its 2px edge.
+fn theme_wash(radius: f32) -> Div {
+    let light = palette().chat.l > 0.5;
+    let wash = if light { white() } else { black() };
+    div()
+        .absolute()
+        .inset(px(2.))
+        .rounded(px(radius))
+        .bg(wash.opacity(THEME_WASH))
 }
 
 pub fn open_profile(

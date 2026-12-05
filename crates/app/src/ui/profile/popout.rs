@@ -51,8 +51,9 @@ impl ProfileCard {
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let palette = palette();
+    ) -> AnyElement {
+        let theme = self.theme_colors();
+        let palette = theme.map_or(*palette(), |(primary, _)| super::themed_palette(primary));
         let store = &self.session.read(cx).store;
         let me = store.my_id() == self.user;
         let user = self
@@ -175,17 +176,23 @@ impl ProfileCard {
         let user_id = self.user;
         let session = self.session.clone();
 
-        div()
+        let card = div()
             .id("profile-popout")
+            .relative()
             .map(|s| {
                 if panel {
-                    s.size_full().bg(palette.chat)
+                    s.size_full().rounded(px(8.)).bg(palette.input)
                 } else {
                     s.w(px(POPOUT_WIDTH))
                         .rounded(px(8.))
                         .bg(palette.input)
                         .shadow_lg()
                 }
+            })
+            .when_some(theme, |s, (primary, accent)| {
+                s.bg(super::theme_gradient(primary, accent, panel))
+                    .p(px(2.))
+                    .child(super::theme_wash(6.))
             })
             .flex()
             .flex_col()
@@ -196,7 +203,7 @@ impl ProfileCard {
                     .child(
                         div()
                             .h(px(BANNER_HEIGHT))
-                            .rounded_t(px(8.))
+                            .rounded_t(px(if theme.is_some() { 6. } else { 8. }))
                             .overflow_hidden()
                             .bg(banner_color)
                             .when_some(banner_url, |s, url| {
@@ -399,6 +406,17 @@ impl ProfileCard {
                             .child(Input::new(&input).appearance(false).small()),
                     ),
                 )
-            })
+            });
+        // Beside a DM it's a card in the column, as in Discord.
+        if panel {
+            div()
+                .size_full()
+                .p_2()
+                .bg(crate::theme::palette().panel)
+                .child(card)
+                .into_any_element()
+        } else {
+            card.into_any_element()
+        }
     }
 }
