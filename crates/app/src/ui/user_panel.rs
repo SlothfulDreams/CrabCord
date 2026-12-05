@@ -371,7 +371,7 @@ pub fn render_user_panel(session: &Entity<Session>, cx: &App) -> AnyElement {
 }
 
 /// Go Live: a menu of screens to stream, or a stop button while live.
-fn go_live_button(session: &Entity<Session>, live: bool) -> AnyElement {
+pub(crate) fn go_live_button(session: &Entity<Session>, live: bool) -> AnyElement {
     let palette = palette();
     let session = session.clone();
     if live {

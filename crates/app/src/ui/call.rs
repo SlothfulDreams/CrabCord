@@ -21,6 +21,103 @@ use crate::theme::palette;
 
 mod popout;
 
+/// Discord's controls under the call: microphone, camera, screen and
+/// leaving.
+fn controls(session: &Entity<Session>, cx: &App) -> AnyElement {
+    let palette = palette();
+    let state = session.read(cx);
+    let (muted, video, live) = (
+        state.voice_settings.muted(),
+        state
+            .voice
+            .as_ref()
+            .is_some_and(|c| c.video_source.is_some()),
+        state.streaming.is_some(),
+    );
+    let button = |id: &'static str, icon: IconName, off: bool| {
+        div()
+            .id(id)
+            .h_12()
+            .w(px(56.))
+            .rounded(px(12.))
+            .bg(if off {
+                palette.danger.opacity(0.2)
+            } else {
+                palette.input
+            })
+            .text_color(if off { palette.danger } else { white() })
+            .hover(|s| s.bg(palette.card))
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(Icon::new(icon).size_6())
+    };
+    let (mic, camera, leave) = (session.clone(), session.clone(), session.clone());
+    div()
+        .w_full()
+        .pt_2()
+        .flex()
+        .justify_center()
+        .gap_2()
+        .child(
+            button(
+                "call-mic",
+                if muted {
+                    IconName::MicOff
+                } else {
+                    IconName::Mic
+                },
+                muted,
+            )
+            .tooltip(super::tip(if muted { "Unmute" } else { "Mute" }))
+            .on_click(move |_, _, cx| mic.update(cx, |s, cx| s.toggle_mute(cx))),
+        )
+        .child(
+            button("call-camera", IconName::Video, false)
+                .tooltip(super::tip(if video {
+                    "Turn Off Camera"
+                } else {
+                    "Turn On Camera"
+                }))
+                .on_click(move |_, _, cx| {
+                    camera.update(cx, |s, cx| {
+                        let source = (!video).then_some(crabcord_voice::VideoSource::Camera(0));
+                        s.set_video(source, cx);
+                    });
+                }),
+        )
+        .child(
+            div()
+                .h_12()
+                .w(px(56.))
+                .rounded(px(12.))
+                .bg(palette.input)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(super::user_panel::go_live_button(session, live)),
+        )
+        .child(
+            div()
+                .id("call-leave")
+                .h_12()
+                .w(px(72.))
+                .rounded(px(12.))
+                .bg(palette.danger)
+                .hover(|s| s.bg(palette.danger.opacity(0.85)))
+                .cursor_pointer()
+                .text_color(white())
+                .flex()
+                .items_center()
+                .justify_center()
+                .tooltip(super::tip("Disconnect"))
+                .child(Icon::new(IconName::PhoneOff).size_6())
+                .on_click(move |_, _, cx| leave.update(cx, |s, cx| s.leave_voice(cx))),
+        )
+        .into_any_element()
+}
+
 /// Renders the stage if `channel` is the call the user is in.
 pub fn render_call_stage(
     session: &Entity<Session>,
@@ -49,8 +146,9 @@ pub fn render_call_stage(
     participants.sort_by_key(|user| (!call.videos.contains_key(user), *user != me));
 
     let any_video = !call.videos.is_empty();
-    let tile_width = if any_video { px(320.) } else { px(160.) };
-    let tile_height = if any_video { px(180.) } else { px(120.) };
+    // Discord's 16:9 tiles.
+    let tile_width = if any_video { px(320.) } else { px(256.) };
+    let tile_height = if any_video { px(180.) } else { px(144.) };
 
     let tiles = participants.into_iter().map(|user| {
         let speaking = call.speaking.contains(&user);
@@ -60,19 +158,26 @@ pub fn render_call_stage(
                 .size_full()
                 .object_fit(ObjectFit::Contain)
                 .into_any_element(),
+            // Their avatar on their profile colour, as Discord's tiles are.
             None => div()
                 .size_full()
+                .bg(store
+                    .user(user)
+                    .and_then(|u| u.accent_color)
+                    .map_or(palette.card, crate::theme::hex))
                 .flex()
                 .items_center()
                 .justify_center()
                 .child(avatar(
                     store.user(user).map_or_default(|u| u.avatar_url(160)),
-                    px(64.),
+                    px(80.),
                     None,
                 ))
                 .into_any_element(),
         };
-        let is_live = members.iter().any(|s| s.user_id == user && s.self_stream);
+        let state = members.iter().find(|s| s.user_id == user);
+        let is_live = state.is_some_and(|s| s.self_stream);
+        let muted = state.is_some_and(|s| s.self_mute || s.mute);
         let watch = session.clone();
         let has_video = call.videos.contains_key(&user);
         let popout = session.clone();
@@ -80,28 +185,44 @@ pub fn render_call_stage(
             .relative()
             .w(tile_width)
             .h(tile_height)
-            .rounded_lg()
+            .rounded(px(8.))
             .overflow_hidden()
             .bg(palette.rail)
-            .border_2()
-            .border_color(if speaking {
-                palette.online
-            } else {
-                transparent_black()
-            })
             .child(content)
+            // Discord rings whoever is talking in green.
+            .when(speaking, |s| {
+                s.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(px(8.))
+                        .border_2()
+                        .border_color(palette.online),
+                )
+            })
             .child(
                 div()
                     .absolute()
                     .left_2()
                     .bottom_2()
+                    .h_6()
                     .px_2()
-                    .py_0p5()
-                    .rounded_md()
+                    .rounded(px(6.))
                     .bg(black().opacity(0.6))
-                    .text_xs()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(white())
-                    .child(name),
+                    .child(name)
+                    .when(muted, |s| {
+                        s.child(
+                            Icon::new(IconName::MicOff)
+                                .size_4()
+                                .text_color(palette.danger),
+                        )
+                    }),
             )
             .when(is_live, |s| {
                 s.child(
@@ -238,13 +359,14 @@ pub fn render_call_stage(
         div()
             .flex_none()
             .p_4()
-            .bg(black().opacity(0.85))
+            .bg(black())
             .flex()
             .flex_wrap()
             .justify_center()
             .gap_3()
             .children(feature)
             .children(tiles)
+            .child(controls(session, cx))
             .children(
                 store
                     .activities
