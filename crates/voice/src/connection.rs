@@ -1,7 +1,7 @@
 //! A voice connection: the voice WebSocket, the UDP media socket and the
 //! audio engine, run as one task on the Tokio runtime.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -219,7 +219,17 @@ async fn read(socket: &mut Socket) -> Incoming {
 }
 
 /// Reads until `wanted` arrives, handling whatever else shows up first.
-async fn expect(socket: &mut Socket, wanted: u8, dave: &mut Dave) -> Result<Value, VoiceError> {
+/// Reads until the `wanted` op. DAVE's messages are answered on the way;
+/// everything else is kept in `later` for the session to handle once it's
+/// up. Joining a call under way, the server says who is in it, which SSRC
+/// is whose and who is speaking during the handshake, and dropping that
+/// leaves their audio unplayable.
+async fn expect(
+    socket: &mut Socket,
+    wanted: u8,
+    dave: &mut Dave,
+    later: &mut VecDeque<Incoming>,
+) -> Result<Value, VoiceError> {
     loop {
         match read(socket).await {
             Incoming::Json { op, data, .. } if op == wanted => return Ok(data),
@@ -227,28 +237,38 @@ async fn expect(socket: &mut Socket, wanted: u8, dave: &mut Dave) -> Result<Valu
                 let replies = dave.handle_json(op, &data);
                 send_outgoing(socket, replies).await?;
             }
-            // Joining a call already under way, the people in it are listed
-            // before the session is up. DAVE rejects keys from anyone it
-            // hasn't been told about, so missing this loses their audio.
-            Incoming::Json { op, data, .. } if op == op::CLIENTS_CONNECT => {
+            // DAVE rejects keys from anyone it hasn't been told about, so
+            // who is connected matters straight away; the session sees it
+            // again later.
+            Incoming::Json { op, data, seq } if op == op::CLIENTS_CONNECT => {
                 for user in data["user_ids"].as_array().into_iter().flatten() {
                     if let Some(user) = user_id(user) {
                         dave.connected.insert(user);
                     }
                 }
+                later.push_back(Incoming::Json { op, data, seq });
             }
-            Incoming::Json { op, data, .. } if op == op::CLIENT_DISCONNECT => {
+            Incoming::Json { op, data, seq } if op == op::CLIENT_DISCONNECT => {
                 if let Some(user) = user_id(&data["user_id"]) {
                     dave.connected.remove(&user);
                 }
+                later.push_back(Incoming::Json { op, data, seq });
             }
             Incoming::Binary { op, payload, .. } => {
                 let replies = dave.handle_binary(op, &payload);
                 send_outgoing(socket, replies).await?;
             }
             Incoming::Closed(reason) => return Err(VoiceError::Closed(reason)),
-            Incoming::Json { .. } => {}
+            json @ Incoming::Json { .. } => later.push_back(json),
         }
+    }
+}
+
+/// What the handshake kept back, then the socket.
+async fn next_incoming(later: &mut VecDeque<Incoming>, socket: &mut Socket) -> Incoming {
+    match later.pop_front() {
+        Some(incoming) => incoming,
+        None => read(socket).await,
     }
 }
 
@@ -266,6 +286,8 @@ struct Handshake {
     udp: UdpSocket,
     server: SocketAddr,
     transport: Transport,
+    /// Messages that came during the handshake, for the session.
+    later: VecDeque<Incoming>,
 }
 
 /// Opens the voice WebSocket and UDP socket and negotiates the session.
@@ -278,7 +300,8 @@ async fn handshake(info: &VoiceInfo, dave: &mut Dave) -> Result<Handshake, Voice
         .await
         .map_err(VoiceError::Connect)?;
 
-    let hello = expect(&mut socket, op::HELLO, dave).await?;
+    let mut later = VecDeque::new();
+    let hello = expect(&mut socket, op::HELLO, dave, &mut later).await?;
     let heartbeat_interval = heartbeat_interval(&hello);
 
     send_json(
@@ -297,7 +320,7 @@ async fn handshake(info: &VoiceInfo, dave: &mut Dave) -> Result<Handshake, Voice
     )
     .await?;
 
-    let ready = expect(&mut socket, op::READY, dave).await?;
+    let ready = expect(&mut socket, op::READY, dave, &mut later).await?;
     let ssrc = ready["ssrc"].as_u64().unwrap_or(0) as u32;
     let layers = simulcast::assigned(&ready, info.go_live, ssrc, info.quality);
     let modes: Vec<String> = serde_json::from_value(ready["modes"].clone()).unwrap_or_default();
@@ -337,7 +360,7 @@ async fn handshake(info: &VoiceInfo, dave: &mut Dave) -> Result<Handshake, Voice
     )
     .await?;
 
-    let description = expect(&mut socket, op::SESSION_DESCRIPTION, dave).await?;
+    let description = expect(&mut socket, op::SESSION_DESCRIPTION, dave, &mut later).await?;
     let key: Vec<u8> =
         serde_json::from_value(description["secret_key"].clone()).unwrap_or_default();
     let key: [u8; 32] = key.try_into().map_err(|_| VoiceError::InvalidKey)?;
@@ -362,6 +385,7 @@ async fn handshake(info: &VoiceInfo, dave: &mut Dave) -> Result<Handshake, Voice
         udp,
         server,
         transport: Transport::new(mode, &key),
+        later,
     })
 }
 
@@ -437,6 +461,7 @@ async fn run(
         udp,
         server,
         mut transport,
+        mut later,
     } = tokio::select! {
         handshake = handshake(&info, &mut dave) => handshake?,
         _ = &mut dropped => return Ok(()),
@@ -589,7 +614,7 @@ async fn run(
                     _ => {}
                 }
             }
-            incoming = read(&mut socket) => {
+            incoming = next_incoming(&mut later, &mut socket) => {
                 match incoming {
                     Incoming::Closed(reason) => return Err(VoiceError::Closed(reason)),
                     Incoming::Binary { op, payload, seq } => {
