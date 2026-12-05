@@ -121,6 +121,25 @@ impl Client {
         .await
     }
 
+    /// Starts a group DM with `recipients`.
+    pub async fn create_group_dm(&self, recipients: &[Snowflake]) -> Result<Channel> {
+        self.send_json(
+            Method::POST,
+            "/users/@me/channels",
+            serde_json::json!({ "recipients": recipients }),
+        )
+        .await
+    }
+
+    /// Adds `user` to the group DM `channel`.
+    pub async fn add_to_group_dm(&self, channel: Snowflake, user: Snowflake) -> Result<()> {
+        self.send_empty(
+            Method::PUT,
+            &format!("/channels/{channel}/recipients/{user}"),
+        )
+        .await
+    }
+
     /// Sends a friend request by username.
     pub async fn send_friend_request(&self, username: &str) -> Result<()> {
         self.send_json_discard(

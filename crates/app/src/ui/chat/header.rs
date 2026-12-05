@@ -255,6 +255,20 @@ impl ChatView {
                     .tooltip(tip("Pinned Messages"))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ShowPins))),
             )
+            .when(channel.is_some_and(|c| c.kind.is_private()), |s| {
+                s.child(
+                    header_button("add-friends-to-dm", IconName::UserPlus)
+                        .tooltip(tip("Add Friends to DM"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            crate::ui::dialogs::group_dm::open(
+                                this.session.clone(),
+                                this.channel,
+                                window,
+                                cx,
+                            );
+                        })),
+                )
+            })
             .when(one_to_one, |s| {
                 s.child(
                     header_button("toggle-profile", IconName::CircleUser)
