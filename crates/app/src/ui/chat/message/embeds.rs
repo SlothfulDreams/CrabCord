@@ -11,12 +11,28 @@ use crate::ui::markdown::{LinkTarget, MarkdownContext, render_markdown};
 pub fn render_embed(embed: &Embed, index: usize, cx: &MarkdownContext, app: &App) -> AnyElement {
     let kind = embed.kind.as_deref().unwrap_or("rich");
     let has_text = embed.title.is_some() || embed.description.is_some() || embed.author.is_some();
+    // A YouTube, Twitch or Spotify link plays from its picture.
+    let player = super::players::player_for(embed);
+    let playable = |media: AnyElement| -> AnyElement {
+        match player.clone() {
+            Some(player) => div()
+                .relative()
+                .child(media)
+                .child(super::players::play_button(
+                    ElementId::Name(format!("{}-embed-{index}-play", cx.id).into()),
+                    player,
+                    embed.title.clone().unwrap_or_else(|| "Player".to_owned()),
+                ))
+                .into_any_element(),
+            None => media,
+        }
+    };
     // Bare image, GIF and video embeds show just the media.
     if matches!(kind, "image" | "gifv") || (kind == "video" && !has_text) {
         let media = embed.thumbnail.as_ref().or(embed.image.as_ref());
         return media.map_or_else(
             || div().into_any_element(),
-            |media| render_media(media, 400, 300).into_any_element(),
+            |media| playable(render_media(media, 400, 300).into_any_element()),
         );
     }
 
@@ -128,7 +144,9 @@ pub fn render_embed(embed: &Embed, index: usize, cx: &MarkdownContext, app: &App
     if let Some(image) = &embed.image {
         body = body.child(div().mt_2().child(render_media(image, 400, 300)));
     } else if let Some(thumbnail) = embed.thumbnail.as_ref().filter(|_| wide_thumbnail) {
-        body = body.child(div().mt_2().child(render_media(thumbnail, 400, 225)));
+        body = body.child(div().mt_2().child(playable(
+            render_media(thumbnail, 400, 225).into_any_element(),
+        )));
     }
     let footer_text = embed.footer.as_ref().map(|f| f.text.clone());
     let timestamp = embed.timestamp.map(crate::ui::chat::format_timestamp);
@@ -160,7 +178,7 @@ pub fn render_embed(embed: &Embed, index: usize, cx: &MarkdownContext, app: &App
         .thumbnail
         .as_ref()
         .filter(|_| embed.image.is_none() && !wide_thumbnail)
-        .map(|thumbnail| render_media(thumbnail, 80, 80));
+        .map(|thumbnail| playable(render_media(thumbnail, 80, 80).into_any_element()));
 
     // Discord's embed: a card with a 4px bar of the embed's colour at the
     // left, edged in its faint outline.

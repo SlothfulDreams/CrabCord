@@ -14,6 +14,7 @@
 
 pub mod activity;
 pub mod captcha;
+pub mod player;
 
 use std::io::{BufRead as _, BufReader};
 use std::process::{Command, Stdio};

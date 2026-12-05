@@ -31,6 +31,7 @@ mod embeds;
 mod forward;
 mod invites;
 mod menu;
+mod players;
 pub mod poll;
 mod reactions;
 

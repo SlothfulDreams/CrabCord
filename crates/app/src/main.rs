@@ -46,6 +46,16 @@ fn main() {
     {
         crabcord_login::activity::run_activity_helper(url, title);
     }
+    if let [_, flag, src, title, width, height, ..] = args.as_slice()
+        && flag == crabcord_login::player::PLAYER_FLAG
+    {
+        crabcord_login::player::run_player_helper(
+            src,
+            title,
+            width.parse().unwrap_or(640),
+            height.parse().unwrap_or(360),
+        );
+    }
     if let [_, flag, sitekey, rest @ ..] = args.as_slice()
         && flag == crabcord_login::captcha::CAPTCHA_FLAG
     {
