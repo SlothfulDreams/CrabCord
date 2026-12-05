@@ -129,6 +129,8 @@ pub struct ChannelListHandlers {
 pub enum ChannelButton {
     Invite,
     Edit,
+    /// A category's "+": a new channel in it.
+    Create,
 }
 
 pub type OnChannelButton = std::rc::Rc<dyn Fn(ChannelButton, Snowflake, &mut Window, &mut App)>;
@@ -328,14 +330,21 @@ pub fn render_guild_sidebar(
             let id = category.id;
             let is_collapsed = collapsed.contains(&id);
             let toggle = on_toggle_category.clone();
+            let create = on_channel_button.clone();
+            let group_name = SharedString::from(format!("category-{id}"));
             rows.push(
                 div()
                     .id(ElementId::Integer(id.0))
+                    .group(group_name.clone())
                     .pt_4()
                     .pl_2()
                     .pr_1()
+                    .flex()
+                    .items_center()
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .h_6()
                             .flex()
                             .items_center()
@@ -361,6 +370,26 @@ pub fn render_guild_sidebar(
                                 .flex_none(),
                             ),
                     )
+                    // Discord's Create Channel, on the category under the
+                    // pointer.
+                    .when(row_context.can_edit, |s| {
+                        s.child(
+                            div()
+                                .id(ElementId::Name(format!("create-in-{id}").into()))
+                                .flex_none()
+                                .size_4()
+                                .text_color(palette.text_faint)
+                                .hover(|s| s.text_color(palette.strong))
+                                .invisible()
+                                .group_hover(group_name, |s| s.visible())
+                                .child(Icon::new(IconName::Plus).size_4())
+                                .tooltip(super::tip("Create Channel"))
+                                .on_click(move |_, window, cx| {
+                                    cx.stop_propagation();
+                                    create(ChannelButton::Create, id, window, cx);
+                                }),
+                        )
+                    })
                     .on_click(move |_, window, cx| toggle(id, window, cx))
                     .map(|s| arrangeable(s, id, category.name.clone(), arrange.as_ref()))
                     .context_menu({
@@ -577,6 +606,17 @@ impl Render for SidebarView {
                                         window,
                                         cx,
                                     ),
+                                    ChannelButton::Create => {
+                                        super::dialogs::channel::open_create_channel(
+                                            session.clone(),
+                                            guild,
+                                            super::dialogs::channel::Creating::Channel(Some(
+                                                channel,
+                                            )),
+                                            window,
+                                            cx,
+                                        );
+                                    }
                                     ChannelButton::Edit => {
                                         super::dialogs::channel::open_edit_channel(
                                             session.clone(),
